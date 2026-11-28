@@ -250,6 +250,9 @@ const ATTACHED = { target: { id: 11, pid: 100, app: 'Game.exe', title: 'Chapter 
  * メインウィンドウ以外（ウィンドウ翻訳・字幕・訳文オーバーレイ）の全状態を巡回し、各状態で visit(page, 状態名) を実行。
  * only：lens／subtitle／overlay の単独指定。lang：表示言語。
  */
+/** 内容説明（LLM の Markdown 出力）の見本。 */
+const EXPLAIN_MD = '## 概要\n\nイソップ寓話「**北風と太陽**」の冒頭。旅人の外套を脱がせる*力比べ*。\n\n- 北風：力ずく\n- 太陽：`穏やかな`暖かさ\n\n| 登場 | 手段 |\n|---|---|\n| 北風 | 強風 |\n| 太陽 | 日差し |\n\n> 強制より説得が有効という教訓。';
+
 export async function walkWindows(browser, url, { only = null, lang = 'ja' } = {}, visit) {
   async function win(label, route, w, h) {
     const ctx = await browser.newContext({ viewport: { width: w, height: h }, deviceScaleFactor: 1, reducedMotion: 'reduce' });
@@ -293,7 +296,7 @@ export async function walkWindows(browser, url, { only = null, lang = 'ja' } = {
     }
     for (const placement of ['outside', 'free']) {
       const pg = await win('lens-1-text', '/lens/text/?id=lens-1', 420, 300);
-      await pg.evaluate(([blocks, placement]) => window.__emit('moonlens://lens-text', { blocks, translation: '', source: null, explanation: placement === 'free' ? { status: 'done', text: '北風と太陽の寓話の冒頭。' } : null, placement }), [BLOCKS, placement]);
+      await pg.evaluate(([blocks, placement, md]) => window.__emit('moonlens://lens-text', { blocks, translation: '', source: null, explanation: placement === 'free' ? { status: 'done', text: md } : null, placement }), [BLOCKS, placement, EXPLAIN_MD]);
       await wait(pg, 300); await visit(pg, `lens-text-${placement}`);
       await pg.context().close();
     }
@@ -341,6 +344,12 @@ export async function walkWindows(browser, url, { only = null, lang = 'ja' } = {
     await emit({ kind: 'processing', message: label(lang)('common:translating') }); await wait(pg, 200); await visit(pg, 'overlay-processing');
     await emit({ kind: 'result', source_text: 'The North Wind and the Sun', result: { output: { Text: '北風と太陽' }, via_cloud: false, used_provider: 'PLaMo' }, intent: 'translate', source_rect: null });
     await wait(pg, 300); await visit(pg, 'overlay-result');
+    await reach('overlay-explain', async () => {
+      await pg.evaluate((md) => { window.__mock.run_explain = { task: 'explain', output: { Text: md }, used_provider: 'Gemma', via_cloud: false, latency_ms: 0, fallback_reasons: [] }; }, EXPLAIN_MD);
+      await pg.getByRole('button', { name: label(lang)('common:explain') }).click({ timeout: 2000 });
+      await pg.locator('.md h2').waitFor({ timeout: 2000 });
+    });
+    await visit(pg, 'overlay-explain');
     await emit({ kind: 'error', message: '翻訳失敗：モデル未導入' }); await wait(pg, 200); await visit(pg, 'overlay-error');
     await pg.context().close();
   }
