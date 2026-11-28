@@ -411,7 +411,7 @@
     for (const key of layouts.keys()) if (!keys.has(key)) layouts.delete(key);
     if (!stream.active || !bodyEl) return;
     const shown = showOriginal || peek || paused ? [] : boxes;
-    const items = streamItems(shown, layouts, dpr, bodyEl.offsetTop);
+    const items = streamItems(shown, layouts, dpr, bodyEl.offsetTop, windowText);
     // After the boxes of this update were laid out (their layouts
     // arrive in the same flush).
     const timer = setTimeout(() => setStreamPaint(id, items).catch(() => {}), 0);

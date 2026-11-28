@@ -4,7 +4,7 @@ import { applyWindowText, windowText } from './window-text.svelte';
 
 describe('windowTextOf', () => {
   it('uses the app font, the source weight and full opacity by default', () => {
-    expect(windowTextOf({})).toEqual({ family: 'var(--ml-font-plain)', weight: 'source', opacity: 1 });
+    expect(windowTextOf({})).toEqual({ family: 'var(--ml-font-plain)', native: '', weight: 'source', opacity: 1 });
   });
 
   it('maps a chosen font to a CSS family with a fallback', () => {
@@ -15,7 +15,7 @@ describe('windowTextOf', () => {
 
   it('falls back for unknown values and clamps the opacity', () => {
     const w = windowTextOf({ overlay: { font_family: 'Nope', font_weight: 'heavy', opacity: 0.1 } });
-    expect(w).toEqual({ family: 'var(--ml-font-plain)', weight: 'source', opacity: 0.3 });
+    expect(w).toEqual({ family: 'var(--ml-font-plain)', native: '', weight: 'source', opacity: 0.3 });
     expect(windowTextOf({ overlay: { opacity: 0.6 } }).opacity).toBe(0.6);
   });
 });

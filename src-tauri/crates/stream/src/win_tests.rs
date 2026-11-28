@@ -103,6 +103,17 @@ impl Picture {
             })
         })
     }
+
+    /// Some pixel in the rectangle is white at half opacity over the
+    /// blue target (about 128, 128, 228).
+    fn has_light(&self, [x, y, w, h]: [usize; 4]) -> bool {
+        (y..y + h).any(|py| {
+            (x..x + w).any(|px| {
+                let i = (py * self.width + px) * 4;
+                self.data[i..i + 3].iter().all(|&v| v > 100)
+            })
+        })
+    }
 }
 
 /// One frame of `window` through Windows.Graphics.Capture: what OBS's
@@ -249,6 +260,8 @@ fn the_composite_shows_the_target_with_the_translations_over_it() {
             background: RED,
             foreground: [255, 255, 255],
             bold: false,
+            font: String::new(),
+            opacity: 1.0,
             font_px: 32.0,
             align: Align::Left,
             lines: vec![Line {
@@ -296,6 +309,34 @@ fn the_composite_shows_the_target_with_the_translations_over_it() {
         close_to(p.at(362, 204), RED) && close_to(p.at(262, 104), BLUE)
     });
     assert!(moved.has_white([170, 200, 200, 60]));
+
+    // Half opacity and a named font: the box lets the target show
+    // through, and the text is still drawn.
+    composite.set_scene(vec![Layer {
+        window: lens,
+        items: vec![Item {
+            rect: [20.0, 20.0, 200.0, 60.0],
+            background: RED,
+            foreground: [255, 255, 255],
+            font: "Yu Mincho".into(),
+            opacity: 0.5,
+            font_px: 32.0,
+            lines: vec![Line {
+                text: "翻訳 OK".into(),
+                rect: [20.0, 20.0, 200.0, 60.0],
+                text_width: 200.0,
+                backed: false,
+            }],
+            ..Item::default()
+        }],
+    }]);
+    let faded = settle(window, "translation box not faded", |p| {
+        close_to(p.at(362, 204), [100, 0, 100])
+    });
+    assert!(
+        faded.has_light([170, 200, 200, 60]),
+        "no text in the faded box"
+    );
 
     // The target is resized: the composite takes the new size.
     // SAFETY: as above.

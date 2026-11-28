@@ -45,7 +45,7 @@ pub struct Line {
 
 /// One translated paragraph: a box that covers the source text and the
 /// lines laid over it. Coordinates as in [`Line`].
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Item {
     pub rect: [f32; 4],
     /// The parts of `rect` the background covers, when it is not all
@@ -56,12 +56,39 @@ pub struct Item {
     pub foreground: [u8; 3],
     #[serde(default)]
     pub bold: bool,
+    /// Font family name. Empty: the default font.
+    #[serde(default)]
+    pub font: String,
+    /// Opacity of the box and its text, 0 to 1.
+    #[serde(default = "opaque")]
+    pub opacity: f32,
     /// Font size in physical pixels.
     pub font_px: f32,
     #[serde(default)]
     pub align: Align,
     #[serde(default)]
     pub lines: Vec<Line>,
+}
+
+fn opaque() -> f32 {
+    1.0
+}
+
+impl Default for Item {
+    fn default() -> Self {
+        Self {
+            rect: [0.0; 4],
+            fills: Vec::new(),
+            background: [0; 3],
+            foreground: [0; 3],
+            bold: false,
+            font: String::new(),
+            opacity: opaque(),
+            font_px: 0.0,
+            align: Align::default(),
+            lines: Vec::new(),
+        }
+    }
 }
 
 /// What one translation window shows.
