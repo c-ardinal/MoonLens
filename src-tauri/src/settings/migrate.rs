@@ -40,11 +40,21 @@ pub const ASR_TIMEOUT_MS: u32 = 60000;
 pub const LEGACY_ACCENT: &str = "#8B5CF6";
 pub const ACCENT: &str = "#FFB547";
 
+/// Translation opacity shipped as the default while no window used the
+/// setting. The window translation now applies it, so the old default
+/// would make every install slightly see-through. The settings slider
+/// moves in 5% steps and cannot produce 0.92.
+pub const LEGACY_OVERLAY_OPACITY: f32 = 0.92;
+
 /// Apply every rule; returns true when anything changed.
 pub fn migrate_legacy_defaults(s: &mut Settings) -> bool {
     let mut changed = false;
     if s.appearance.accent == LEGACY_ACCENT {
         s.appearance.accent = ACCENT.into();
+        changed = true;
+    }
+    if (s.overlay.opacity - LEGACY_OVERLAY_OPACITY).abs() < 1e-6 {
+        s.overlay.opacity = 1.0;
         changed = true;
     }
     for (id, cfg) in s.providers.configs.iter_mut() {
@@ -245,5 +255,16 @@ mod tests {
         s.appearance.accent = "#8b5cf6".into();
         assert!(!migrate_legacy_defaults(&mut s));
         assert_eq!(s.appearance.accent, "#8b5cf6");
+    }
+
+    #[test]
+    fn legacy_default_opacity_becomes_opaque_and_picked_values_stay() {
+        let mut s = Settings::default();
+        s.overlay.opacity = LEGACY_OVERLAY_OPACITY;
+        assert!(migrate_legacy_defaults(&mut s));
+        assert_eq!(s.overlay.opacity, 1.0);
+        s.overlay.opacity = 0.9;
+        assert!(!migrate_legacy_defaults(&mut s));
+        assert_eq!(s.overlay.opacity, 0.9);
     }
 }

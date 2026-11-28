@@ -203,8 +203,14 @@ pub struct Triggers {
 pub struct OverlaySettings {
     #[schemars(range(min = 240, max = 480))]
     pub max_width_px: u32,
-    #[schemars(range(min = 0.5, max = 1.0))]
+    /// Opacity of the translations laid over the source (window
+    /// translation).
+    #[schemars(range(min = 0.3, max = 1.0))]
     pub opacity: f32,
+    /// Font of those translations: a family name or a generic family
+    /// (`sans-serif`, `serif`, `monospace`). Empty = the app's font.
+    pub font_family: String,
+    pub font_weight: OverlayFontWeight,
     #[schemars(range(min = 0, max = 40))]
     pub blur_px: u32,
     pub saturation: f32,
@@ -227,7 +233,9 @@ impl Default for OverlaySettings {
     fn default() -> Self {
         Self {
             max_width_px: 480,
-            opacity: 0.92,
+            opacity: 1.0,
+            font_family: String::new(),
+            font_weight: OverlayFontWeight::Source,
             blur_px: 24,
             saturation: 1.8,
             font_size_px: 14,
@@ -238,6 +246,17 @@ impl Default for OverlaySettings {
             show_in_screenshots: true,
         }
     }
+}
+
+/// Weight of the translations laid over the source.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, Default, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum OverlayFontWeight {
+    /// Bold where the source text is bold.
+    #[default]
+    Source,
+    Normal,
+    Bold,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, Default)]

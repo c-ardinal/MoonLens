@@ -3,6 +3,7 @@ import type { FlowResult } from './flow-layout';
 import type { LensBlock } from './ipc';
 import { liveBoxes } from './live';
 import { streamItems } from './stream';
+import { windowTextOf } from './window-text';
 
 const block = (over: Partial<LensBlock> = {}): LensBlock => ({
   bbox: [40, 20, 200, 40],
@@ -84,5 +85,14 @@ describe('streamItems', () => {
   it('leaves out hidden blocks', () => {
     const boxes = liveBoxes([block({ source: 'a' }), block({ source: 'b' })], new Set([0]), 1);
     expect(streamItems(boxes, new Map(), 1, 0)).toHaveLength(1);
+  });
+
+  it('carries the translation text style to the composite', () => {
+    const boxes = liveBoxes([block({ bold: false })], new Set(), 1);
+    const plain = streamItems(boxes, new Map(), 1, 0)[0];
+    expect([plain.font, plain.bold, plain.opacity]).toEqual(['', false, 1]);
+    const style = windowTextOf({ overlay: { font_family: 'serif', font_weight: 'bold', opacity: 0.5 } });
+    const [item] = streamItems(boxes, new Map(), 1, 0, style);
+    expect([item.font, item.bold, item.opacity]).toEqual(['Yu Mincho', true, 0.5]);
   });
 });
