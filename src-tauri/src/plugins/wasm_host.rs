@@ -135,6 +135,16 @@ fn engine() -> Result<Engine> {
     Ok(ENGINE.get_or_init(|| engine).clone())
 }
 
+/// A store whose code runs until a call arms its own cancel check: a
+/// new store's epoch deadline is zero, so instrumented code (a start
+/// function run while instantiating) would trap at once.
+fn new_store<T>(engine: &Engine, data: T) -> Store<T> {
+    let mut store = Store::new(engine, data);
+    store.set_epoch_deadline(1);
+    store.epoch_deadline_callback(|_| Ok(UpdateDeadline::Continue(1)));
+    store
+}
+
 /// Stops the running call when the caller stops waiting for it (the
 /// future of [`WasmProvider::run`] was dropped, e.g. on a timeout).
 /// The epoch only moves on such a drop, so a running call pays nothing
@@ -171,7 +181,7 @@ fn build_instance(bytes: &[u8]) -> Result<LoadedInstance> {
         wasi,
     };
 
-    let mut store = Store::new(&engine, state);
+    let mut store = new_store(&engine, state);
     let bindings = Plugin::instantiate(&mut store, &component, &linker)
         .context("instantiate plugin component")?;
     Ok(LoadedInstance { store, bindings })
@@ -229,6 +239,11 @@ impl Provider for WasmProvider {
                 }
                 Ok(UpdateDeadline::Continue(1))
             });
+            // Given up on before the check above was armed: its epoch
+            // step came too early to reach the callback.
+            if flag.load(Ordering::Relaxed) {
+                return Err(ProviderError::Other("plugin call cancelled".into()));
+            }
             let wit_input = to_wit_input(input);
             let res = inst
                 .bindings
@@ -386,6 +401,27 @@ mod cancel_tests {
         let res = run.join().unwrap();
         assert!(res.is_err(), "the call should have been stopped");
         assert!(started.elapsed() < Duration::from_secs(10));
+    }
+
+    /// A start function runs while instantiating, before any call arms
+    /// its cancel check.
+    #[test]
+    fn a_start_function_runs_on_a_new_store() {
+        let engine = engine().unwrap();
+        let module = wasmtime::Module::new(
+            &engine,
+            wat::parse_str(
+                r#"(module (global $n (mut i32) (i32.const 0))
+                    (func $init (loop $l
+                      (global.set $n (i32.add (global.get $n) (i32.const 1)))
+                      (br_if $l (i32.lt_u (global.get $n) (i32.const 1000)))))
+                    (start $init))"#,
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let mut store = new_store(&engine, ());
+        wasmtime::Instance::new(&mut store, &module, &[]).unwrap();
     }
 
     /// Another call's cancel does not stop this one.
