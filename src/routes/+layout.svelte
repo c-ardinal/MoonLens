@@ -3,7 +3,13 @@
   import { onDestroy, onMount } from 'svelte';
   import { page } from '$app/state';
   import { afterNavigate, goto } from '$app/navigation';
-  import { getOnboardingStatus, getSettings, onNavigate, onSettingsChanged } from '$lib/ipc';
+  import {
+    getOnboardingStatus,
+    getSettings,
+    mainWindowReady,
+    onNavigate,
+    onSettingsChanged
+  } from '$lib/ipc';
   import { applyAppearance } from '$lib/appearance';
   import { applyLocale } from '$lib/i18n';
   import '$lib/i18n/reactive.svelte';
@@ -59,6 +65,9 @@
     } catch {
       /* backend not reachable during pure-frontend dev; keep defaults */
     }
+    // 起動時：画面構築・外観適用の完了時点でメインウィンドウを表示。
+    // 非表示のウィンドウでは描画フレーム（requestAnimationFrame）が発生しないため、完了直後に通知。
+    if (isMain) mainWindowReady().catch(() => {});
   });
   onDestroy(() => unlisteners.forEach((u) => u()));
 </script>
