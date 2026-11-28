@@ -1,0 +1,1 @@
+- File translation takes several files at once: from the file picker or by dropping them anywhere on the main window. Video and audio files get subtitles one after another (memory stays that of one file); images can be paged through.

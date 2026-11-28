@@ -181,7 +181,9 @@ async fn job(path: &Path, configure: impl FnOnce(&mut Settings)) -> (Job, Status
             updates.lock().unwrap().push(update);
         })
     };
-    let started = service.start_with(path, Stub::default(), notify).unwrap();
+    let started = service
+        .start_with(&[path.to_path_buf()], Stub::default, notify)
+        .unwrap();
     assert_eq!(started.phase, Phase::Running);
     let last = done_rx.recv().await.unwrap();
     let job = Job {
@@ -254,14 +256,106 @@ async fn a_file_that_cannot_be_used_does_not_start_a_job() {
     let _alone = ALONE.lock().await;
     let (job, _) = job(&fixture("jfk.mkv"), |_| {}).await;
     let refused = job.service.start_with(
-        &fixture("silent-video.mp4"),
-        Stub::default(),
+        &[fixture("silent-video.mp4")],
+        Stub::default,
         Arc::new(|_| {}),
     );
     assert!(refused.is_err());
     // The subtitles of the file before are still there.
     assert_eq!(job.service.status().phase, Phase::Done);
     assert_eq!(job.service.status().cues, 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn files_given_together_are_done_one_after_another() {
+    let _alone = ALONE.lock().await;
+    // Any finished job gives the service to work with.
+    let (job, _) = job(&fixture("jfk.mkv"), |_| {}).await;
+    let before = job.storage.recent(10).unwrap().len();
+    let (end_tx, mut end_rx) = tokio::sync::mpsc::unbounded_channel();
+    let phases = Arc::new(Mutex::new(Vec::new()));
+    let notify = {
+        let phases = phases.clone();
+        Arc::new(move |update: Update| {
+            let status = update.status;
+            phases.lock().unwrap().push((status.file, status.phase));
+            if status.phase != Phase::Running {
+                let _ = end_tx.send(status);
+            }
+        })
+    };
+    let started = job
+        .service
+        .start_with(
+            &[
+                fixture("jfk-1080p.mp4"),
+                fixture("silent-video.mp4"),
+                fixture("jfk.mkv"),
+            ],
+            Stub::default,
+            notify,
+        )
+        .unwrap();
+    assert_eq!(started.name, "jfk-1080p.mp4");
+    assert_eq!(started.queued, vec!["jfk.mkv".to_string()]);
+    // The file without audio is refused at once, with its reason.
+    assert_eq!(started.finished.len(), 1);
+    assert_eq!(started.finished[0].name, "silent-video.mp4");
+    assert_eq!(started.finished[0].phase, Phase::Failed);
+    assert!(started.finished[0].error.is_some());
+
+    // The batch ends once: the end of the first file is heard as the
+    // second one running (the speech model stays loaded meanwhile).
+    let last = end_rx.recv().await.unwrap();
+    assert_eq!(last.name, "jfk.mkv");
+    assert_eq!(last.phase, Phase::Done);
+    assert!(last.queued.is_empty());
+    let names: Vec<_> = last
+        .finished
+        .iter()
+        .map(|f| (f.name.as_str(), f.phase))
+        .collect();
+    assert_eq!(
+        names,
+        vec![
+            ("silent-video.mp4", Phase::Failed),
+            ("jfk-1080p.mp4", Phase::Done),
+            ("jfk.mkv", Phase::Done),
+        ]
+    );
+    assert!(end_rx.try_recv().is_err());
+    let phases = phases.lock().unwrap();
+    assert!(phases
+        .iter()
+        .any(|&(file, phase)| file == last.file - 1 && phase == Phase::Running));
+    assert!(phases
+        .iter()
+        .all(|&(file, phase)| phase == Phase::Running || file == last.file));
+
+    // Each file is a record of its own; the export holds the last one.
+    let records = job.storage.recent(10).unwrap();
+    assert_eq!(records.len(), before + 2);
+    assert_eq!(job.service.media(), Some(fixture("jfk.mkv")));
+    assert_eq!(job.service.cues().len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn files_that_all_cannot_be_used_start_nothing() {
+    let _alone = ALONE.lock().await;
+    let (job, done) = job(&fixture("jfk.mkv"), |_| {}).await;
+    let refused = job
+        .service
+        .start_with(
+            &[fixture("silent-video.mp4"), fixture("README.md")],
+            Stub::default,
+            Arc::new(|_| {}),
+        )
+        .unwrap_err();
+    assert!(
+        refused.contains("silent-video.mp4") && refused.contains("README.md"),
+        "{refused}"
+    );
+    assert_eq!(job.service.status(), done);
 }
 
 /// Recognition that takes a moment, so that a job can be stopped
@@ -298,15 +392,19 @@ async fn a_stopped_job_keeps_its_subtitles_until_the_next_file() {
             let _ = cue_tx.send(());
         }
     });
-    job.service.start_with(&long, Slow, notify).unwrap();
-    assert!(job
+    job.service.start_with(&[long], || Slow, notify).unwrap();
+    // A file given while one runs waits for its turn.
+    let waiting = job
         .service
-        .start_with(&fixture("jfk.mkv"), Stub::default(), Arc::new(|_| {}))
-        .is_err());
+        .start_with(&[fixture("jfk.mkv")], Stub::default, Arc::new(|_| {}))
+        .unwrap();
+    assert_eq!(waiting.queued, vec!["jfk.mkv".to_string()]);
     cue_rx.recv().await.unwrap();
     cue_rx.recv().await.unwrap();
     let stopped = job.service.cancel();
     assert_eq!(stopped.phase, Phase::Cancelled);
+    // Stopping also drops the files waiting.
+    assert!(stopped.queued.is_empty(), "{stopped:?}");
     assert!(
         stopped.cues >= 2 && stopped.done_ms < 3_600_000,
         "{stopped:?}"
@@ -333,7 +431,7 @@ async fn a_stopped_job_keeps_its_subtitles_until_the_next_file() {
         }
     });
     job.service
-        .start_with(&fixture("jfk-1080p.mp4"), Stub::default(), notify)
+        .start_with(&[fixture("jfk-1080p.mp4")], Stub::default, notify)
         .unwrap();
     let last = done_rx.recv().await.unwrap();
     assert_eq!((last.cues, last.name.as_str()), (1, "jfk-1080p.mp4"));

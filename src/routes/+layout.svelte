@@ -16,6 +16,7 @@
   import CommandPalette from '$lib/components/CommandPalette.svelte';
   import Toaster from '$lib/components/Toaster.svelte';
   import ContextMenu from '$lib/components/ContextMenu.svelte';
+  import { watchFileDrop } from '$lib/file-drop.svelte';
 
   let { children } = $props();
   const unlisteners: (() => void)[] = [];
@@ -45,6 +46,10 @@
   });
 
   onMount(async () => {
+    // ファイルのドロップ：メインウィンドウの全画面で受付、ファイル翻訳で処理
+    watchFileDrop(() => page.url.pathname !== '/file/' && goto('/file/'))
+      .then((stop) => unlisteners.push(stop))
+      .catch(() => {});
     try {
       const apply = (s: unknown) => {
         applyAppearance(s);

@@ -146,7 +146,7 @@ const IMAGE_RESULT = {
   }
 };
 /** ファイル字幕の進行通知：長時間・長名称のファイル、字幕 12 件（長文を含む）。 */
-const FILE_STATUS = { phase: 'running', name: 'conference-keynote-2026-11-27-full-recording-1080p.mp4', duration_ms: 3 * 3600_000 + 754_000, done_ms: 3600_000 + 125_000, ready_ms: 3600_000 + 120_000, cues: 12, error: null };
+const FILE_STATUS = { phase: 'running', name: 'conference-keynote-2026-11-27-full-recording-1080p.mp4', duration_ms: 3 * 3600_000 + 754_000, done_ms: 3600_000 + 125_000, ready_ms: 3600_000 + 120_000, cues: 12, error: null, file: 1, queued: [], finished: [] };
 const FILE_UPDATES = Array.from({ length: 12 }, (_, i) => ({
   status: { ...FILE_STATUS, cues: i + 1 },
   cue: {
@@ -194,6 +194,7 @@ export async function walkMain(browser, url, { textSize = 'medium', width = 1280
   await reach('file-done', async () => { await pg.evaluate((u) => window.__emit('moonlens://file-subtitle', u), { status: { ...FILE_STATUS, phase: 'done', done_ms: FILE_STATUS.duration_ms, ready_ms: FILE_STATUS.duration_ms }, cue: null }); await pg.getByRole('button', { name: l('file-subtitle:save_srt') }).waitFor({ timeout: 2000 }); }); await visit(pg, 'file-done');
   await reach('file-ffmpeg', async () => { await pg.evaluate(() => { window.__mock.ffmpeg_status = { path: null, check: null }; }); await pg.getByRole('button', { name: l('file-burn:start') }).click({ timeout: 2000 }); await pg.getByText(l('file-burn:guide_place')).waitFor({ timeout: 2000 }); }); await visit(pg, 'file-ffmpeg');
   await pg.mouse.move(0, 0); await pg.evaluate(() => { window.__mock.ffmpeg_status = { path: 'C:\\Tools\\ffmpeg\\bin\\ffmpeg.exe', check: 'ok' }; });
+  await reach('file-batch', async () => { await pg.evaluate((u) => window.__emit('moonlens://file-subtitle', u), { status: { ...FILE_STATUS, cues: 12, queued: ['interview-part-2-long-file-name-for-layout-check.mkv', 'podcast-episode-47.mp3'], finished: [{ name: 'lecture-01.mp4', phase: 'done', cues: 248, error: null }, { name: 'clip-without-audio.mp4', phase: 'failed', cues: 0, error: l('file-subtitle:no_audio_track') }] }, cue: null }); await pg.locator('.batch li').nth(3).waitFor({ timeout: 2000 }); }); await visit(pg, 'file-batch');
   await reach('file-failed', async () => { await pg.evaluate((u) => window.__emit('moonlens://file-subtitle', u), { status: { ...FILE_STATUS, phase: 'failed', error: l('subtitle:speech_recognition_model_not_downloaded') }, cue: null }); await pg.getByRole('alert').waitFor({ timeout: 2000 }); }); await visit(pg, 'file-failed');
   await pg.close();
   pg = await open('/history/'); await visit(pg, 'history');

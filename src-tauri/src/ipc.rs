@@ -1189,9 +1189,9 @@ const INPUT_EXTENSIONS: &[&str] = &[
     "flac", "ogg", "oga", "aiff", "aif", "caf",
 ];
 
-/// ファイル翻訳の対象ファイル（画像・動画・音声）を選択。取消は `None`。
+/// ファイル翻訳の対象ファイル（画像・動画・音声）を選択（複数可）。取消は空。
 #[tauri::command]
-pub async fn pick_input_file(app: AppHandle) -> Result<Option<String>, String> {
+pub async fn pick_input_files(app: AppHandle) -> Result<Vec<String>, String> {
     use tauri_plugin_dialog::DialogExt;
     let dialog = app.dialog().clone();
     let label = crate::tr!("file:image_video_and_audio_files");
@@ -1199,19 +1199,26 @@ pub async fn pick_input_file(app: AppHandle) -> Result<Option<String>, String> {
         dialog
             .file()
             .add_filter(label, INPUT_EXTENSIONS)
-            .blocking_pick_file()
+            .blocking_pick_files()
     })
     .await
     .map_err(|e| e.to_string())?;
-    let Some(file) = chosen else { return Ok(None) };
-    let path = file.into_path().map_err(|e| e.to_string())?;
-    Ok(Some(path.to_string_lossy().to_string()))
+    chosen
+        .unwrap_or_default()
+        .into_iter()
+        .map(|file| {
+            file.into_path()
+                .map(|p| p.to_string_lossy().to_string())
+                .map_err(|e| e.to_string())
+        })
+        .collect()
 }
 
-/// ファイルの字幕生成を開始。進行は `moonlens://file-subtitle` で通知。
+/// ファイルの字幕生成を開始（複数は順次、生成中は待機列へ追加）。
+/// 進行は `moonlens://file-subtitle` で通知。
 #[tauri::command]
 pub async fn start_file_subtitle(
-    path: String,
+    paths: Vec<String>,
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<crate::file_subtitle::Status, String> {
@@ -1219,14 +1226,20 @@ pub async fn start_file_subtitle(
     let on_update = app.clone();
     let notify = std::sync::Arc::new(move |update: crate::file_subtitle::Update| {
         let app = &on_update;
+        // The batch ended: the next file of a batch is already running
+        // when its predecessor's end is heard.
         if update.status.phase != crate::file_subtitle::Phase::Running {
             release_speech_model(app);
         }
         let _ = app.emit(crate::file_subtitle::EVENT, update);
     });
-    let started = state
-        .file_subtitle
-        .start(std::path::Path::new(&path), notify);
+    let started = state.file_subtitle.start(
+        &paths
+            .iter()
+            .map(std::path::PathBuf::from)
+            .collect::<Vec<_>>(),
+        notify,
+    );
     // A file that cannot be used ends no job: the model the preflight
     // loaded goes here, unless a job that was already running holds it.
     if started.is_err()

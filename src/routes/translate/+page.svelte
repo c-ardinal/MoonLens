@@ -19,14 +19,13 @@
   import { copyText } from '$lib/toast.svelte';
   import { parseError, type UiError } from '$lib/errors';
   import { LANGUAGES, SOURCE_LANGUAGES, writtenLanguage } from '$lib/lens-overlay';
-  import { translateLines, type LineHistory } from '$lib/translate-line';
+  import { partJoiner, translateLines, type LineHistory } from '$lib/translate-line';
   import { Speaker } from '$lib/speech.svelte';
 
   /** label は文言のキー ID（表示時に `t()` で取得）。 */
   const SOURCE_LANGS = [{ code: 'auto', label: 'common:detect' }, ...SOURCE_LANGUAGES];
   const TARGET_LANGS = LANGUAGES;
 
-  const MAX_CHARS = 5000;
   const PAIR_KEY = 'moonlens.translate.pair';
   const AUTO_KEY = 'moonlens.translate.auto';
   const DEBOUNCE_MS = 600;
@@ -65,8 +64,7 @@
   let lastSavedKey = '';
 
   const charCount = $derived(inputText.length);
-  const overLimit = $derived(charCount > MAX_CHARS);
-  const canTranslate = $derived(!translating && inputText.trim().length > 0 && !overLimit);
+  const canTranslate = $derived(!translating && inputText.trim().length > 0);
 
   function readPrefs(): void {
     try {
@@ -155,7 +153,6 @@
       error = null;
       return;
     }
-    if (overLimit) return;
 
     const id = ++runId;
     const target = targetLang;
@@ -164,35 +161,26 @@
     error = null;
     const started = performance.now();
     try {
-      let output: string;
-      let usedProvider: string | null;
-      let cloud: boolean;
-      if (inputText.includes('\n')) {
-        // Raw input, not trimmed: blank lines the user left on purpose
-        // stay in the output.
-        const res = await translateLines(
-          inputText,
-          async (line, history) => {
-            const r = await request(line, history);
-            return {
-              text: extractText(r).replace(/\s*\n+\s*/g, ' ').trim(),
-              provider: r.used_provider ?? null,
-              viaCloud: Boolean(r.via_cloud)
-            };
-          },
-          (done, total) => {
-            if (id === runId) progress = t('translate:done_total_lines', { done, total });
-          }
-        );
-        output = res.output;
-        usedProvider = res.firstProvider;
-        cloud = res.firstViaCloud;
-      } else {
-        const r = await request(text, []);
-        output = extractText(r).trim();
-        usedProvider = r.used_provider ?? null;
-        cloud = Boolean(r.via_cloud);
-      }
+      // 行単位・長文は文単位の区間で順次翻訳（前の区間を文脈に参照）。
+      // 入力は未加工：意図的な空行を訳文でも維持
+      const res = await translateLines(
+        inputText.includes('\n') ? inputText : text,
+        async (line, history) => {
+          const r = await request(line, history);
+          return {
+            text: extractText(r).replace(/\s*\n+\s*/g, ' ').trim(),
+            provider: r.used_provider ?? null,
+            viaCloud: Boolean(r.via_cloud)
+          };
+        },
+        (done, total) => {
+          if (id === runId && total > 1) progress = t('translate:progress_percent', { n: Math.floor((done / total) * 100) });
+        },
+        partJoiner(target)
+      );
+      const output = res.output;
+      const usedProvider = res.firstProvider;
+      const cloud = res.firstViaCloud;
       if (id !== runId) return;
       resultText = output;
       resultLang = target;
@@ -363,8 +351,8 @@
         onkeydown={onKeyDown}
       ></textarea>
       <div class="flex items-center justify-between gap-2 h-14 border-t border-border px-3">
-        <span class="text-xs tabular-nums {overLimit ? 'text-red-500' : 'text-ink-faint'}">
-          {charCount.toLocaleString()} / {MAX_CHARS.toLocaleString()}{overLimit ? t('translate:over_the_limit') : ''}
+        <span class="text-xs tabular-nums text-ink-faint">
+          {t('translate:chars_n', { n: charCount.toLocaleString() })}
         </span>
         <div class="flex items-center gap-2">
           {#if inputText}
