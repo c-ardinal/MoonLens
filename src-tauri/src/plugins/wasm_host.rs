@@ -11,7 +11,7 @@
 //! against the SDK WIT, which is kept in lockstep with the host WIT.
 
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use anyhow::{Context, Result};
@@ -135,6 +135,48 @@ fn engine() -> Result<Engine> {
     Ok(ENGINE.get_or_init(|| engine).clone())
 }
 
+/// Period of the epoch ticker while a plugin call runs.
+const TICK: std::time::Duration = std::time::Duration::from_millis(100);
+
+/// Plugin calls running now; the ticker sleeps while there are none.
+static RUNNING: AtomicUsize = AtomicUsize::new(0);
+
+/// Marks a plugin call as running: while one runs, the epoch moves
+/// every [`TICK`], so a cancel whose own epoch step a callback missed
+/// (it read the flag just before the step, then re-armed past it) is
+/// still seen within one tick. Idle, the ticker thread is parked.
+struct Running;
+
+impl Running {
+    fn start(engine: &Engine) -> Self {
+        static TICKER: OnceLock<std::thread::Thread> = OnceLock::new();
+        let ticker = TICKER.get_or_init(|| {
+            let engine = engine.clone();
+            std::thread::Builder::new()
+                .name("wasm-epoch".into())
+                .spawn(move || loop {
+                    while RUNNING.load(Ordering::Acquire) == 0 {
+                        std::thread::park();
+                    }
+                    std::thread::sleep(TICK);
+                    engine.increment_epoch();
+                })
+                .expect("spawn wasm epoch ticker")
+                .thread()
+                .clone()
+        });
+        RUNNING.fetch_add(1, Ordering::AcqRel);
+        ticker.unpark();
+        Self
+    }
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        RUNNING.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
 /// A store whose code runs until a call arms its own cancel check: a
 /// new store's epoch deadline is zero, so instrumented code (a start
 /// function run while instantiating) would trap at once.
@@ -245,10 +287,12 @@ impl Provider for WasmProvider {
                 return Err(ProviderError::Other("plugin call cancelled".into()));
             }
             let wit_input = to_wit_input(input);
+            let running = Running::start(&inst.store.engine().clone());
             let res = inst
                 .bindings
                 .moonlens_plugin_provider()
                 .call_run(&mut inst.store, &wit_input);
+            drop(running);
             if flag.load(Ordering::Relaxed) {
                 // A trapped instance may be left half-way: start afresh.
                 *guard = None;
@@ -398,6 +442,44 @@ mod cancel_tests {
         });
         std::thread::sleep(Duration::from_millis(200));
         drop(cancel);
+        let res = run.join().unwrap();
+        assert!(res.is_err(), "the call should have been stopped");
+        assert!(started.elapsed() < Duration::from_secs(10));
+    }
+
+    /// A cancel whose epoch step went unseen (a callback read the flag
+    /// just before it and re-armed past it) still stops the call: the
+    /// ticker moves the epoch while a call runs.
+    #[test]
+    fn a_cancel_missed_by_the_callback_still_stops_the_call() {
+        let engine = engine().unwrap();
+        let module = wasmtime::Module::new(
+            &engine,
+            wat::parse_str(r#"(module (func (export "spin") (loop $l (br $l))))"#).unwrap(),
+        )
+        .unwrap();
+        let flag = Arc::new(AtomicBool::new(false));
+        let stop = flag.clone();
+        let started = Instant::now();
+        let run = std::thread::spawn(move || {
+            let mut store = new_store(&engine, ());
+            store.set_epoch_deadline(1);
+            store.epoch_deadline_callback(move |_| {
+                if stop.load(Ordering::Relaxed) {
+                    anyhow::bail!("plugin call cancelled");
+                }
+                Ok(UpdateDeadline::Continue(1))
+            });
+            let instance = wasmtime::Instance::new(&mut store, &module, &[]).unwrap();
+            let spin = instance
+                .get_typed_func::<(), ()>(&mut store, "spin")
+                .unwrap();
+            let _running = Running::start(&engine);
+            spin.call(&mut store, ())
+        });
+        std::thread::sleep(Duration::from_millis(200));
+        // The flag alone, without the epoch step of `Cancel::drop`.
+        flag.store(true, Ordering::Relaxed);
         let res = run.join().unwrap();
         assert!(res.is_err(), "the call should have been stopped");
         assert!(started.elapsed() < Duration::from_secs(10));
