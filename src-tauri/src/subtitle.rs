@@ -69,6 +69,12 @@ pub enum SubtitleEvent {
         /// Language of `translated` (the target when this chunk was
         /// translated; a change of settings applies to later chunks).
         language: String,
+        /// Source and target language of the history record, as they
+        /// were when this chunk was translated (a conversation: from the
+        /// other person's language into the user's). `None`: read from
+        /// the settings when it is saved.
+        #[serde(skip)]
+        record: Option<(String, String)>,
     },
     /// A short sentence that keeps coming back: the window asks whether
     /// to block it from now on (see `subtitle_filter`).
@@ -559,8 +565,7 @@ impl SubtitleService {
             .unwrap_or_default();
         let target_in = target.clone();
         let recorder = Recorder::new(self.storage.clone(), self.settings.clone())
-            .conversation(source == AudioSource::Microphone)
-            .target(target.clone());
+            .conversation(source == AudioSource::Microphone);
         let id = label.to_string();
         let mode = Mode::of(source);
         let started = SubtitleEvent::Started {
@@ -866,17 +871,6 @@ pub async fn run_loop(
             reviser.clear();
         }
         let conversation = mode == Mode::Conversation;
-        if !conversation {
-            let next = Languages {
-                source: snap.subtitle.source_language.clone(),
-                target: target.resolve(&snap.subtitle),
-            };
-            // The target changed: the open sentence ends in the old one.
-            if correcting && next != languages && !languages.target.is_empty() {
-                pause(&mut lines, &mut reviser, &languages);
-            }
-            languages = next;
-        }
         let chunk_samples = (snap.subtitle.chunk_seconds * 16_000.0) as usize;
         let overlap_samples = (snap.subtitle.overlap_seconds * 16_000.0) as usize;
         drop(snap);
@@ -997,9 +991,22 @@ pub async fn run_loop(
             revised(&mut stock, revision);
         }
         set_phase(Phase::Recognizing);
-        // Read now, not when the wait for this audio began: a partner
-        // language chosen during a silence applies to what is said next.
+        // Read now, not when the wait for this audio began: a language
+        // chosen during a silence or the work above applies to what is
+        // said next.
         let pair = conversation.then(|| target.pair(&settings.snapshot().subtitle));
+        if !conversation {
+            let subtitle = &settings.snapshot().subtitle;
+            let next = Languages {
+                source: subtitle.source_language.clone(),
+                target: target.resolve(subtitle),
+            };
+            // The target changed: the open sentence ends in the old one.
+            if correcting && next != languages && !languages.target.is_empty() {
+                pause(&mut lines, &mut reviser, &languages);
+            }
+            languages = next;
+        }
         let seconds = to_send.len() as f32 / 16_000.0;
         let started = std::time::Instant::now();
         let pcm_bytes = pcm16_to_bytes(&to_send);
@@ -1107,6 +1114,10 @@ pub async fn run_loop(
                     duration_ms,
                     speaker,
                     language: languages.target.clone(),
+                    record: Some(match &pair {
+                        Some(pair) => (pair.partner.clone(), pair.own.clone()),
+                        None => (languages.source.clone(), languages.target.clone()),
+                    }),
                 });
                 if correcting && flush {
                     pause(&mut lines, &mut reviser, &languages);
@@ -1318,6 +1329,7 @@ mod tests {
                 duration_ms: 0,
                 speaker: None,
                 language: "ja".into(),
+                record: None,
             },
             SubtitleEvent::Revised(crate::subtitle_revise::Revision {
                 replaces: vec![7],
@@ -1456,6 +1468,7 @@ mod tests {
             duration_ms: 0,
             speaker: Some(Speaker::Partner),
             language: "ja".into(),
+            record: None,
         };
         assert_eq!(
             serde_json::to_value(&said).unwrap()["speaker"],
