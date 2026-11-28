@@ -6,10 +6,8 @@
   import { goto } from '$app/navigation';
   import { Captions, FileText, FolderOpen, Square } from 'lucide-svelte';
   import {
-    burnFileSubtitle,
     cancelBurnFileSubtitle,
     exportFileSubtitle,
-    onFileBurn,
     type SubtitleExportContent,
     type SubtitleExportFormat
   } from '$lib/ipc';
@@ -17,7 +15,6 @@
     PHASE_LABELS,
     positionLabel,
     progressRatio,
-    type FileBurnUpdate,
     type FileSubtitleCue,
     type FileSubtitleJob
   } from '$lib/file-subtitle';
@@ -26,6 +23,7 @@
   import { errorText, type UiError } from '$lib/errors';
   import { notify, notifyError } from '$lib/toast.svelte';
   import BurnButton from '$lib/components/BurnButton.svelte';
+  import { fileBurn } from '$lib/file-burn.svelte';
 
   let {
     status,
@@ -91,31 +89,11 @@
     ['both', 'subtitle-record-detail:both']
   ];
 
-  // 字幕合成：保存先の選択後、本体側で逐次処理
-  let burn = $state<FileBurnUpdate | null>(null);
-  const burning = $derived(burn?.phase === 'running');
-  $effect(() => {
-    const off = onFileBurn((update) => {
-      burn = update;
-      if (update.phase === 'done') notify(t('file-subtitle:saved_file', { file: update.file }));
-      if (update.phase === 'failed') notifyError(update.error ?? '');
-    });
-    return () => void off.then((f) => f());
-  });
-  /** 合成対象の再生時間（開始時点の値：合成中に別ファイルを開いた場合も不変）。 */
-  let burnTotal = $state<number | null>(null);
-  const burnPercent = $derived(
-    burn && burnTotal ? Math.min(100, Math.round((burn.done_ms / burnTotal) * 100)) : null
-  );
-
-  async function startBurn() {
-    burnTotal = status.duration_ms;
-    try {
-      await burnFileSubtitle(content);
-    } catch (e) {
-      notifyError(t('file-burn:failed', { e: errorText(e) }));
-    }
-  }
+  // 字幕合成：保存先の選択後、本体側で逐次処理（状態は画面の切替後も保持）
+  fileBurn.listen();
+  const burning = $derived(fileBurn.running);
+  const burnPercent = $derived(fileBurn.percent);
+  const startBurn = () => fileBurn.start(content, status.duration_ms);
 
   async function save(format: SubtitleExportFormat) {
     try {
