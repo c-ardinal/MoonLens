@@ -278,6 +278,9 @@ pub struct SubtitleSettings {
     /// Face-to-face conversation (microphone): the language of the
     /// person the user talks to. The user's own is `target_language`.
     pub conversation_language: String,
+    /// Recording device for the microphone source, by its OS name.
+    /// Empty: the OS default recording device.
+    pub microphone: String,
     pub model: String,
     pub fallback_model: String,
     #[schemars(range(min = 0, max = 3))]
@@ -313,6 +316,7 @@ impl Default for SubtitleSettings {
             source_language: "auto".into(),
             target_language: "ja".into(),
             conversation_language: "en".into(),
+            microphone: String::new(),
             model: "large-v3-turbo".into(),
             fallback_model: "base".into(),
             vad_aggressiveness: 2,

@@ -604,7 +604,7 @@
             {t('subtitle:audio_translation_is_stopped')}
           {:else}
             {inputHint(input, view.source.kind === 'app' ? source : null, conversation)}
-            {#if view.source.kind === 'system' && view.device}<br />{t('subtitle:audio_source_device', { device: view.device })}{/if}
+            {#if view.source.kind !== 'app' && view.device}<br />{t('subtitle:audio_source_device', { device: view.device })}{/if}
           {/if}
         </p>
       {/if}
