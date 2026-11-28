@@ -627,6 +627,11 @@ pub mod engine {
     /// The two networks on one backend.
     pub(super) trait Networks: Reader {
         fn backend(&self) -> Backend;
+        /// The backend in the log, with where recognition runs when
+        /// that differs from detection.
+        fn label(&self) -> &'static str {
+            self.backend().name()
+        }
         fn plan(&self) -> RecPlan;
         /// `[1, 3, h, w]` in, the probability map and its `(h, w)` out.
         fn det(&self, input: Vec<f32>, h: usize, w: usize) -> Result<(Vec<f32>, usize, usize)>;
@@ -735,7 +740,8 @@ pub mod engine {
     struct OnnxNetworks {
         det: Detector,
         rec: OnnxReader,
-        device: Device,
+        /// Where recognition runs (detection may run elsewhere).
+        rec_device: Device,
         backend: Backend,
         plan: RecPlan,
     }
@@ -753,9 +759,23 @@ pub mod engine {
         /// holds the model in memory once more.
         const SCRIPT_SESSIONS: usize = 2;
 
-        fn load(dir: &Path, generation: Generation, backend: Backend) -> Result<Self> {
+        /// `rec_on_cpu`: on [`Backend::DirectMl`], detection on the GPU
+        /// and recognition on the CPU. DirectML pays per call, and
+        /// recognition makes a call per line width: on an RTX 4080 it
+        /// took 40–60 ms a line where the CPU takes a fraction of that.
+        fn load(
+            dir: &Path,
+            generation: Generation,
+            backend: Backend,
+            rec_on_cpu: bool,
+        ) -> Result<Self> {
             let (det, rec) = generation.onnx_files();
-            let (device, plan) = if backend == Backend::DirectMl {
+            let det_device = if backend == Backend::DirectMl {
+                Device::DirectMl
+            } else {
+                Device::Cpu
+            };
+            let (rec_device, plan) = if det_device == Device::DirectMl && !rec_on_cpu {
                 (Device::DirectMl, Self::GPU_PLAN)
             } else {
                 // Line by line: a batch gains nothing on the CPU
@@ -764,9 +784,9 @@ pub mod engine {
                 (Device::Cpu, RecPlan { workers, batch: 1 })
             };
             Ok(Self {
-                det: Detector::load(dir, det, device)?,
-                rec: OnnxReader(Recognizer::load(dir, rec, device, plan.workers)?),
-                device,
+                det: Detector::load(dir, det, det_device)?,
+                rec: OnnxReader(Recognizer::load(dir, rec, rec_device, plan.workers)?),
+                rec_device,
                 backend,
                 plan,
             })
@@ -777,6 +797,13 @@ pub mod engine {
     impl Networks for OnnxNetworks {
         fn backend(&self) -> Backend {
             self.backend
+        }
+
+        fn label(&self) -> &'static str {
+            match (self.backend, self.rec_device) {
+                (Backend::DirectMl, Device::Cpu) => "directml + cpu recognition",
+                (backend, _) => backend.name(),
+            }
         }
 
         fn plan(&self) -> RecPlan {
@@ -796,7 +823,7 @@ pub mod engine {
             Ok(Box::new(OnnxReader(Recognizer::load(
                 dir,
                 file,
-                self.device,
+                self.rec_device,
                 sessions,
             )?)))
         }
@@ -842,10 +869,28 @@ pub mod engine {
             Backend::Rten => Ok(Box::new(RtenNetworks::load(dir, generation)?)),
             #[cfg(feature = "ocr-onnx")]
             Backend::DirectMl | Backend::OnnxCpu => {
-                Ok(Box::new(OnnxNetworks::load(dir, generation, backend)?))
+                Ok(Box::new(OnnxNetworks::load(dir, generation, backend, false)?))
             }
             other => Err(anyhow!("{} is not part of this build", other.name())),
         }
+    }
+
+    /// The ways `backend` can run the networks, each measured against
+    /// the others: DirectML also with recognition on the CPU.
+    fn arrangements(
+        dir: &Path,
+        generation: Generation,
+        backend: Backend,
+    ) -> Vec<Result<Box<dyn Networks>>> {
+        let mut list = vec![networks(dir, generation, backend)];
+        #[cfg(feature = "ocr-onnx")]
+        if backend == Backend::DirectMl && list[0].is_ok() {
+            list.push(
+                OnnxNetworks::load(dir, generation, backend, true)
+                    .map(|n| Box::new(n) as Box<dyn Networks>),
+            );
+        }
+        list
     }
     /// Unclip ratio for the bbox we report (≈ the visible glyph extent).
     const REPORT_UNCLIP_RATIO: f32 = 0.9;
@@ -1135,9 +1180,12 @@ pub mod engine {
         }
     }
 
-    /// A stand-in for a line of text: bars of varying width.
+    /// A stand-in for a line of text: bars of varying width. Each
+    /// seed gives a line of its own padded width, as the lines of a
+    /// real reading mostly are: a backend that pays per call or per
+    /// input shape pays here what it pays in use.
     fn bench_line(seed: u32) -> RgbImage {
-        RgbImage::from_fn(320, REC_HEIGHT, |x, y| {
+        RgbImage::from_fn(96 + 64 * seed, REC_HEIGHT, |x, y| {
             let on = (x / (3 + (x / 40 + seed) % 5)).is_multiple_of(2) && (8..40).contains(&y);
             image::Rgb(if on { [20, 20, 20] } else { [240, 240, 240] })
         })
@@ -1165,9 +1213,13 @@ pub mod engine {
             };
             let mut loaded: Vec<Self> = Vec::new();
             for backend in want.candidates() {
-                match networks(dir, generation, backend) {
-                    Ok(n) => loaded.push(engine(n)),
-                    Err(e) => tracing::info!("ocr backend {} unavailable: {e:#}", backend.name()),
+                for n in arrangements(dir, generation, backend) {
+                    match n {
+                        Ok(n) => loaded.push(engine(n)),
+                        Err(e) => {
+                            tracing::info!("ocr backend {} unavailable: {e:#}", backend.name())
+                        }
+                    }
                 }
             }
             // One candidate needs no race, but must still prove it runs.
@@ -1176,13 +1228,13 @@ pub mod engine {
                 match e.bench() {
                     Ok(t) => timed.push((e, t)),
                     Err(err) => {
-                        tracing::info!("ocr backend {} failed: {err:#}", e.backend().name())
+                        tracing::info!("ocr backend {} failed: {err:#}", e.label())
                     }
                 }
             }
             let report: Vec<String> = timed
                 .iter()
-                .map(|(e, t)| format!("{} {} ms", e.backend().name(), t.as_millis()))
+                .map(|(e, t)| format!("{} {} ms", e.label(), t.as_millis()))
                 .collect();
             let mut best = match timed.into_iter().min_by_key(|(_, t)| *t) {
                 Some((e, _)) => e,
@@ -1192,7 +1244,7 @@ pub mod engine {
             let scripts: Vec<&str> = best.scripts.iter().map(|s| s.script.id).collect();
             tracing::info!(
                 "ocr backend: {} (measured: {}), models: {}, scripts: {}",
-                best.backend().name(),
+                best.label(),
                 if report.is_empty() {
                     "nothing else available".to_string()
                 } else {
@@ -1239,7 +1291,7 @@ pub mod engine {
         #[cfg(all(test, feature = "ocr-onnx"))]
         pub(super) fn load_cpu_with_gpu_plan(dir: &Path) -> Result<Self> {
             let generation = Generation::on_disk(dir).ok_or_else(|| anyhow!("no models"))?;
-            let mut networks = OnnxNetworks::load(dir, generation, Backend::OnnxCpu)?;
+            let mut networks = OnnxNetworks::load(dir, generation, Backend::OnnxCpu, false)?;
             networks.plan = OnnxNetworks::GPU_PLAN;
             let mut engine = Self::load(
                 dir,
@@ -1257,7 +1309,12 @@ pub mod engine {
             self.networks.backend()
         }
 
-        /// Time of one detection and eight lines, after a first pass
+        /// [`Self::backend`] in the log (see [`Networks::label`]).
+        pub fn label(&self) -> &'static str {
+            self.networks.label()
+        }
+
+        /// Time of one detection and eight lines of eight widths, after a first pass
         /// that pays the one-time costs (graph and shader compilation).
         fn bench(&self) -> Result<std::time::Duration> {
             let (h, w) = (320usize, 480usize);
@@ -1391,7 +1448,7 @@ pub mod engine {
             // runs on every reading, recognition on new lines only.
             tracing::info!(
                 "ppocr ({}): detection {det_ms} ms, recognition {rec_ms} ms for {} new of {} lines",
-                self.backend().name(),
+                self.label(),
                 fresh.len(),
                 crops.len()
             );

@@ -605,6 +605,9 @@ mod engine {
         /// The weights really sit on a GPU (not the CPU fallback).
         on_gpu: bool,
         template: Option<String>,
+        /// [`warm_up`] ran on this load: the GPU's pipelines are built,
+        /// and a second run would only drop the prompt cache.
+        warmed: bool,
         /// Boxed so its address is stable for the session's borrow.
         model: Box<LlamaModel>,
     }
@@ -780,6 +783,7 @@ mod engine {
             n_gpu_layers: params.n_gpu_layers,
             on_gpu,
             template,
+            warmed: false,
             model: Box::new(model),
         });
         Ok(())
@@ -957,12 +961,17 @@ mod engine {
     /// keeps it on disk per executable: the first requests of a new
     /// build took 12-18 s each in its prompt evaluation, later ones
     /// 0.01 s. Nothing of the run stays in the context. A model on the
-    /// CPU compiles nothing and is left alone.
+    /// CPU compiles nothing and is left alone; so is a model already
+    /// warmed up (preload runs many times per load).
     pub fn warm_up(path: &Path, params: &GenParams) -> Result<(), ProviderError> {
         let cell = cell_for(path);
         let mut guard = cell.lock();
         match guard.as_mut() {
-            Some(loaded) if loaded.on_gpu => warm_up_loaded(loaded, params),
+            Some(loaded) if loaded.on_gpu && !loaded.warmed => {
+                warm_up_loaded(loaded, params)?;
+                loaded.warmed = true;
+                Ok(())
+            }
             _ => Ok(()),
         }
     }
