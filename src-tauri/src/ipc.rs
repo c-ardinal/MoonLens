@@ -2372,6 +2372,18 @@ pub async fn change_models_dir(
     let from = ocr_ocrs::default_models_dir().ok_or("no data dir")?;
     let to = models_dir_target(&path)?;
     md::check_target(&from, &to).map_err(models_dir_problem)?;
+    // A move into the current folder may still owe deletions in the
+    // folder before it; its record lives here and must not be lost.
+    let f = from.clone();
+    let pending = tokio::task::spawn_blocking(move || {
+        md::finish_pending(&f);
+        md::has_pending(&f)
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    if pending {
+        return Err(tr!("models-dir:pending_cleanup"));
+    }
     let (mut made, mut moved) = (Vec::new(), Vec::new());
     if move_models {
         let (f, t) = (from.clone(), to.clone());

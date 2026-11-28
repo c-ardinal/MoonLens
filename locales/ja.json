@@ -496,6 +496,7 @@
   "models-dir:nested": "現在の保存先の内側・上位のフォルダーは指定不可",
   "models-dir:no_space": "残容量不足：必要 {need}／残容量 {free}",
   "models-dir:not_absolute": "絶対パスで指定",
+  "models-dir:pending_cleanup": "旧保存先に削除未了のファイルが存在。再起動後に再実行",
   "models-dir:same": "現在の保存先と同一",
   "models:arabic_script": "アラビア文字",
   "models:cpu_gpu_use_off": "CPU（GPU 使用：無効）",

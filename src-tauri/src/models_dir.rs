@@ -427,6 +427,11 @@ fn remove_empty_dirs(dir: &Path) {
     let _ = std::fs::remove_dir(dir);
 }
 
+/// A move into `root` still has originals to delete.
+pub fn has_pending(root: &Path) -> bool {
+    root.join(MOVED_FROM_MARKER).exists()
+}
+
 /// At start: finish a move into `root` whose originals could not all be
 /// deleted then. The marker stays while some of them remain.
 pub fn finish_pending(root: &Path) {
@@ -590,6 +595,20 @@ mod tests {
         assert!(!from.join("lib.dll").exists());
         assert!(from.join("user-file.txt").exists());
         assert!(!to.join(MOVED_FROM_MARKER).exists());
+        assert!(!has_pending(&to));
+    }
+
+    #[test]
+    fn a_record_with_originals_still_present_stays() {
+        let t = tempfile::tempdir().unwrap();
+        let (from, to) = (t.path().join("old"), t.path().join("new"));
+        put(&from, "lib.dll", b"runtime");
+        // The copy is gone: the original must stay, and so must the record.
+        std::fs::create_dir_all(&to).unwrap();
+        write_marker(&from, &to, &[PathBuf::from("lib.dll")]).unwrap();
+        finish_pending(&to);
+        assert!(from.join("lib.dll").exists());
+        assert!(has_pending(&to));
     }
 
     #[test]

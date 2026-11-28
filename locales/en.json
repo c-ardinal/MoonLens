@@ -496,6 +496,7 @@
   "models-dir:nested": "Choose a folder outside the current one",
   "models-dir:no_space": "Not enough space (needs {need}, free {free})",
   "models-dir:not_absolute": "Use an absolute path",
+  "models-dir:pending_cleanup": "Old model files are still waiting to be deleted. Restart MoonLens and try again",
   "models-dir:same": "Same as the current folder",
   "models:arabic_script": "Arabic script",
   "models:cpu_gpu_use_off": "CPU (GPU use: off)",
