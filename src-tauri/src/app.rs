@@ -147,6 +147,9 @@ macro_rules! all_commands {
             ipc::hide_main,
             ipc::quit_app,
             ipc::data_locations,
+            ipc::pick_models_dir,
+            ipc::check_models_dir,
+            ipc::change_models_dir,
             ipc::list_orphan_llm_files,
             ipc::delete_orphan_llm_file,
         ]
@@ -200,6 +203,13 @@ pub fn build() -> Result<()> {
             let settings = Arc::new(SettingsStore::load_or_default(&handle)?);
             crate::apply_log_level(settings.snapshot().privacy.log_level);
             crate::i18n::apply(&settings.snapshot().appearance.ui_language);
+            crate::models_dir::apply(&settings.snapshot().storage.models_dir);
+            // Originals a move could not delete while they were loaded.
+            std::thread::spawn(|| {
+                if let Some(dir) = crate::providers::ocr_ocrs::default_models_dir() {
+                    crate::models_dir::finish_pending(&dir);
+                }
+            });
             let settings_watcher = Watcher::spawn(settings.clone())?;
             // Wire disk reloads to the parts of the app that need to
             // react (providers + hotkeys). `subscribe` returns a fresh
@@ -214,6 +224,7 @@ pub fn build() -> Result<()> {
             tauri::async_runtime::spawn(async move {
                 while let Ok(snapshot) = reload_rx.recv().await {
                     crate::apply_log_level(snapshot.privacy.log_level);
+                    crate::models_dir::apply(&snapshot.storage.models_dir);
                     if crate::i18n::apply(&snapshot.appearance.ui_language) {
                         retitle(&reload_handle);
                     }
