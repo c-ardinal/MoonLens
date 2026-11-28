@@ -200,6 +200,20 @@ opt-level = 3
 panic = "abort"
 strip = true
 
+# `npm run tauri:dev:fast`: the speed of a release build without its
+# link-time optimisation, for judging speed on a developer's PC. In a
+# plain dev build generic code (image resizing, PNG) is compiled into
+# this crate unoptimised, so OCR reads take about four times as long.
+# Debug assertions stay on: console window and dev autostart name as in
+# `tauri dev`.
+[profile.fast]
+inherits = "release"
+lto = false
+codegen-units = 16
+strip = false
+debug-assertions = true
+incremental = true
+
 # OCR inference in an unoptimized build takes ~30 s per capture, which
 # makes `tauri dev` (and the debug-mode test suite) feel broken.
 # Optimize the ML / image crates even in dev; our own crate stays fast
