@@ -613,7 +613,7 @@
               conversation,
               view.source.kind === 'call' ? view.device || null : null
             )}
-            {#if view.source.kind === 'system' && view.device}<br />{t('subtitle:audio_source_device', { device: view.device })}{/if}
+            {#if view.source.kind !== 'app' && view.source.kind !== 'call' && view.device}<br />{t('subtitle:audio_source_device', { device: view.device })}{/if}
           {/if}
         </p>
       {/if}

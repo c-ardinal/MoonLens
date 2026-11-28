@@ -1670,6 +1670,15 @@ pub async fn list_audio_apps() -> Result<crate::audio_apps::AudioApps, String> {
         .map_err(|e| e.to_string())
 }
 
+/// Recording devices for the microphone source (settings).
+#[tauri::command]
+pub async fn list_microphones() -> Result<Vec<crate::audio::Microphone>, String> {
+    tauri::async_runtime::spawn_blocking(crate::audio::backend::list_microphones)
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| format!("{e:#}"))
+}
+
 /// Describes which first-run guidance the UI should show. Exposed as a
 /// single struct so the frontend can decide in one round-trip.
 #[derive(serde::Serialize)]

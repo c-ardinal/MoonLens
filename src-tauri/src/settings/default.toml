@@ -56,6 +56,9 @@ show_in_screenshots = true
 source_language = "auto"
 target_language = "ja"
 conversation_language = "en"
+# Recording device for the microphone source (OS name). Empty: the OS
+# default recording device.
+microphone = ""
 model = "large-v3-turbo"
 fallback_model = "base"
 vad_aggressiveness = 2

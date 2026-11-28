@@ -642,6 +642,7 @@ impl SubtitleService {
         // A call without headphones: the other person's voice comes back
         // through the microphone.
         let echo = (parts.len() > 1).then(echo::Clock::default);
+        let microphone = self.settings.snapshot().subtitle.microphone.clone();
         let mut streams = Vec::with_capacity(parts.len());
         let mut loops = Vec::with_capacity(parts.len());
         for part in parts {
@@ -654,7 +655,7 @@ impl SubtitleService {
             // way in.
             let (tap_tx, tap_rx) = mpsc::channel::<AudioFrame>(TAP_QUEUE);
             // A failure drops the captures opened so far.
-            let stream = LoopbackStream::start_with(part.capture, tap_tx)?;
+            let stream = LoopbackStream::open(part.capture, &microphone, tap_tx)?;
             // A microphone never pauses by itself: the gate passes speech
             // only.
             let gate = part.gated.then(VoiceGate::default);
