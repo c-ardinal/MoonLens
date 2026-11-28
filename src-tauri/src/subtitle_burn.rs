@@ -543,7 +543,12 @@ pub fn burn(
     if same_file(&input, &output) {
         return Err(BurnError::SameAsSource);
     }
-    let probe = probe(job.ffmpeg, &input, cancel)?;
+    let mut probe = probe(job.ffmpeg, &input, cancel)?;
+    // 4:2:0 encoders (x264 and others) need even sizes: an odd frame gets
+    // one black row or column, and every later step uses the padded size.
+    let odd = probe.width % 2 == 1 || probe.height % 2 == 1;
+    probe.width += probe.width % 2;
+    probe.height += probe.height % 2;
     let encoder = match job.encoder {
         Some(e) => e,
         None => match pick_encoder(job.ffmpeg, probe.width, probe.height, cancel) {
@@ -569,7 +574,11 @@ pub fn burn(
             font.family,
         ),
     )?;
-    let mut filter = "subtitles=subs.ass".to_string();
+    let mut filter = if odd {
+        format!("pad={}:{},subtitles=subs.ass", probe.width, probe.height)
+    } else {
+        "subtitles=subs.ass".to_string()
+    };
     if let Some(file) = &font.file {
         std::fs::copy(
             file,
@@ -1020,6 +1029,42 @@ mod tests {
         assert!(gray(130) > 200, "bottom {}", gray(130));
         assert_eq!(check_ffmpeg(&ffmpeg), FfmpegCheck::Ok);
         assert_eq!(check_ffmpeg(&input), FfmpegCheck::NotFfmpeg);
+
+        // An odd-sized frame is padded to even for 4:2:0 encoders.
+        let odd = dir.join("odd.mp4");
+        let made = command(&ffmpeg)
+            .args([
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+            ])
+            .arg("color=c=black:s=320x180:d=1:r=10,format=yuv444p,scale=321:181")
+            .args(["-c:v", "ffv1"])
+            .arg(dir.join("odd.mkv"))
+            .status()
+            .is_ok_and(|s| s.success());
+        assert!(made);
+        let report = burn(
+            &Job {
+                ffmpeg: &ffmpeg,
+                input: &dir.join("odd.mkv"),
+                output: &odd,
+                lines: &lines,
+                content: ExportContent::Translated,
+                language: "ja",
+                encoder: None,
+            },
+            |_| {},
+            &AtomicBool::new(false),
+        )
+        .unwrap();
+        assert_eq!((report.width, report.height), (322, 182));
+        let p = probe(&ffmpeg, &odd, &AtomicBool::new(false)).unwrap();
+        assert_eq!((p.width, p.height), (322, 182));
 
         // A quarter-turned video is laid out on its upright frame.
         let turned = dir.join("turned.mp4");
