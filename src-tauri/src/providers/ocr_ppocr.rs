@@ -1278,7 +1278,7 @@ pub mod engine {
             let rgb = img.to_rgb8();
             let t = std::time::Instant::now();
             let boxes = self.detect(&rgb, p)?;
-            tracing::debug!("ppocr det: {} boxes in {:?}", boxes.len(), t.elapsed());
+            let det_ms = t.elapsed().as_millis();
             let (fw, fh) = (rgb.width() as f32, rgb.height() as f32);
             // Crop generously so glyph edges are intact, but report a
             // tighter box: it is what the overlay paints over and what
@@ -1334,13 +1334,10 @@ pub mod engine {
                 keys.iter().map(|k| cache.get(*k)).collect()
             };
             let fresh: Vec<usize> = (0..crops.len()).filter(|&i| known[i].is_none()).collect();
-            tracing::debug!(
-                "ppocr rec: {} lines, {} from the line cache",
-                crops.len(),
-                crops.len() - fresh.len()
-            );
             let images: Vec<&RgbImage> = fresh.iter().map(|&i| &crops[i].1).collect();
+            let t = std::time::Instant::now();
             let mut texts = self.read_lines(None, &images)?;
+            let rec_ms = t.elapsed().as_millis();
             let before = known.iter().flatten().map(|(text, _)| text.as_str());
             let (on_screen, tried) = self.read_other_scripts(&images, &mut texts, before)?;
             // A line read before the script of another line showed up
@@ -1390,6 +1387,14 @@ pub mod engine {
                     confidence: conf,
                 });
             }
+            // Where the time of a reading goes, per backend: detection
+            // runs on every reading, recognition on new lines only.
+            tracing::info!(
+                "ppocr ({}): detection {det_ms} ms, recognition {rec_ms} ms for {} new of {} lines",
+                self.backend().name(),
+                fresh.len(),
+                crops.len()
+            );
             Ok(lines)
         }
 
