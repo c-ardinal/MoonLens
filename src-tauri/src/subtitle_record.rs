@@ -11,7 +11,7 @@ use serde::Deserialize;
 
 use crate::settings::SettingsStore;
 use crate::storage::{Storage, SubtitleLine, SubtitleRecord};
-use crate::subtitle::SubtitleEvent;
+use crate::subtitle::{SubtitleEvent, WindowTarget};
 use crate::subtitle_revise::Revision;
 
 /// Saves the lines of one run. The record is created at the first chunk,
@@ -23,6 +23,8 @@ pub struct Recorder {
     conversation: bool,
     /// Languages of a run that does not follow the settings.
     fixed: Option<(String, String)>,
+    /// The target language chosen in the window.
+    target: WindowTarget,
     state: Mutex<State>,
 }
 
@@ -57,6 +59,7 @@ impl Recorder {
             settings,
             conversation: false,
             fixed: None,
+            target: WindowTarget::default(),
             state: Mutex::new(State::default()),
         }
     }
@@ -64,6 +67,12 @@ impl Recorder {
     /// The run is a face-to-face conversation.
     pub fn conversation(mut self, conversation: bool) -> Self {
         self.conversation = conversation;
+        self
+    }
+
+    /// The run translates into the target chosen in its window.
+    pub fn target(mut self, target: WindowTarget) -> Self {
+        self.target = target;
         self
     }
 
@@ -82,12 +91,12 @@ impl Recorder {
             return fixed.clone();
         }
         if self.conversation {
-            let pair = crate::conversation::Pair::from_settings(&s.subtitle);
+            let pair = self.target.pair(&s.subtitle);
             return (pair.partner, pair.own);
         }
         (
             s.subtitle.source_language.clone(),
-            s.subtitle.target_language.clone(),
+            self.target.resolve(&s.subtitle),
         )
     }
 
@@ -946,5 +955,21 @@ mod tests {
         assert_eq!(new.target_language, "ko");
         assert_eq!(new.lines[0].original, "Bye.");
         assert_eq!(new.lines[0].start_ms, 2_000);
+    }
+
+    #[test]
+    fn a_target_chosen_in_the_window_names_the_record() {
+        let f = fixture();
+        let target = WindowTarget::default();
+        target.set(Some("ko".into()));
+        let recorder = Recorder::new(f.storage.clone(), f.settings.clone()).target(target.clone());
+        recorder.observe(&numbered(1, "Hello.", "안녕하세요.", 2_000, 2_000));
+        target.set(Some("fr".into()));
+        recorder.observe(&numbered(2, "Bye.", "Au revoir.", 4_000, 2_000));
+
+        let rows = f.storage.recent(10).unwrap();
+        let record = |id| f.storage.subtitle_record(id).unwrap().unwrap();
+        let targets: Vec<_> = rows.iter().map(|r| record(r.id).target_language).collect();
+        assert_eq!(targets, ["fr", "ko"]);
     }
 }

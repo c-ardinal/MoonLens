@@ -1,6 +1,7 @@
 <script lang="ts">
   import { t, textEm } from '$lib/i18n';
   import { ChevronDown, RotateCw, X } from 'lucide-svelte';
+  import Markdown from './Markdown.svelte';
   import { TEXT_PLACEMENTS, parsePlacement, type TextPlacement, type TextView } from '$lib/lens-text';
 
   /**
@@ -59,7 +60,7 @@
       {#if view.explanation?.status === 'pending'}
         <section class="explain" role="status">{t('lens-text:generating_explanation')}</section>
       {:else if view.explanation?.status === 'done'}
-        <section class="explain">{view.explanation.text}</section>
+        <section class="explain"><Markdown text={view.explanation.text} /></section>
       {:else if view.explanation?.status === 'failed'}
         <section class="explain failed" role="alert">
           <span>{t('lens-text:could_not_generate_the_explanation_error', { error: view.explanation.message })}</span>

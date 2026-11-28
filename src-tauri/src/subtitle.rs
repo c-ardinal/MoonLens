@@ -32,7 +32,7 @@ use crate::{
     overlay,
     pipeline::Pipeline,
     providers::{Capability, TaskInput, TaskOutput, TranslateContext},
-    settings::SettingsStore,
+    settings::{schema::SubtitleSettings, SettingsStore},
     storage::Storage,
     subtitle_filter::StockFilter,
     subtitle_record::Recorder,
@@ -163,6 +163,36 @@ pub struct SessionInfo {
     /// Name of the captured device or application.
     pub device: String,
     pub running: bool,
+    /// The target language chosen in the window; `None`: the
+    /// configured one.
+    pub target_language: Option<String>,
+}
+
+/// The target language chosen in one window, over the configured
+/// `subtitle.target_language`. Shared by the window's runs: switching
+/// the source keeps it. A conversation translates the other person's
+/// speech into it (the user's own language).
+#[derive(Debug, Clone, Default)]
+pub struct WindowTarget(Arc<Mutex<Option<String>>>);
+
+impl WindowTarget {
+    pub fn get(&self) -> Option<String> {
+        self.0.lock().clone()
+    }
+
+    pub fn set(&self, target: Option<String>) {
+        *self.0.lock() = target;
+    }
+
+    /// The target language with settings `s`.
+    pub fn resolve(&self, s: &SubtitleSettings) -> String {
+        self.get().unwrap_or_else(|| s.target_language.clone())
+    }
+
+    /// The conversation pair with settings `s`.
+    pub fn pair(&self, s: &SubtitleSettings) -> Pair {
+        Pair::new(self.resolve(s), &s.conversation_language)
+    }
 }
 
 /// The subtitle windows: each has its own audio source, capture stream
@@ -190,6 +220,7 @@ pub struct SubtitleService {
 struct Session {
     source: AudioSource,
     device: String,
+    target: WindowTarget,
     /// `None` once recognition gave up or the application went away;
     /// the window stays and shows why.
     running: Option<Running>,
@@ -261,7 +292,21 @@ impl SubtitleService {
             source: s.source,
             device: s.device.clone(),
             running: s.running.is_some(),
+            target_language: s.target.get(),
         })
+    }
+
+    /// Translate what the window `label` hears into `target` from the
+    /// next chunk on (`None`: the configured language). False when
+    /// there is no such window.
+    pub fn set_target(&self, label: &str, target: Option<String>) -> bool {
+        match self.sessions.lock().get(label) {
+            Some(session) => {
+                session.target.set(target);
+                true
+            }
+            None => false,
+        }
     }
 
     /// Make sure speech recognition can run before opening the subtitle
@@ -443,6 +488,11 @@ impl SubtitleService {
             let _ = win.destroy();
             return Err(e);
         }
+        // A window added from another translates into the same language.
+        let chosen = beside.and_then(|b| self.sessions.lock().get(b).and_then(|s| s.target.get()));
+        if chosen.is_some() {
+            self.set_target(&label, chosen);
+        }
         match beside.and_then(|b| app.get_webview_window(b)) {
             Some(other) => place_beside(&win, &other),
             // Between the two people, not at the edge of the screen.
@@ -500,8 +550,17 @@ impl SubtitleService {
         let pipeline = self.pipeline.clone();
         let settings = self.settings.clone();
         let app_emit = app.clone();
+        // Chosen in the window before: a new run keeps it.
+        let target = self
+            .sessions
+            .lock()
+            .get(label)
+            .map(|s| s.target.clone())
+            .unwrap_or_default();
+        let target_in = target.clone();
         let recorder = Recorder::new(self.storage.clone(), self.settings.clone())
-            .conversation(source == AudioSource::Microphone);
+            .conversation(source == AudioSource::Microphone)
+            .target(target.clone());
         let id = label.to_string();
         let mode = Mode::of(source);
         let started = SubtitleEvent::Started {
@@ -543,7 +602,7 @@ impl SubtitleService {
                 }
             };
             emit(started);
-            let gave_up = run_loop(&emit, settings, pipeline, rx, stop_in, mode).await;
+            let gave_up = run_loop(&emit, settings, pipeline, rx, stop_in, mode, target_in).await;
             // The loop also ends when the capture closes the frame
             // channel: the application exited or its stream failed.
             let lost = lost.load(Ordering::Relaxed);
@@ -573,6 +632,7 @@ impl SubtitleService {
             Session {
                 source,
                 device,
+                target,
                 running: Some(Running {
                     run,
                     _stream: stream,
@@ -757,6 +817,7 @@ pub async fn run_loop(
     mut rx: mpsc::Receiver<AudioFrame>,
     stop: Arc<tokio::sync::Notify>,
     mode: Mode,
+    target: WindowTarget,
 ) -> bool {
     let app = mode.app().map(str::to_string);
     let mut failures = 0u32;
@@ -806,10 +867,15 @@ pub async fn run_loop(
         }
         let conversation = mode == Mode::Conversation;
         if !conversation {
-            languages = Languages {
+            let next = Languages {
                 source: snap.subtitle.source_language.clone(),
-                target: snap.subtitle.target_language.clone(),
+                target: target.resolve(&snap.subtitle),
             };
+            // The target changed: the open sentence ends in the old one.
+            if correcting && next != languages && !languages.target.is_empty() {
+                pause(&mut lines, &mut reviser, &languages);
+            }
+            languages = next;
         }
         let chunk_samples = (snap.subtitle.chunk_seconds * 16_000.0) as usize;
         let overlap_samples = (snap.subtitle.overlap_seconds * 16_000.0) as usize;
@@ -933,7 +999,7 @@ pub async fn run_loop(
         set_phase(Phase::Recognizing);
         // Read now, not when the wait for this audio began: a partner
         // language chosen during a silence applies to what is said next.
-        let pair = conversation.then(|| Pair::from_settings(&settings.snapshot().subtitle));
+        let pair = conversation.then(|| target.pair(&settings.snapshot().subtitle));
         let seconds = to_send.len() as f32 / 16_000.0;
         let started = std::time::Instant::now();
         let pcm_bytes = pcm16_to_bytes(&to_send);
