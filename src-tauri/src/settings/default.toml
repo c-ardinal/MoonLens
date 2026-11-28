@@ -41,7 +41,9 @@ open_history = ""
 
 [overlay]
 max_width_px = 480
-opacity = 0.92
+opacity = 1.0
+font_family = ""
+font_weight = "source"
 blur_px = 24
 saturation = 1.8
 font_size_px = 14

@@ -12,6 +12,7 @@ import { compactAppGlossaries } from './app-glossary';
 import { compactGlossary } from './glossary';
 import { LANGUAGES, SOURCE_LANGUAGES } from './lens-overlay';
 import { LOCALES, t } from './i18n';
+import { FONT_FAMILIES } from './window-text';
 
 export type Option = { value: string; label: string };
 
@@ -31,6 +32,8 @@ export type Field =
       slider?: boolean;
       /** Shown instead of the number when the value is 0 (e.g. 無期限). */
       zeroLabel?: string;
+      /** A 0–1 value shown as a percentage. */
+      percent?: boolean;
     }
   | { kind: 'color'; path: string; label: string; help?: string }
   | { kind: 'hotkey'; path: string; label: string; help?: string }
@@ -333,6 +336,39 @@ export const SECTIONS: Section[] = [
     ]
   },
   {
+    id: 'window-text',
+    title: 'settings:translation_display',
+    description: 'settings:translation_display_description',
+    fields: [
+      {
+        kind: 'select',
+        path: 'overlay.font_family',
+        label: 'settings:typeface',
+        options: FONT_FAMILIES.map((f) => ({ value: f.value, label: f.label }))
+      },
+      {
+        kind: 'select',
+        path: 'overlay.font_weight',
+        label: 'settings:font_weight',
+        options: [
+          { value: 'source', label: 'settings:font_weight_source' },
+          { value: 'normal', label: 'settings:font_weight_normal' },
+          { value: 'bold', label: 'settings:font_weight_bold' }
+        ]
+      },
+      {
+        kind: 'number',
+        path: 'overlay.opacity',
+        label: 'settings:opacity',
+        min: 0.3,
+        max: 1,
+        step: 0.05,
+        percent: true,
+        slider: true
+      }
+    ]
+  },
+  {
     id: 'speech',
     title: 'speech:read_aloud',
     description: 'speech:section_description',
@@ -559,7 +595,7 @@ export const SECTIONS: Section[] = [
 ];
 
 export const GROUPS: Group[] = [
-  { id: 'translation', title: 'common:translation', sections: ['translation', 'glossary', 'layout-sets', 'pin', 'speech'] },
+  { id: 'translation', title: 'common:translation', sections: ['translation', 'glossary', 'layout-sets', 'pin', 'window-text', 'speech'] },
   // `#group`：英語表示は帯幅内の短縮名（Audio）
   { id: 'subtitle', title: 'settings:audio_group', sections: ['subtitle'] },
   { id: 'models', title: 'common:models', sections: ['models', 'model-assist', 'model-ocr', 'model-asr'] },

@@ -66,6 +66,8 @@
   import { extractText } from '$lib/result';
   import { errorText } from '$lib/errors';
   import { parseView } from '$lib/layout-sets';
+  import { fontWeight } from '$lib/window-text';
+  import { windowText } from '$lib/window-text.svelte';
   import { displayAccelerator } from '$lib/hotkey';
   import { unspoken, type Spoken } from '$lib/speech';
   import { Speaker } from '$lib/speech.svelte';
@@ -799,7 +801,8 @@
           style="left: {b.rect.left}px; top: {b.rect.top}px; width: {b.rect.width}px; height: {b.rect.height}px;
                  background: {paint.background};
                  color: {paint.color};
-                 clip-path: {paint.clip};"
+                 clip-path: {paint.clip};
+                 opacity: {windowText.opacity};"
         >
           {#if paint.erase}
             <img
@@ -820,6 +823,8 @@
               onlayout={(l) => placed(b.rect.key, l)}
               background={paint.background}
               outline={paint.outline}
+              fontFamily={windowText.family}
+              weight={windowText.weight === 'source' ? null : fontWeight(windowText.weight, b.block.bold)}
             />
           {/if}
         </div>
