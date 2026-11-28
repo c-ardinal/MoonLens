@@ -1,1 +1,1 @@
-- The app shows a splash with its icon the moment it starts (Windows), and the main window appears once its page is ready instead of as an empty frame.
+- The app shows a splash with its icon and a loading animation the moment it starts (Windows), and the main window appears once its page is ready instead of as an empty frame.
