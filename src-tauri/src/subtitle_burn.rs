@@ -524,15 +524,17 @@ pub struct Report {
     pub elapsed_ms: u64,
 }
 
-/// Output container for `input`: MP4 for MP4-family input (its audio
-/// fits MP4), Matroska for everything else (it takes any audio).
+/// Output container for `input`: the same for MP4 and MOV (the copied
+/// audio fits it; MOV audio such as PCM need not fit MP4), Matroska for
+/// everything else (it takes any audio).
 pub fn output_extension(input: &Path) -> &'static str {
     let ext = input
         .extension()
         .map(|e| e.to_string_lossy().to_ascii_lowercase())
         .unwrap_or_default();
     match ext.as_str() {
-        "mp4" | "m4v" | "mov" => "mp4",
+        "mp4" | "m4v" => "mp4",
+        "mov" => "mov",
         _ => "mkv",
     }
 }
@@ -946,6 +948,7 @@ mod tests {
     fn output_keeps_mp4_and_uses_matroska_otherwise() {
         assert_eq!(output_extension(Path::new("a/B.MP4")), "mp4");
         assert_eq!(output_extension(Path::new("a.webm")), "mkv");
+        assert_eq!(output_extension(Path::new("a.MOV")), "mov");
         assert_eq!(output_extension(Path::new("a.avi")), "mkv");
     }
 
