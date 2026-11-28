@@ -94,6 +94,8 @@ pub enum Problem {
     Conflict(PathBuf),
     /// A linked folder: its files live elsewhere and are not moved.
     LinkedFolder(PathBuf),
+    /// A file or folder that could not be read (access, I/O error).
+    Unreadable(PathBuf),
     NoSpace {
         need: u64,
         free: u64,
@@ -165,9 +167,12 @@ fn dunce_canonical(p: &Path) -> std::io::Result<PathBuf> {
 /// Every file under `from` and what moving it to `to` takes.
 pub fn plan(from: &Path, to: &Path) -> Result<Plan, Problem> {
     let mut plan = Plan::default();
-    let (mut found, mut links) = (Vec::new(), Vec::new());
-    walk(from, Path::new(""), &mut found, &mut links);
-    if let Some(link) = links.into_iter().next() {
+    let (mut found, mut skipped) = (Vec::new(), Skipped::default());
+    walk(from, Path::new(""), &mut found, &mut skipped);
+    if let Some(rel) = skipped.unreadable.into_iter().next() {
+        return Err(Problem::Unreadable(rel));
+    }
+    if let Some(link) = skipped.links.into_iter().next() {
         return Err(Problem::LinkedFolder(link));
     }
     found.sort();
@@ -184,7 +189,8 @@ pub fn plan(from: &Path, to: &Path) -> Result<Plan, Problem> {
                 plan.present.push(rel)
             }
             Ok(_) => return Err(Problem::Conflict(rel)),
-            Err(_) => plan.copy.push((rel, size)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => plan.copy.push((rel, size)),
+            Err(_) => return Err(Problem::Unreadable(rel)),
         }
     }
     Ok(plan)
@@ -253,31 +259,61 @@ pub fn check_space(plan: &Plan, free: Option<u64>, margin: u64) -> Result<(), Pr
 /// file it points to (its content is copied; deleting the original only
 /// drops the link). A linked folder is not entered: its files belong to
 /// another place, so it goes to `links` instead.
-fn walk(root: &Path, rel: &Path, out: &mut Vec<(PathBuf, u64)>, links: &mut Vec<PathBuf>) {
-    let Ok(rd) = std::fs::read_dir(root.join(rel)) else {
-        return;
+/// What [`walk`] found besides plain files.
+#[derive(Default)]
+struct Skipped {
+    /// Linked folders (not entered).
+    links: Vec<PathBuf>,
+    /// Entries that could not be read: the listing is incomplete.
+    unreadable: Vec<PathBuf>,
+}
+
+fn walk(root: &Path, rel: &Path, out: &mut Vec<(PathBuf, u64)>, skipped: &mut Skipped) {
+    let rd = match std::fs::read_dir(root.join(rel)) {
+        Ok(rd) => rd,
+        // No folder yet: nothing in it.
+        Err(e) if rel.as_os_str().is_empty() && e.kind() == std::io::ErrorKind::NotFound => return,
+        Err(_) => {
+            skipped.unreadable.push(rel.to_path_buf());
+            return;
+        }
     };
-    for e in rd.filter_map(|e| e.ok()) {
+    for e in rd {
+        let Ok(e) = e else {
+            skipped.unreadable.push(rel.to_path_buf());
+            continue;
+        };
         let name = e.file_name();
         let r = rel.join(&name);
-        let Ok(t) = e.file_type() else { continue };
+        let Ok(t) = e.file_type() else {
+            skipped.unreadable.push(r);
+            continue;
+        };
         if t.is_dir() {
-            walk(root, &r, out, links);
+            walk(root, &r, out, skipped);
             continue;
         }
         let md = if t.is_symlink() {
             match std::fs::metadata(e.path()) {
                 Ok(md) if md.is_dir() => {
-                    links.push(r);
+                    skipped.links.push(r);
                     continue;
                 }
                 Ok(md) => md,
-                Err(_) => continue,
+                // A link to nothing holds no model.
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(_) => {
+                    skipped.unreadable.push(r);
+                    continue;
+                }
             }
         } else {
             match e.metadata() {
                 Ok(md) => md,
-                Err(_) => continue,
+                Err(_) => {
+                    skipped.unreadable.push(r);
+                    continue;
+                }
             }
         };
         if !md.is_file() {
@@ -295,7 +331,7 @@ fn walk(root: &Path, rel: &Path, out: &mut Vec<(PathBuf, u64)>, links: &mut Vec<
 #[cfg(test)]
 fn files(root: &Path) -> Vec<(PathBuf, u64)> {
     let mut out = Vec::new();
-    walk(root, Path::new(""), &mut out, &mut Vec::new());
+    walk(root, Path::new(""), &mut out, &mut Skipped::default());
     out
 }
 
@@ -723,5 +759,29 @@ mod tests {
         let records = [outside.clone(), PathBuf::from("../other/keep.txt")];
         remove_originals(&from, &to, &records);
         assert!(outside.exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_unreadable_folder_stops_the_move() {
+        use std::os::unix::fs::PermissionsExt;
+        let t = tempfile::tempdir().unwrap();
+        let (from, to) = (t.path().join("old"), t.path().join("new"));
+        put(&from, "llm/m.gguf", b"model");
+        std::fs::set_permissions(from.join("llm"), std::fs::Permissions::from_mode(0o000)).unwrap();
+        let blocked = std::fs::read_dir(from.join("llm")).is_err();
+        let result = plan(&from, &to);
+        std::fs::set_permissions(from.join("llm"), std::fs::Permissions::from_mode(0o755)).unwrap();
+        // Root may read anything; the check only means something otherwise.
+        if blocked {
+            assert_eq!(result, Err(Problem::Unreadable(PathBuf::from("llm"))));
+        }
+    }
+
+    #[test]
+    fn a_missing_old_folder_has_nothing_to_move() {
+        let t = tempfile::tempdir().unwrap();
+        let p = plan(&t.path().join("none"), &t.path().join("new")).unwrap();
+        assert!(p.is_empty());
     }
 }

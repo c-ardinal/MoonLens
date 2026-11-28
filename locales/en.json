@@ -498,6 +498,7 @@
   "models-dir:not_absolute": "Use an absolute path",
   "models-dir:pending_cleanup": "Old model files are still waiting to be deleted. Restart MoonLens and try again",
   "models-dir:same": "Same as the current folder",
+  "models-dir:unreadable": "A file or folder cannot be read: {name}",
   "models:arabic_script": "Arabic script",
   "models:cpu_gpu_use_off": "CPU (GPU use: off)",
   "models:cpu_no_supported_gpu_found": "CPU (no supported GPU found)",

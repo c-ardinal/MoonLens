@@ -498,6 +498,7 @@
   "models-dir:not_absolute": "絶対パスで指定",
   "models-dir:pending_cleanup": "旧保存先に削除未了のファイルが存在。再起動後に再実行",
   "models-dir:same": "現在の保存先と同一",
+  "models-dir:unreadable": "読取不可のファイル・フォルダーが存在：{name}",
   "models:arabic_script": "アラビア文字",
   "models:cpu_gpu_use_off": "CPU（GPU 使用：無効）",
   "models:cpu_no_supported_gpu_found": "CPU（対応 GPU：非検出）",
