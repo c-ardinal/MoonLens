@@ -2,21 +2,22 @@
 //! process starts, before the WebView2 runtime and the main window's
 //! page are up (several seconds after a click on a fresh build).
 //!
-//! It holds the app icon, the name and a stepped loading bar (the
-//! segment style of the main window's pixel theme), needs no WebView,
-//! and closes when the main window shows ([`close`], see
+//! It holds the app icon, the logo of the main window's header and a
+//! stepped loading bar (the segment style of the pixel theme), needs no
+//! WebView, and closes when the main window shows ([`close`], see
 //! [`crate::startup`]).
 
 use std::cell::RefCell;
 use std::sync::atomic::{AtomicIsize, Ordering};
 
 use windows::core::{w, PCWSTR};
-use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, SIZE, WPARAM};
 use windows::Win32::Graphics::Gdi::{
-    BeginPaint, BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, CreateFontW, CreateSolidBrush,
-    DeleteDC, DeleteObject, DrawTextW, EndPaint, FillRect, InvalidateRect, SelectObject,
-    SetBkMode, SetTextColor, UpdateWindow, DT_CENTER, DT_SINGLELINE, DT_VCENTER, FW_BOLD, HDC,
-    HFONT, HGDIOBJ, PAINTSTRUCT, SRCCOPY, TRANSPARENT,
+    BeginPaint, BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, CreateDIBSection, CreateFontW,
+    CreateSolidBrush, DeleteDC, DeleteObject, EndPaint, FillRect, GdiFlush,
+    GetTextExtentPoint32W, InvalidateRect, SelectObject, SetBkMode, SetTextColor, TextOutW,
+    UpdateWindow, ANTIALIASED_QUALITY, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS,
+    FW_BOLD, HBRUSH, HDC, HGDIOBJ, PAINTSTRUCT, SRCCOPY, TRANSPARENT,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::{
@@ -35,14 +36,14 @@ static WINDOW: AtomicIsize = AtomicIsize::new(0);
 
 // Layout in 96-DPI pixels (scaled to the screen's DPI).
 const WIDTH: i32 = 480;
-const HEIGHT: i32 = 290;
+const HEIGHT: i32 = 296;
 const BORDER: i32 = 2;
 const ICON: i32 = 112;
-const ICON_TOP: i32 = 44;
-const NAME_TOP: i32 = ICON_TOP + ICON + 12;
-const NAME_HEIGHT: i32 = 48;
-const NAME_SIZE: i32 = 40;
-const BAR_TOP: i32 = NAME_TOP + NAME_HEIGHT + 20;
+const ICON_TOP: i32 = 36;
+const LOGO_TOP: i32 = ICON_TOP + ICON + 16;
+/// Size of one logo dot (the header draws the same logo at 2).
+const LOGO_DOT: i32 = 3;
+const BAR_TOP: i32 = 248;
 const SEGMENTS: i32 = 16;
 const SEGMENT: i32 = 14;
 const SEGMENT_GAP: i32 = 4;
@@ -52,23 +53,39 @@ const LIT: i32 = 4;
 const STEP_MS: u32 = 70;
 const TIMER_ID: usize = 1;
 
+/// The logo as `PixelLogo.svelte` draws it: the word in the title
+/// typeface, bold, 23 px, cut to two levels at [`LOGO_INK`] (of 255),
+/// slanted by [`LOGO_SLANT`] per row, with a shadow one dot down-right.
+const LOGO_TEXT: &str = "MOONLENS";
+const LOGO_FONT: PCWSTR = w!("BIZ UDGothic");
+const LOGO_SIZE: i32 = 23;
+const LOGO_INK: u8 = 115;
+const LOGO_SLANT: f32 = 0.3;
+
 /// The app icon tauri-build embeds (the id Windows uses as the default
 /// application icon).
 const ICON_RESOURCE: u16 = 32512;
 /// Colours of the main window's pixel theme (COLORREF is 0x00BBGGRR):
-/// black surface, amber accent, cream ink, dim amber for unlit segments.
+/// black surface, amber accent, dim amber (logo shadow), dark amber
+/// for unlit segments.
 const BACKGROUND: COLORREF = COLORREF(0x0005_080b);
 const ACCENT: COLORREF = COLORREF(0x0047_b5ff);
-const INK: COLORREF = COLORREF(0x00a6_e0ff);
-const UNLIT: COLORREF = COLORREF(0x0014_2a3d);
+const SHADOW: COLORREF = COLORREF(0x0024_5f8a);
+const UNLIT: COLORREF = COLORREF(0x0010_283a);
+
+/// The logo's dots: `rows` of `width`, already slanted.
+struct Logo {
+    width: i32,
+    rows: Vec<Vec<bool>>,
+}
 
 /// What the window procedure draws, owned by the splash thread.
 struct State {
-    /// Physical pixels per 96-DPI pixel, times 96.
+    /// Dots per inch of the screen (96 = 100 %).
     dpi: i32,
     step: i32,
     icon: Option<HICON>,
-    font: Option<HFONT>,
+    logo: Option<Logo>,
 }
 
 impl State {
@@ -79,7 +96,7 @@ impl State {
 
 thread_local! {
     static STATE: RefCell<State> = const {
-        RefCell::new(State { dpi: 96, step: 0, icon: None, font: None })
+        RefCell::new(State { dpi: 96, step: 0, icon: None, logo: None })
     };
 }
 
@@ -125,22 +142,7 @@ fn run() {
             )
             .ok()
             .map(|h| HICON(h.0));
-            s.font = Some(CreateFontW(
-                s.px(NAME_SIZE),
-                0,
-                0,
-                0,
-                FW_BOLD.0 as i32,
-                0,
-                0,
-                0,
-                Default::default(),
-                Default::default(),
-                Default::default(),
-                Default::default(),
-                0,
-                w!("Segoe UI"),
-            ));
+            s.logo = logo();
             (s.px(WIDTH), s.px(HEIGHT))
         });
         let class = WNDCLASSW {
@@ -185,20 +187,118 @@ fn run() {
     release();
 }
 
-/// Free the icon and the font once the window is gone.
+/// Free the icon once the window is gone.
 fn release() {
     STATE.with_borrow_mut(|s| {
-        // SAFETY: both were created on this thread and nothing draws
-        // with them any more.
-        unsafe {
-            if let Some(icon) = s.icon.take() {
-                let _ = DestroyIcon(icon);
-            }
-            if let Some(font) = s.font.take() {
-                let _ = DeleteObject(HGDIOBJ(font.0));
-            }
+        if let Some(icon) = s.icon.take() {
+            // SAFETY: created on this thread; nothing draws with it now.
+            let _ = unsafe { DestroyIcon(icon) };
         }
     });
+}
+
+/// Rasterise the logo the way the header does: the word drawn white
+/// on black at its real size, each pixel lit when brighter than
+/// [`LOGO_INK`], rows shifted right the higher they are.
+fn logo() -> Option<Logo> {
+    let text: Vec<u16> = LOGO_TEXT.encode_utf16().collect();
+    // SAFETY: a memory DC and a DIB section of this function only,
+    // freed before it returns; the pixel slice covers the DIB exactly.
+    unsafe {
+        let dc = CreateCompatibleDC(None);
+        let font = CreateFontW(
+            -LOGO_SIZE,
+            0,
+            0,
+            0,
+            FW_BOLD.0 as i32,
+            0,
+            0,
+            0,
+            Default::default(),
+            Default::default(),
+            Default::default(),
+            ANTIALIASED_QUALITY,
+            0,
+            LOGO_FONT,
+        );
+        let old_font = SelectObject(dc, HGDIOBJ(font.0));
+        let mut size = SIZE::default();
+        let _ = GetTextExtentPoint32W(dc, &text, &mut size);
+        let (w, h) = (size.cx + 2, (LOGO_SIZE as f32 * 1.15).ceil() as i32 + 2);
+        let info = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: w,
+                biHeight: -h,
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB.0,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut bits = std::ptr::null_mut();
+        let rows = match CreateDIBSection(Some(dc), &info, DIB_RGB_COLORS, &mut bits, None, 0) {
+            Ok(bitmap) if !bits.is_null() => {
+                let old_bitmap = SelectObject(dc, HGDIOBJ(bitmap.0));
+                // A new DIB section is all zero: black.
+                SetBkMode(dc, TRANSPARENT);
+                SetTextColor(dc, COLORREF(0x00ff_ffff));
+                let _ = TextOutW(dc, 0, 1, &text);
+                let _ = GdiFlush();
+                let pixels = std::slice::from_raw_parts(bits as *const u32, (w * h) as usize);
+                let rows: Vec<Vec<bool>> = (0..h)
+                    .map(|y| {
+                        (0..w)
+                            .map(|x| {
+                                let p = pixels[(y * w + x) as usize];
+                                // Grey anti-aliasing: any channel.
+                                ((p >> 8) & 0xff) as u8 > LOGO_INK
+                            })
+                            .collect()
+                    })
+                    .collect();
+                SelectObject(dc, old_bitmap);
+                let _ = DeleteObject(HGDIOBJ(bitmap.0));
+                Some(rows)
+            }
+            _ => None,
+        };
+        SelectObject(dc, old_font);
+        let _ = DeleteObject(HGDIOBJ(font.0));
+        let _ = DeleteDC(dc);
+        slant(rows?)
+    }
+}
+
+/// Shift each row right by its slant and crop to the lit dots.
+fn slant(rows: Vec<Vec<bool>>) -> Option<Logo> {
+    let h = rows.len();
+    let shift = |j: usize| ((h - 1 - j) as f32 * LOGO_SLANT).floor() as usize;
+    let lit = |j: usize| rows[j].iter().enumerate().filter(|(_, on)| **on);
+    let top = (0..h).find(|&j| lit(j).next().is_some())?;
+    let bottom = (0..h).rev().find(|&j| lit(j).next().is_some())?;
+    let left = (top..=bottom)
+        .filter_map(|j| lit(j).next().map(|(i, _)| i + shift(j)))
+        .min()?;
+    let right = (top..=bottom)
+        .filter_map(|j| lit(j).next_back().map(|(i, _)| i + shift(j)))
+        .max()?;
+    let width = right - left + 1;
+    let rows = (top..=bottom)
+        .map(|j| {
+            let mut row = vec![false; width];
+            for (i, _) in lit(j) {
+                row[i + shift(j) - left] = true;
+            }
+            row
+        })
+        .collect();
+    Some(Logo {
+        width: width as i32,
+        rows,
+    })
 }
 
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
@@ -243,19 +343,20 @@ unsafe fn paint(hwnd: HWND, s: &State) {
     let _ = EndPaint(hwnd, &ps);
 }
 
-/// Accent frame; icon, name and loading bar centred on the dark surface.
+/// Accent frame; icon, logo and loading bar centred on the dark surface.
 unsafe fn draw(dc: HDC, s: &State) {
     let (width, height) = (s.px(WIDTH), s.px(HEIGHT));
-    let fill = |rect: RECT, colour: COLORREF| {
-        let brush = CreateSolidBrush(colour);
-        FillRect(dc, &rect, brush);
-        let _ = DeleteObject(HGDIOBJ(brush.0));
+    let brush = |c: COLORREF| CreateSolidBrush(c);
+    let (accent, shadow, unlit, background) =
+        (brush(ACCENT), brush(SHADOW), brush(UNLIT), brush(BACKGROUND));
+    let fill = |r: RECT, b: HBRUSH| {
+        FillRect(dc, &r, b);
     };
-    fill(rect(0, 0, width, height), ACCENT);
+    fill(rect(0, 0, width, height), accent);
     let border = s.px(BORDER).max(1);
     fill(
         rect(border, border, width - 2 * border, height - 2 * border),
-        BACKGROUND,
+        background,
     );
 
     if let Some(icon) = s.icon {
@@ -272,19 +373,21 @@ unsafe fn draw(dc: HDC, s: &State) {
         );
     }
 
-    if let Some(font) = s.font {
-        let old = SelectObject(dc, HGDIOBJ(font.0));
-        SetBkMode(dc, TRANSPARENT);
-        SetTextColor(dc, INK);
-        let mut text: Vec<u16> = "MoonLens".encode_utf16().collect();
-        let mut name = rect(0, s.px(NAME_TOP), width, s.px(NAME_HEIGHT));
-        DrawTextW(
-            dc,
-            &mut text,
-            &mut name,
-            DT_CENTER | DT_VCENTER | DT_SINGLELINE,
-        );
-        SelectObject(dc, old);
+    if let Some(logo) = &s.logo {
+        // Whole device pixels per dot, as the header does.
+        let dot = s.px(LOGO_DOT).max(1);
+        let left = (width - (logo.width + 1) * dot) / 2;
+        let top = s.px(LOGO_TOP);
+        for (offset, b) in [(dot, shadow), (0, accent)] {
+            for (j, row) in logo.rows.iter().enumerate() {
+                for (i, on) in row.iter().enumerate() {
+                    if *on {
+                        let (x, y) = (left + i as i32 * dot, top + j as i32 * dot);
+                        fill(rect(x + offset, y + offset, dot, dot), b);
+                    }
+                }
+            }
+        }
     }
 
     let bar = SEGMENTS * (SEGMENT + SEGMENT_GAP) - SEGMENT_GAP;
@@ -299,8 +402,12 @@ unsafe fn draw(dc: HDC, s: &State) {
                 s.px(x + SEGMENT) - s.px(x),
                 s.px(SEGMENT_HEIGHT),
             ),
-            if lit { ACCENT } else { UNLIT },
+            if lit { accent } else { unlit },
         );
+    }
+
+    for b in [accent, shadow, unlit, background] {
+        let _ = DeleteObject(HGDIOBJ(b.0));
     }
 }
 
@@ -310,5 +417,25 @@ fn rect(left: i32, top: i32, width: i32, height: i32) -> RECT {
         top,
         right: left + width,
         bottom: top + height,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn slant_shifts_higher_rows_right_and_crops() {
+        // A vertical stroke ten rows tall becomes a slope: the top row
+        // moves floor(9 * 0.3) = 2 dots right, the bottom one none.
+        let tall: Vec<Vec<bool>> = (0..10).map(|_| vec![false, true, false, false]).collect();
+        let logo = slant(tall).unwrap();
+        assert_eq!((logo.width, logo.rows.len()), (3, 10));
+        assert!(logo.rows[0][2] && logo.rows[9][0]);
+    }
+
+    #[test]
+    fn slant_of_nothing_is_none() {
+        assert!(slant(vec![vec![false; 4]; 4]).is_none());
     }
 }
