@@ -5,7 +5,12 @@
   import MediaPlayer from '$lib/components/MediaPlayer.svelte';
   import { goto } from '$app/navigation';
   import { Captions, FileText, FolderOpen, Square } from 'lucide-svelte';
-  import { exportFileSubtitle, type SubtitleExportContent, type SubtitleExportFormat } from '$lib/ipc';
+  import {
+    cancelBurnFileSubtitle,
+    exportFileSubtitle,
+    type SubtitleExportContent,
+    type SubtitleExportFormat
+  } from '$lib/ipc';
   import {
     PHASE_LABELS,
     positionLabel,
@@ -17,6 +22,8 @@
   import { cueLines } from '$lib/media-player';
   import { errorText, type UiError } from '$lib/errors';
   import { notify, notifyError } from '$lib/toast.svelte';
+  import BurnButton from '$lib/components/BurnButton.svelte';
+  import { fileBurn } from '$lib/file-burn.svelte';
 
   let {
     status,
@@ -82,6 +89,12 @@
     ['both', 'subtitle-record-detail:both']
   ];
 
+  // 字幕合成：保存先の選択後、本体側で逐次処理（状態は画面の切替後も保持）
+  fileBurn.listen();
+  const burning = $derived(fileBurn.running);
+  const burnPercent = $derived(fileBurn.percent);
+  const startBurn = () => fileBurn.start(content, status.duration_ms);
+
   async function save(format: SubtitleExportFormat) {
     try {
       const path = await exportFileSubtitle(format, content);
@@ -136,6 +149,12 @@
             <option {value}>{t(label)}</option>
           {/each}
         </select>
+        <!-- 合成は文字起こしと独立：別ファイルの処理中も中止可能 -->
+        {#if burning}
+          <button class="sbtn" onclick={() => cancelBurnFileSubtitle()}>
+            <Square class="h-3.5 w-3.5" />{t('file-burn:cancel', { n: burnPercent ?? 0 })}
+          </button>
+        {/if}
         {#if running}
           <button class="sbtn" onclick={onstop}><Square class="h-3.5 w-3.5" />{t('common:cancel')}</button>
         {:else}
@@ -145,6 +164,9 @@
           <button class="sbtn" onclick={() => save('txt')} disabled={status.cues === 0}>
             <FileText class="h-3.5 w-3.5" />{t('file-subtitle:save_text')}
           </button>
+          {#if !burning}
+            <BurnButton disabled={status.cues === 0} onstart={startBurn} />
+          {/if}
         {/if}
       </div>
     </div>
