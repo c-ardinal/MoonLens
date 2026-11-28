@@ -22,6 +22,7 @@
     "lint:i18n": "node scripts/i18n-lint.mjs",
     "tauri": "tauri",
     "tauri:dev": "tauri dev",
+    "tauri:dev:fast": "tauri dev -- --profile fast",
     "tauri:build": "tauri build"
   },
   "devDependencies": {

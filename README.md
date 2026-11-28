@@ -175,6 +175,12 @@ npm install
 npm run tauri:dev
 ```
 
+### 速度確認用の起動
+
+`npm run tauri:dev` は最適化無しのデバッグビルドで、OCR の読取が製品版の約 4 倍の所要時間。
+速度の確認・計測は `npm run tauri:dev:fast`（最適化付き・リンク時最適化無しの `fast` プロファイル）で実施。
+ビルド先は `target/fast`。初回ビルドはデバッグビルドより長時間。
+
 ### ビルド
 
 ```bash

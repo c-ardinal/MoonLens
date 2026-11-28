@@ -47,6 +47,9 @@ pub mod scroll;
 pub mod settings;
 pub mod setup;
 pub mod speech;
+#[cfg(windows)]
+mod splash;
+pub mod startup;
 pub mod storage;
 pub mod stream;
 pub mod subtitle;
@@ -73,6 +76,7 @@ use tracing_subscriber::{fmt, prelude::*, reload, EnvFilter, Registry};
 static LOG_FILTER: OnceLock<reload::Handle<EnvFilter, Registry>> = OnceLock::new();
 
 pub fn run() {
+    startup::begin();
     let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
     let (filter, handle) = reload::Layer::new(filter);
     // Release builds on Windows have no console, so stdout alone loses
@@ -104,10 +108,13 @@ pub fn run() {
     #[cfg(windows)]
     if let Err(e) = tauri::webview_version() {
         tracing::error!("WebView2 runtime not found: {e}");
+        startup::shown();
         webview2::explain_missing();
         return;
     }
-    app::build().expect("failed to build Tauri app");
+    let built = app::build();
+    startup::shown();
+    built.expect("failed to build Tauri app");
 }
 
 /// Package version plus the commit it was built from, e.g.

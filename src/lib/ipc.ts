@@ -296,6 +296,8 @@ export const selectAsrModel = (id: string) => safeInvoke<void>('select_asr_model
 export const onAsrProgress = (handler: (p: LlmProgress) => void): Promise<UnlistenFn> =>
   listen<LlmProgress>('moonlens://asr-model-progress', (e) => handler(e.payload));
 export const showMain = () => safeInvoke<void>('show_main');
+/** メインウィンドウの画面構築完了の通知（起動時の表示切替）。 */
+export const mainWindowReady = () => safeInvoke<void>('main_window_ready');
 export const hideOverlay = () => safeInvoke<void>('hide_overlay');
 
 /** Events of one image translation run carry the caller's run id. */

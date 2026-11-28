@@ -60,6 +60,7 @@ macro_rules! all_commands {
             ipc::delete_asr_model,
             ipc::select_asr_model,
             ipc::show_main,
+            ipc::main_window_ready,
             ipc::hide_overlay,
             ipc::toggle_subtitle,
             ipc::subtitle_state,
@@ -339,9 +340,7 @@ pub fn build() -> Result<()> {
                 _settings_watcher: settings_watcher,
             });
             crate::layout_sets::watch(&handle, &layout_sets);
-            if !std::env::args().any(|a| a == START_HIDDEN_FLAG) {
-                show_main_window(&handle);
-            }
+            crate::startup::setup_done(&handle);
             Ok(())
         })
         .on_window_event(|window, event| {

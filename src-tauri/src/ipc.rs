@@ -1064,6 +1064,13 @@ fn copy_dir(src: &std::path::Path, dst: &std::path::Path) -> std::io::Result<()>
     Ok(())
 }
 
+/// The main window's page is built and styled: the window can show
+/// (see [`crate::startup`]).
+#[tauri::command]
+pub fn main_window_ready(app: AppHandle) {
+    crate::startup::main_ready(&app);
+}
+
 #[tauri::command]
 pub async fn show_main(app: AppHandle) -> Result<(), String> {
     if let Some(w) = app.get_webview_window("main") {
