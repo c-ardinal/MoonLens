@@ -420,11 +420,18 @@
     untrack(() => layoutsVersion++);
     // A box's own cap changes while its layout effect runs: written
     // after it, so the box lays out again (and reports the same fit).
-    if (group != null) queueMicrotask(applyFontCaps);
+    // Also when the box left its group, so its old cap is dropped.
+    queueFontCaps();
   }
-  function applyFontCaps() {
-    const caps = Object.fromEntries(groupFontCaps(fits));
-    if (!sameCaps(caps, fontCaps)) fontCaps = caps;
+  let capsQueued = false;
+  function queueFontCaps() {
+    if (capsQueued) return;
+    capsQueued = true;
+    queueMicrotask(() => {
+      capsQueued = false;
+      const caps = Object.fromEntries(groupFontCaps(fits));
+      if (!sameCaps(caps, fontCaps)) fontCaps = caps;
+    });
   }
   $effect(() => {
     void layoutsVersion;
@@ -433,10 +440,8 @@
     const keys = new Set(boxes.map((b) => b.rect.key));
     for (const key of layouts.keys()) if (!keys.has(key)) layouts.delete(key);
     for (const key of fits.keys()) if (!keys.has(key)) fits.delete(key);
-    untrack(() => {
-      if (Object.keys(fontCaps).some((key) => !keys.has(key)))
-        fontCaps = Object.fromEntries(Object.entries(fontCaps).filter(([key]) => keys.has(key)));
-    });
+    // The members left behind share the cap of those still shown.
+    queueFontCaps();
     if (!stream.active || !bodyEl) return;
     const shown = showOriginal || peek || paused ? [] : boxes;
     const items = streamItems(shown, layouts, dpr, bodyEl.offsetTop, windowText);

@@ -81,20 +81,24 @@
   function placed(key: string, fit: number, group: string | null) {
     fits.set(key, { group, fit });
     // Written after the layout effect that reported it, so the box
-    // lays out again with its cap.
-    if (group != null)
-      queueMicrotask(() => {
-        const caps = Object.fromEntries(groupFontCaps(fits));
-    if (!sameCaps(caps, fontCaps)) fontCaps = caps;
-      });
+    // lays out again with its cap (or without it, once out of a group).
+    queueFontCaps();
+  }
+  let capsQueued = false;
+  function queueFontCaps() {
+    if (capsQueued) return;
+    capsQueued = true;
+    queueMicrotask(() => {
+      capsQueued = false;
+      const caps = Object.fromEntries(groupFontCaps(fits));
+      if (!sameCaps(caps, fontCaps)) fontCaps = caps;
+    });
   }
   $effect(() => {
     const keys = new Set(blocks.map(blockKey));
     for (const key of fits.keys()) if (!keys.has(key)) fits.delete(key);
-    untrack(() => {
-      if (Object.keys(fontCaps).some((key) => !keys.has(key)))
-        fontCaps = Object.fromEntries(Object.entries(fontCaps).filter(([key]) => keys.has(key)));
-    });
+    // The members left behind share the cap of those still shown.
+    queueFontCaps();
   });
   let result = $state<CaptureFlowResult | null>(null);
   let busy = $state(false);
