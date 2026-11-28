@@ -102,11 +102,14 @@
     });
     return () => void off.then((f) => f());
   });
+  /** 合成対象の再生時間（開始時点の値：合成中に別ファイルを開いた場合も不変）。 */
+  let burnTotal = $state<number | null>(null);
   const burnPercent = $derived(
-    burn && status.duration_ms ? Math.min(100, Math.round((burn.done_ms / status.duration_ms) * 100)) : null
+    burn && burnTotal ? Math.min(100, Math.round((burn.done_ms / burnTotal) * 100)) : null
   );
 
   async function startBurn() {
+    burnTotal = status.duration_ms;
     try {
       await burnFileSubtitle(content);
     } catch (e) {
@@ -168,6 +171,12 @@
             <option {value}>{t(label)}</option>
           {/each}
         </select>
+        <!-- 合成は文字起こしと独立：別ファイルの処理中も中止可能 -->
+        {#if burning}
+          <button class="sbtn" onclick={() => cancelBurnFileSubtitle()}>
+            <Square class="h-3.5 w-3.5" />{t('file-burn:cancel', { n: burnPercent ?? 0 })}
+          </button>
+        {/if}
         {#if running}
           <button class="sbtn" onclick={onstop}><Square class="h-3.5 w-3.5" />{t('common:cancel')}</button>
         {:else}
@@ -177,11 +186,7 @@
           <button class="sbtn" onclick={() => save('txt')} disabled={status.cues === 0}>
             <FileText class="h-3.5 w-3.5" />{t('file-subtitle:save_text')}
           </button>
-          {#if burning}
-            <button class="sbtn" onclick={() => cancelBurnFileSubtitle()}>
-              <Square class="h-3.5 w-3.5" />{t('file-burn:cancel', { n: burnPercent ?? 0 })}
-            </button>
-          {:else}
+          {#if !burning}
             <BurnButton disabled={status.cues === 0} onstart={startBurn} />
           {/if}
         {/if}
