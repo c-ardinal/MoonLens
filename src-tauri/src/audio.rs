@@ -1019,7 +1019,9 @@ pub mod backend {
             host.input_devices()
                 .context(crate::tr!("audio:could_not_list_recording_devices"))?
                 .find(|d| d.name().is_ok_and(|n| n == wanted))
-                .with_context(|| crate::tr!("audio:recording_device_not_connected", name = wanted))?
+                .with_context(|| {
+                    crate::tr!("audio:recording_device_not_connected", name = wanted)
+                })?
         };
         let config = device
             .default_input_config()
@@ -1134,7 +1136,11 @@ mod microphone_tests {
         let order: Vec<_> = got.iter().map(|m| (m.name.as_str(), m.default)).collect();
         assert_eq!(
             order,
-            [("マイク (USB)", true), ("HDMI (Capture)", false), ("Headset", false)]
+            [
+                ("マイク (USB)", true),
+                ("HDMI (Capture)", false),
+                ("Headset", false)
+            ]
         );
     }
 
