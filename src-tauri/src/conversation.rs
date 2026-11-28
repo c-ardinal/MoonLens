@@ -1,6 +1,8 @@
-//! Face-to-face conversation: two people share one microphone and one
-//! screen, each speaking their own language. Every utterance is
-//! translated into the language of the other person.
+//! Conversation: two people, each speaking their own language. Every
+//! utterance is translated into the language of the other person.
+//! Face to face they share one microphone, and the language heard tells
+//! who spoke; in a video call each has a capture of their own (the
+//! microphone, the call application), which tells it.
 //!
 //! This module decides the direction of one utterance. Capture and the
 //! recognition loop are those of the live subtitles (`subtitle`).
@@ -77,21 +79,32 @@ impl Pair {
             .filter(|l| !l.is_empty())
             .or_else(|| lang::detect(text).map(str::to_string));
         if spoken.as_deref() == Some(own_spoken.as_str()) {
-            Turn {
-                speaker: Speaker::Own,
-                languages: Languages {
-                    source: own_spoken,
-                    target: self.partner.clone(),
-                },
-            }
+            self.turn_of(Speaker::Own)
         } else {
-            Turn {
-                speaker: Speaker::Partner,
-                languages: Languages {
-                    source: self.partner.clone(),
-                    target: self.own.clone(),
+            self.turn_of(Speaker::Partner)
+        }
+    }
+
+    /// An utterance of `speaker`, known from the capture it came from.
+    pub fn turn_of(&self, speaker: Speaker) -> Turn {
+        Turn {
+            speaker,
+            languages: Languages {
+                source: self.spoken_by(speaker),
+                target: match speaker {
+                    Speaker::Own => self.partner.clone(),
+                    Speaker::Partner => self.own.clone(),
                 },
-            }
+            },
+        }
+    }
+
+    /// The language `speaker` speaks: the user's as a primary tag (easy
+    /// Japanese is read, not spoken), the partner's as configured.
+    pub fn spoken_by(&self, speaker: Speaker) -> String {
+        match speaker {
+            Speaker::Own => lang::primary(&self.own),
+            Speaker::Partner => self.partner.clone(),
         }
     }
 }
@@ -161,6 +174,20 @@ mod tests {
         );
         // Too short to tell: translated for the user.
         assert_eq!(p.turn(None, "OK").speaker, Speaker::Partner);
+    }
+
+    #[test]
+    fn a_known_speaker_needs_no_language_detection() {
+        let p = pair("ja-easy", "zh-Hans");
+        assert_eq!(
+            p.turn_of(Speaker::Own).languages,
+            languages("ja", "zh-Hans")
+        );
+        assert_eq!(
+            p.turn_of(Speaker::Partner).languages,
+            languages("zh-Hans", "ja-easy")
+        );
+        assert_eq!(p.spoken_by(Speaker::Partner), "zh-Hans");
     }
 
     #[test]

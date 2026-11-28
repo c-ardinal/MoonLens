@@ -23,6 +23,7 @@ use moonlens_lib::{
     settings::{schema::Settings, SettingsStore},
     storage::Storage,
     subtitle::{run_loop, Mode, Phase, SubtitleEvent, WindowTarget},
+    subtitle_revise::LineIds,
 };
 use tokio::sync::mpsc;
 
@@ -235,7 +236,17 @@ impl Rig {
             tokio::spawn(async move {
                 let emit = move |ev: SubtitleEvent| events.lock().unwrap().push(ev);
                 let stop = Arc::new(tokio::sync::Notify::new());
-                run_loop(&emit, settings, pipeline, rx, stop, mode, target).await
+                run_loop(
+                    &emit,
+                    settings,
+                    pipeline,
+                    rx,
+                    stop,
+                    mode,
+                    target,
+                    LineIds::default(),
+                )
+                .await
             })
         };
         Self {
@@ -318,7 +329,7 @@ fn request(text: &str, source: &str, target: &str) -> Request {
 #[tokio::test(flavor = "multi_thread")]
 async fn each_utterance_is_translated_into_the_language_of_the_other_person() {
     let out = talk(
-        Mode::Conversation,
+        Mode::FACE_TO_FACE,
         |_| {},
         vec![
             (Some("ja"), "駅はどこですか。"),
@@ -361,7 +372,7 @@ async fn each_utterance_is_translated_into_the_language_of_the_other_person() {
 #[tokio::test(flavor = "multi_thread")]
 async fn recognition_chooses_between_the_two_languages_only() {
     let out = talk(
-        Mode::Conversation,
+        Mode::FACE_TO_FACE,
         |s| {
             // The spoken language of the subtitles does not apply.
             s.subtitle.source_language = "fr".into();
@@ -403,7 +414,7 @@ async fn subtitles_keep_their_one_direction_and_name_no_speaker() {
 #[tokio::test(flavor = "multi_thread")]
 async fn an_engine_that_reports_no_language_is_judged_by_the_writing() {
     let out = talk(
-        Mode::Conversation,
+        Mode::FACE_TO_FACE,
         |_| {},
         vec![
             (None, "駅はどこですか。"),
@@ -421,7 +432,7 @@ async fn an_engine_that_reports_no_language_is_judged_by_the_writing() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_change_of_speaker_ends_the_sentence_in_its_own_languages() {
     let out = talk(
-        Mode::Conversation,
+        Mode::FACE_TO_FACE,
         |s| {
             s.subtitle.realtime_correction = true;
             s.subtitle.batch_correction = true;
@@ -460,7 +471,7 @@ async fn a_change_of_speaker_ends_the_sentence_in_its_own_languages() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_new_partner_language_applies_from_the_next_utterance() {
     let out = talk(
-        Mode::Conversation,
+        Mode::FACE_TO_FACE,
         |_| {},
         vec![(Some("ja"), "こんにちは。"), (Some("ja"), "こんにちは。")],
         |n, settings| {
@@ -489,7 +500,7 @@ async fn queued_turns_are_recognized_one_by_one() {
         (Some("en"), "It is over there."),
     ];
     let rig = Rig::start(
-        Mode::Conversation,
+        Mode::FACE_TO_FACE,
         WindowTarget::default(),
         |_| {},
         script,
@@ -581,7 +592,7 @@ async fn a_conversation_window_takes_its_target_as_the_users_language() {
     target.set(Some("en".into()));
     let out = talk_in(
         target,
-        Mode::Conversation,
+        Mode::FACE_TO_FACE,
         |_| {},
         vec![
             (Some("ja"), "駅はどこですか。"),
@@ -628,4 +639,42 @@ async fn a_changed_target_ends_the_open_sentence_in_the_old_one() {
         .iter()
         .all(|(replaces, ..)| replaces.len() == 1));
     assert_eq!(out.requests[1], request("is over there.", "en", "ko"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_video_call_capture_knows_its_speaker_without_language_detection() {
+    let partner = Mode::Conversation {
+        speaker: Some(Speaker::Partner),
+    };
+    let out = talk(
+        partner,
+        |s| s.subtitle.conversation_language = "zh-Hans".into(),
+        // Misdecoded as the user's language: the capture still tells.
+        vec![(Some("ja"), "车站在哪里？")],
+        |_, _| {},
+    )
+    .await;
+    assert_eq!(
+        out.asked,
+        [Asked {
+            hint: Some("zh".into()),
+            candidates: Vec::new(),
+        }]
+    );
+    assert_eq!(out.requests, [request("车站在哪里？", "zh-Hans", "ja")]);
+    assert_eq!(out.lines()[0].0, Some(Speaker::Partner));
+
+    let own = Mode::Conversation {
+        speaker: Some(Speaker::Own),
+    };
+    let out = talk(
+        own,
+        |s| s.subtitle.target_language = "ja-easy".into(),
+        vec![(Some("en"), "駅はどこですか。")],
+        |_, _| {},
+    )
+    .await;
+    assert_eq!(out.asked[0].hint.as_deref(), Some("ja"));
+    assert_eq!(out.requests, [request("駅はどこですか。", "ja", "en")]);
+    assert_eq!(out.lines()[0].0, Some(Speaker::Own));
 }
