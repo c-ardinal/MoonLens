@@ -9,6 +9,7 @@
  */
 
 import { compactAppGlossaries } from './app-glossary';
+import { EXTENSIONS_ENABLED } from './extensions';
 import { compactGlossary } from './glossary';
 import { LANGUAGES, SOURCE_LANGUAGES } from './lens-overlay';
 import { LOCALES, t } from './i18n';
@@ -116,7 +117,7 @@ const HOTKEY_FIELDS: Extract<Field, { kind: 'hotkey' }>[] = [
       { kind: 'hotkey', path: 'hotkeys.open_history', label: 'settings:open_history' }
     ];
 
-export const SECTIONS: Section[] = [
+const ALL_SECTIONS: Section[] = [
   {
     id: 'translation',
     title: 'settings:general',
@@ -558,7 +559,7 @@ export const SECTIONS: Section[] = [
   }
 ];
 
-export const GROUPS: Group[] = [
+const ALL_GROUPS: Group[] = [
   { id: 'translation', title: 'common:translation', sections: ['translation', 'glossary', 'layout-sets', 'pin', 'speech'] },
   // `#group`：英語表示は帯幅内の短縮名（Audio）
   { id: 'subtitle', title: 'settings:audio_group', sections: ['subtitle'] },
@@ -568,6 +569,16 @@ export const GROUPS: Group[] = [
   { id: 'plugins', title: 'settings:extensions', sections: ['plugins'] },
   { id: 'system', title: 'settings:system', sections: ['appearance', 'performance', 'startup', 'data', 'advanced'] }
 ];
+
+/** 無効中の機能の小分類・大分類を除外（EXTENSIONS_ENABLED）。 */
+const HIDDEN_SECTIONS = new Set(EXTENSIONS_ENABLED ? [] : ['plugins']);
+
+export const SECTIONS: Section[] = ALL_SECTIONS.filter((s) => !HIDDEN_SECTIONS.has(s.id));
+
+export const GROUPS: Group[] = ALL_GROUPS.map((g) => ({
+  ...g,
+  sections: g.sections.filter((id) => !HIDDEN_SECTIONS.has(id))
+})).filter((g) => g.sections.length > 0);
 
 /** 小分類の所属する大分類。 */
 export function groupOf(sectionId: string): Group | undefined {

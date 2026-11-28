@@ -1,0 +1,1 @@
+- Extensions (plugins) are turned off for now: their settings, command palette entry and tray menu item are hidden, and no plugin is loaded, even one enabled before.
