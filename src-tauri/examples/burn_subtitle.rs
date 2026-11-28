@@ -107,7 +107,7 @@ fn main() -> anyhow::Result<()> {
     }
     let input = input.expect("usage: burn_subtitle <video> (--srt <file> | --synthetic)");
     let ffmpeg = subtitle_burn::locate_ffmpeg("").ok_or_else(|| anyhow::anyhow!("no ffmpeg"))?;
-    let probe = subtitle_burn::probe(&ffmpeg, &input)?;
+    let probe = subtitle_burn::probe(&ffmpeg, &input, &AtomicBool::new(false))?;
     let lines = match (&srt, synth) {
         (Some(p), _) => parse_srt(&std::fs::read_to_string(p)?),
         (None, true) => synthetic(probe.duration_ms.unwrap_or(60_000)),
@@ -123,8 +123,10 @@ fn main() -> anyhow::Result<()> {
     let picked = Instant::now();
     let encoder = match encoder {
         Some(e) => e,
-        None => subtitle_burn::pick_encoder(&ffmpeg, probe.width, probe.height)
-            .ok_or_else(|| anyhow::anyhow!("no encoder"))?,
+        None => {
+            subtitle_burn::pick_encoder(&ffmpeg, probe.width, probe.height, &AtomicBool::new(false))
+                .ok_or_else(|| anyhow::anyhow!("no encoder"))?
+        }
     };
     eprintln!(
         "{}x{} {:?} ms, {} cues, encoder {} (picked in {} ms)",

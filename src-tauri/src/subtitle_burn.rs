@@ -221,21 +221,58 @@ fn command(ffmpeg: &Path) -> Command {
     cmd
 }
 
-pub fn probe(ffmpeg: &Path, input: &Path) -> Result<Probe, BurnError> {
-    let out = command(ffmpeg)
+/// Waits for `child`; kills it once `cancel` is set (`None`). Polls, so a
+/// silent or stalled ffmpeg never delays cancelling.
+fn wait_or_cancel(
+    child: &mut std::process::Child,
+    cancel: &AtomicBool,
+) -> std::io::Result<Option<std::process::ExitStatus>> {
+    loop {
+        if let Some(status) = child.try_wait()? {
+            return Ok(Some(status));
+        }
+        if cancel.load(Ordering::Relaxed) {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Ok(None);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
+
+pub fn probe(ffmpeg: &Path, input: &Path, cancel: &AtomicBool) -> Result<Probe, BurnError> {
+    let mut child = command(ffmpeg)
         .args(["-hide_banner", "-i"])
         .arg(input)
-        .output()
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
         .map_err(BurnError::Spawn)?;
-    parse_probe(&String::from_utf8_lossy(&out.stderr)).ok_or(BurnError::NoVideo)
+    let mut stderr = child.stderr.take().expect("piped");
+    let banner = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        let _ = stderr.read_to_end(&mut buf);
+        buf
+    });
+    if wait_or_cancel(&mut child, cancel)?.is_none() {
+        return Err(BurnError::Cancelled);
+    }
+    let banner = banner.join().unwrap_or_default();
+    parse_probe(&String::from_utf8_lossy(&banner)).ok_or(BurnError::NoVideo)
 }
 
 /// The first encoder of [`Encoder::ORDER`] that encodes a test frame of
 /// `width`×`height` on this PC (a GPU encoder is listed even when the
-/// PC has no such GPU, so listing is not enough).
-pub fn pick_encoder(ffmpeg: &Path, width: u32, height: u32) -> Option<Encoder> {
+/// PC has no such GPU, so listing is not enough). `None` also when
+/// cancelled.
+pub fn pick_encoder(
+    ffmpeg: &Path,
+    width: u32,
+    height: u32,
+    cancel: &AtomicBool,
+) -> Option<Encoder> {
     Encoder::ORDER.into_iter().find(|e| {
-        command(ffmpeg)
+        let Ok(mut child) = command(ffmpeg)
             .args(["-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i"])
             .arg(format!("color=c=black:s={width}x{height}:d=0.2"))
             .args(["-frames:v", "3", "-pix_fmt", "yuv420p"])
@@ -243,8 +280,12 @@ pub fn pick_encoder(ffmpeg: &Path, width: u32, height: u32) -> Option<Encoder> {
             .args(["-f", "null", "-"])
             .stdout(Stdio::null())
             .stderr(Stdio::null())
-            .status()
-            .is_ok_and(|s| s.success())
+            .spawn()
+        else {
+            return false;
+        };
+        // Once cancelled, every later test ends at once too.
+        matches!(wait_or_cancel(&mut child, cancel), Ok(Some(s)) if s.success())
     })
 }
 
@@ -502,10 +543,14 @@ pub fn burn(
     if same_file(&input, &output) {
         return Err(BurnError::SameAsSource);
     }
-    let probe = probe(job.ffmpeg, &input)?;
+    let probe = probe(job.ffmpeg, &input, cancel)?;
     let encoder = match job.encoder {
         Some(e) => e,
-        None => pick_encoder(job.ffmpeg, probe.width, probe.height).ok_or(BurnError::NoEncoder)?,
+        None => match pick_encoder(job.ffmpeg, probe.width, probe.height, cancel) {
+            _ if cancel.load(Ordering::Relaxed) => return Err(BurnError::Cancelled),
+            Some(e) => e,
+            None => return Err(BurnError::NoEncoder),
+        },
     };
     let font = font_for(job.language);
 
@@ -863,6 +908,44 @@ mod tests {
 
     /// The whole run with the ffmpeg on this machine, when there is one:
     /// a short clip comes out with the subtitles drawn on its lower part.
+    /// A stalled ffmpeg (here one that never answers) is stopped as soon
+    /// as cancel is pressed, also before encoding starts.
+    #[cfg(unix)]
+    #[test]
+    fn cancel_stops_a_stalled_probe() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("moonlens-stall-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let ffmpeg = dir.join("ffmpeg");
+        std::fs::write(&ffmpeg, "#!/bin/sh\nexec sleep 30\n").unwrap();
+        std::fs::set_permissions(&ffmpeg, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let input = dir.join("in.mp4");
+        std::fs::write(&input, b"").unwrap();
+        let cancel = std::sync::Arc::new(AtomicBool::new(false));
+        let flag = cancel.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            flag.store(true, Ordering::Relaxed);
+        });
+        let started = Instant::now();
+        let result = burn(
+            &Job {
+                ffmpeg: &ffmpeg,
+                input: &input,
+                output: &dir.join("out.mp4"),
+                lines: &[],
+                content: ExportContent::Translated,
+                language: "ja",
+                encoder: None,
+            },
+            |_| {},
+            &cancel,
+        );
+        assert!(matches!(result, Err(BurnError::Cancelled)));
+        assert!(started.elapsed().as_secs() < 5, "{:?}", started.elapsed());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     #[test]
     fn burns_subtitles_with_real_ffmpeg() {
         let Some(ffmpeg) = locate_ffmpeg("") else {
@@ -918,7 +1001,7 @@ mod tests {
         .unwrap();
         assert_eq!((report.width, report.height), (320, 180));
         assert!(seen >= 1_000, "progress {seen}");
-        let out = probe(&ffmpeg, &output).unwrap();
+        let out = probe(&ffmpeg, &output, &AtomicBool::new(false)).unwrap();
         assert!(out.has_audio && out.duration_ms.unwrap() >= 1_900);
         // The bottom band holds white text; the top stays black.
         let gray = |y: u32| {
@@ -956,7 +1039,7 @@ mod tests {
             .status()
             .is_ok_and(|s| s.success());
         if tagged {
-            let p = probe(&ffmpeg, &turned).unwrap();
+            let p = probe(&ffmpeg, &turned, &AtomicBool::new(false)).unwrap();
             assert_eq!((p.width, p.height), (180, 320));
         }
 
