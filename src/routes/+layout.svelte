@@ -5,6 +5,7 @@
   import { afterNavigate, goto } from '$app/navigation';
   import { getOnboardingStatus, getSettings, onNavigate, onSettingsChanged } from '$lib/ipc';
   import { applyAppearance } from '$lib/appearance';
+  import { applyWindowText } from '$lib/window-text.svelte';
   import { applyLocale } from '$lib/i18n';
   import '$lib/i18n/reactive.svelte';
   import { applyPixelSkin } from '$lib/pixel/skin';
@@ -48,6 +49,7 @@
       const apply = (s: unknown) => {
         applyAppearance(s);
         applyLocale(s);
+        applyWindowText(s);
       };
       apply(await getSettings());
       unlisteners.push(await onSettingsChanged(apply));

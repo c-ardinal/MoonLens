@@ -7,6 +7,7 @@
 import type { FlowResult } from './flow-layout';
 import { maskBands } from './lens-overlay';
 import type { LiveBox } from './live';
+import { DEFAULT_WINDOW_TEXT, fontWeight, type WindowText } from './window-text';
 
 /** 当該ウィンドウの配信用ウィンドウの状態。 */
 export interface StreamState {
@@ -43,6 +44,10 @@ export interface StreamItem {
   background: Rgb;
   foreground: Rgb;
   bold: boolean;
+  /** 書体名（空値：合成側の標準書体）。 */
+  font: string;
+  /** 枠・訳文の不透明度（0〜1）。 */
+  opacity: number;
   /** 文字サイズ（物理ピクセル）。 */
   font_px: number;
   align: 'left' | 'center' | 'right';
@@ -57,12 +62,14 @@ const INK: Rgb = [17, 17, 17];
  * 表示中の枠を合成用の描画内容へ変換。
  * `layouts`：枠のキー別の行配置（未配置・翻訳待機中の枠は塗装のみ）。
  * `top`：枠の基準（本体領域）のクライアント領域上端からの距離（CSS px）。
+ * `style`：訳文表示の設定（書体・ウェイト・不透明度）。
  */
 export function streamItems(
   boxes: LiveBox[],
   layouts: ReadonlyMap<string, FlowResult>,
   dpr: number,
-  top: number
+  top: number,
+  style: WindowText = DEFAULT_WINDOW_TEXT
 ): StreamItem[] {
   const px = (v: number) => Math.round(v * dpr * 100) / 100;
   return boxes.map((b) => {
@@ -74,7 +81,9 @@ export function streamItems(
       fills: maskBands(b.block, dpr).map((m) => [px(x), px(y + m.top), px(m.right), px(m.bottom - m.top)]),
       background: b.block.colors?.background ?? PAPER,
       foreground: b.block.colors?.foreground ?? INK,
-      bold: !!b.block.bold,
+      bold: fontWeight(style.weight, b.block.bold) >= 700,
+      font: style.native,
+      opacity: style.opacity,
       font_px: px(layout?.fontSize ?? 0),
       align: b.block.align ?? 'left',
       lines: (layout?.lines ?? []).map((l) => ({

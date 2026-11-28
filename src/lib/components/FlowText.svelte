@@ -12,6 +12,8 @@
     grow = 0,
     background = 'transparent',
     outline = null,
+    fontFamily = 'var(--ml-font-plain)',
+    weight = null,
     onlayout
   }: {
     block: LensBlock;
@@ -26,6 +28,10 @@
     background?: string;
     /** Outline colour, for text written straight onto a picture. */
     outline?: string | null;
+    /** CSS font-family of the translation. */
+    fontFamily?: string;
+    /** CSS font-weight; null follows the source (block.bold). */
+    weight?: number | null;
     /** The lines as placed, on every new layout. */
     onlayout?: (layout: FlowResult) => void;
   } = $props();
@@ -50,16 +56,17 @@
   }
 
   $effect(() => {
-    if (!host) return;
+    // Reading fontFamily here lays the text out again for a new family.
+    if (!host || !fontFamily) return;
     const width = block.bbox[2] / scale + pad * 2;
     const height = block.bbox[3] / scale + pad * 2;
     const cs = getComputedStyle(host);
-    const weight = block.bold ? 700 : 500;
+    const w = weight ?? (block.bold ? 700 : 500);
     canvas ??= document.createElement('canvas');
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
     // Measure at 100 px and scale: widths are linear in the font size.
-    ctx.font = `${weight} 100px ${cs.fontFamily}`;
+    ctx.font = `${w} 100px ${cs.fontFamily}`;
     const placed = flowLayout(text, {
       width,
       height,
@@ -78,7 +85,7 @@
   bind:this={host}
   class="flow"
   class:outlined={!!outline}
-  style="font-weight: {block.bold ? 700 : 500}; --flow-outline: {outline ?? 'transparent'}"
+  style="font-family: {fontFamily}; font-weight: {weight ?? (block.bold ? 700 : 500)}; --flow-outline: {outline ?? 'transparent'}"
 >
   {#if layout}
     {#each layout.lines as l, i (i)}
@@ -105,7 +112,6 @@
        past the box to the right (grow). */
     overflow-x: visible;
     overflow-y: clip;
-    font-family: var(--ml-font-plain);
   }
   .flow-line {
     position: absolute;

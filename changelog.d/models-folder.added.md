@@ -1,0 +1,1 @@
+- Choose where models are stored: Settings → システム → データ → モデル has a folder button (and a button to go back to the default folder). Existing models can be moved along (copied first, the originals deleted only after the switch; files still in use are deleted at the next start) or left where they are and downloaded again in the new folder. Useful for keeping models on another drive.

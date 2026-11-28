@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { t } from '$lib/i18n';
+  import { t, textEm } from '$lib/i18n';
   import { onDestroy, onMount, tick } from 'svelte';
   import { type UnlistenFn } from '@tauri-apps/api/event';
   import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
@@ -15,6 +15,7 @@
     onSubtitleLevel,
     openSubtitleWindow,
     setSettings,
+    setSubtitleLanguage,
     setSubtitleMouse,
     setSubtitleSource,
     subtitleSession,
@@ -30,7 +31,7 @@
     SUBTITLE_DOCKS,
     SourceLinker
   } from '$lib/subtitle-attach';
-  import { languageLabel, SOURCE_LANGUAGES } from '$lib/lens-overlay';
+  import { LANGUAGES, languageLabel, SOURCE_LANGUAGES } from '$lib/lens-overlay';
   import {
     clear,
     conversationPair,
@@ -60,6 +61,7 @@
   // クリア：表示中の字幕を消去（履歴の記録は維持）。
   // 対面会話（音源：マイク）：発話単位で言語を判定し、相手側の言語へ翻訳。本人の発話は左、
   // 相手の発話は右へ配置。相手の言語はタイトルバーで選択。
+  // 翻訳先：ウィンドウ単位で選択（未選択は設定値）。対面会話では本人の言語。
 
   /** 音源メニュー表示中のアプリ一覧の更新間隔。 */
   const APPS_REFRESH_MS = 1500;
@@ -72,12 +74,15 @@
   // 設定 → 音声翻訳
   let showOriginal = $state(true);
   let fontSize = $state(22);
-  let targetLanguage = $state('ja');
+  let configuredTarget = $state('ja');
+  /** 当該ウィンドウで選択した翻訳先（null：設定値に追従）。 */
+  let chosenTarget = $state<string | null>(null);
+  const targetLanguage = $derived(chosenTarget ?? configuredTarget);
   let partnerSetting = $state('en');
   const conversation = $derived(view.source.kind === 'microphone');
   const pair = $derived(conversationPair(targetLanguage, partnerSetting));
   const partnerOptions = $derived(partnerLanguages(SOURCE_LANGUAGES, targetLanguage));
-  let partnerError = $state<string | null>(null);
+  let languageError = $state<string | null>(null);
   let scroller = $state<HTMLElement>();
   // 訳文の読上（ウィンドウ単位）。音源が PC 全体の場合、読上音声を再認識するため利用不可。
   let speakOn = $state(false);
@@ -144,21 +149,36 @@
     operateKey = k ? displayAccelerator(k) : '';
     showOriginal = s?.subtitle?.show_original ?? true;
     fontSize = s?.subtitle?.font_size_px ?? 22;
-    targetLanguage = s?.subtitle?.target_language ?? 'ja';
+    configuredTarget = s?.subtitle?.target_language ?? 'ja';
     partnerSetting = s?.subtitle?.conversation_language ?? 'en';
+  }
+
+  /** 翻訳先を変更（当該ウィンドウのみ、次の認識結果から適用）。 */
+  async function chooseTarget(code: string) {
+    if (code === targetLanguage) return;
+    const before = chosenTarget;
+    chosenTarget = code;
+    languageError = null;
+    speaker.stop();
+    try {
+      await setSubtitleLanguage(code);
+    } catch (e) {
+      chosenTarget = before;
+      languageError = errorText(e);
+    }
   }
 
   /** 相手の言語を変更（設定へ保存、次の発話から適用）。 */
   async function choosePartner(code: string) {
     const before = partnerSetting;
     partnerSetting = code;
-    partnerError = null;
+    languageError = null;
     try {
       const s = await getSettings();
       await setSettings({ ...s, subtitle: { ...s.subtitle, conversation_language: code } });
     } catch (e) {
       partnerSetting = before;
-      partnerError = errorText(e);
+      languageError = errorText(e);
     }
   }
 
@@ -392,7 +412,9 @@
         })
       );
       // 開始イベントは受信登録より先行：現況を照会。
-      if (!view.running) view = restore(view, await subtitleSession());
+      const session = await subtitleSession();
+      chosenTarget = session?.target_language ?? null;
+      if (!view.running) view = restore(view, session);
       unlisteners.push(await speaker.listen());
       unlisteners.push(await win.listen<Attachment>(ATTACH_EVENT, (e) => applyAttachment(e.payload)));
       // 操作透過のショートカット（全ウィンドウ一括）。
@@ -485,11 +507,28 @@
       ></span>
     {/if}
     <span class="fill" data-tauri-drag-region></span>
+    {#snippet targetPicker(name: string)}
+      <select
+        class="pick mine"
+        title={name}
+        aria-label={name}
+        style="width: calc({textEm(languageLabel(targetLanguage))}em + 32px)"
+        value={targetLanguage}
+        onchange={(e) => chooseTarget(e.currentTarget.value)}
+      >
+        {#if !LANGUAGES.some((l) => l.code === targetLanguage)}
+          <option value={targetLanguage}>{languageLabel(targetLanguage)}</option>
+        {/if}
+        {#each LANGUAGES as l (l.code)}
+          <option value={l.code}>{t(l.label)}</option>
+        {/each}
+      </select>
+    {/snippet}
     {#if conversation}
-      <span class="lang" title={t('subtitle:your_language')} data-tauri-drag-region>{languageLabel(pair.own)}</span>
+      {@render targetPicker(t('subtitle:your_language'))}
       <span class="swap" aria-hidden="true" data-tauri-drag-region><ArrowLeftRight class="h-3 w-3" /></span>
       <select
-        class="their"
+        class="pick their"
         title={t('subtitle:partner_language')}
         aria-label={t('subtitle:partner_language')}
         value={pair.partner}
@@ -500,7 +539,7 @@
         {/each}
       </select>
     {:else}
-      <span class="lang" title={t('common:target_language')} data-tauri-drag-region>{languageLabel(targetLanguage)}</span>
+      {@render targetPicker(t('common:target_language'))}
     {/if}
     <button
       class="btn"
@@ -573,8 +612,8 @@
     {#if view.error}
       <p class="err" role="alert">{errorText(view.error)}</p>
     {/if}
-    {#if partnerError}
-      <p class="err" role="alert">{partnerError}</p>
+    {#if languageError}
+      <p class="err" role="alert">{languageError}</p>
     {/if}
     {#if speaker.note}
       <p class="err" role="status">{speaker.note}</p>
@@ -800,18 +839,10 @@
     align-self: stretch;
     min-width: 0;
   }
-  .lang {
-    flex: none;
-    margin-right: 4px;
-    font-size: 11px;
-    opacity: 0.75;
-    white-space: nowrap;
-  }
-  /* 対面会話：相手の言語（本人の言語は設定 → 言語） */
-  .their {
-    flex: 0 1 8em;
-    width: 8em;
+  /* 言語選択：翻訳先（対面会話では本人の言語）、相手の言語 */
+  .pick {
     min-width: 44px;
+    max-width: 10em;
     height: 24px;
     margin-right: 4px;
     border: 0;
@@ -822,11 +853,18 @@
     background: rgba(255, 255, 255, 0.1);
     cursor: pointer;
   }
-  .their:hover,
-  .their:focus-visible {
+  .mine {
+    flex: 0 1 auto;
+  }
+  .their {
+    flex: 0 1 8em;
+    width: 8em;
+  }
+  .pick:hover,
+  .pick:focus-visible {
     background: rgba(255, 255, 255, 0.18);
   }
-  .their option {
+  .pick option {
     color: #f4f4f5;
     background: #18181c;
   }
@@ -835,7 +873,7 @@
     display: flex;
     opacity: 0.7;
   }
-  /* 狭幅：見出し・翻訳先言語を省略し、音源・状態表記と操作を優先
+  /* 狭幅：見出し・翻訳先の選択を省略し、音源・状態表記と操作を優先
      （境界値はタイトルバーの操作ボタン 7 個の収容幅） */
   @container (max-width: 580px) {
     .title.conv,
@@ -846,7 +884,7 @@
   }
   @container (max-width: 480px) {
     .title,
-    .lang,
+    .mine,
     .swap,
     .meter {
       display: none;

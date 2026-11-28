@@ -33,9 +33,10 @@ use windows::Win32::Graphics::Direct2D::Common::{
 };
 use windows::Win32::Graphics::Direct2D::{
     D2D1CreateFactory, ID2D1Bitmap1, ID2D1DeviceContext, ID2D1Factory1, ID2D1SolidColorBrush,
-    D2D1_ANTIALIAS_MODE_ALIASED, D2D1_BITMAP_OPTIONS_CANNOT_DRAW, D2D1_BITMAP_OPTIONS_TARGET,
-    D2D1_BITMAP_PROPERTIES1, D2D1_DEVICE_CONTEXT_OPTIONS_NONE,
-    D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT, D2D1_FACTORY_TYPE_SINGLE_THREADED,
+    D2D1_ANTIALIAS_MODE_ALIASED, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+    D2D1_BITMAP_OPTIONS_CANNOT_DRAW, D2D1_BITMAP_OPTIONS_TARGET, D2D1_BITMAP_PROPERTIES1,
+    D2D1_DEVICE_CONTEXT_OPTIONS_NONE, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT,
+    D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_LAYER_OPTIONS1_NONE, D2D1_LAYER_PARAMETERS1,
 };
 use windows::Win32::Graphics::Direct3D::{D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP};
 use windows::Win32::Graphics::Direct3D11::{
@@ -94,6 +95,8 @@ const REFRESHES: u32 = 8;
 
 /// Padding of the box colour behind text that runs past its box.
 const BACK_PAD: f32 = 2.0;
+/// Font of items that name none.
+const DEFAULT_FONT: &str = "Segoe UI";
 
 enum Wake {
     Frame,
@@ -643,6 +646,36 @@ impl Composite {
     /// # Safety
     /// Between `BeginDraw` and `EndDraw` of `self.d2d`.
     unsafe fn draw(&self, item: &Item, dx: f32, dy: f32) -> WinResult<()> {
+        let opacity = item.opacity.clamp(0.0, 1.0);
+        if opacity >= 1.0 {
+            // SAFETY: as for this function.
+            return unsafe { self.draw_opaque(item, dx, dy) };
+        }
+        // The box and its text fade as one, like the translation
+        // window's CSS opacity: text over its own box is not blended twice.
+        let params = D2D1_LAYER_PARAMETERS1 {
+            contentBounds: rect(-1.0e6, -1.0e6, 2.0e6, 2.0e6),
+            geometricMask: ManuallyDrop::new(None),
+            maskAntialiasMode: D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+            maskTransform: Matrix3x2::identity(),
+            opacity,
+            opacityBrush: ManuallyDrop::new(None),
+            layerOptions: D2D1_LAYER_OPTIONS1_NONE,
+        };
+        // SAFETY: as for this function; the layer is popped on every path.
+        unsafe {
+            self.d2d.PushLayer(&params, None);
+            let drawn = self.draw_opaque(item, dx, dy);
+            self.d2d.PopLayer();
+            drawn
+        }
+    }
+
+    /// [`Self::draw`] at full opacity.
+    ///
+    /// # Safety
+    /// Between `BeginDraw` and `EndDraw` of `self.d2d`.
+    unsafe fn draw_opaque(&self, item: &Item, dx: f32, dy: f32) -> WinResult<()> {
         let [x, y, w, h] = item.rect;
         // SAFETY: see above; all arguments outlive the calls.
         unsafe {
@@ -656,8 +689,13 @@ impl Composite {
             if item.lines.is_empty() || item.font_px <= 0.0 {
                 return Ok(());
             }
+            let family = if item.font.is_empty() {
+                HSTRING::from(DEFAULT_FONT)
+            } else {
+                HSTRING::from(item.font.as_str())
+            };
             let format: IDWriteTextFormat = self.dwrite.CreateTextFormat(
-                w!("Segoe UI"),
+                &family,
                 None,
                 if item.bold {
                     DWRITE_FONT_WEIGHT_BOLD

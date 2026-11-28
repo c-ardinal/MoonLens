@@ -1,0 +1,1 @@
+- Translation text style for Window Translation: under Settings → 翻訳 → 訳文表示, choose the typeface (sans-serif, serif, monospace or a Windows Japanese font), the weight (match the source, regular or bold) and the opacity (30–100%) of the translations laid over the screen. Changes apply to open windows at once.

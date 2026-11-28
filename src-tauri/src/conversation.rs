@@ -44,9 +44,14 @@ impl Pair {
     /// user's own leaves nothing to translate, so the conversation then
     /// runs against English (Japanese for an English-speaking user).
     pub fn from_settings(s: &SubtitleSettings) -> Self {
-        let own = s.target_language.clone();
+        Self::new(s.target_language.clone(), &s.conversation_language)
+    }
+
+    /// The pair of the user's language `own` and the configured partner
+    /// language `partner` (see [`Pair::from_settings`]).
+    pub fn new(own: String, partner: &str) -> Self {
         let own_spoken = lang::primary(&own);
-        let partner = s.conversation_language.trim();
+        let partner = partner.trim();
         let partner = if partner.is_empty() || lang::primary(partner) == own_spoken {
             if own_spoken == "en" { "ja" } else { "en" }.to_string()
         } else {

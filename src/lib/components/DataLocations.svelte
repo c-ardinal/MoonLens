@@ -1,16 +1,22 @@
 <script lang="ts">
   import { t } from '$lib/i18n';
   import { onMount } from 'svelte';
-  import { Trash2 } from 'lucide-svelte';
+  import { FolderOpen, RotateCcw, Trash2 } from 'lucide-svelte';
   import {
+    changeModelsDir,
+    checkModelsDir,
     dataLocations,
     deleteOrphanLlmFile,
     listOrphanLlmFiles,
+    onModelsMoveProgress,
+    pickModelsDir,
     type DataLocations,
+    type ModelsDirCheck,
     type OrphanFile
   } from '$lib/ipc';
   import { errorText } from '$lib/errors';
   import { notify } from '$lib/toast.svelte';
+  import { modelsDirChanged } from '$lib/models-dir.svelte';
   import SettingRow from './SettingRow.svelte';
 
   let info = $state<DataLocations | null>(null);
@@ -45,6 +51,60 @@
 
   onMount(refresh);
 
+  /** 変更先の確認中（既存モデルの移動・移動せず変更の選択待ち）。 */
+  let pending = $state<{ arg: string; check: ModelsDirCheck } | null>(null);
+  /** 移動の進捗（0〜100）。null：未実行。 */
+  let movePct = $state<number | null>(null);
+  const busy = $derived(movePct !== null);
+
+  onMount(() => {
+    const off = onModelsMoveProgress((p) => {
+      if (movePct !== null) movePct = Math.floor((p.copied * 100) / Math.max(1, p.total));
+    });
+    return () => void off.then((f) => f());
+  });
+
+  /** `arg`：変更先（空文字列：既定の保存先）。 */
+  async function prepare(arg: string) {
+    error = null;
+    try {
+      const check = await checkModelsDir(arg);
+      if (check.problem) {
+        error = check.problem;
+        return;
+      }
+      if (!check.has_models) await apply(arg, false, check.path);
+      else pending = { arg, check };
+    } catch (e) {
+      error = errorText(e);
+    }
+  }
+
+  async function pick() {
+    const path = await pickModelsDir().catch((e) => {
+      error = errorText(e);
+      return null;
+    });
+    if (path) await prepare(path);
+  }
+
+  async function apply(arg: string, move: boolean, path: string) {
+    pending = null;
+    error = null;
+    if (move) movePct = 0;
+    try {
+      const left = await changeModelsDir(arg, move);
+      modelsDirChanged();
+      notify(t(move ? 'data-locations:models_moved' : 'data-locations:models_folder_changed', { path }));
+      if (left > 0) notify(t('data-locations:old_files_remain'));
+    } catch (e) {
+      error = errorText(e);
+    } finally {
+      movePct = null;
+    }
+    await refresh();
+  }
+
   async function removeOrphan(name: string) {
     error = null;
     try {
@@ -68,9 +128,59 @@
     <SettingRow id="data:{p.id}" help={t('data-locations:location_path', { path: p.path })}>
       <div class="srow">
         <span class="row-label">{p.label}</span>
-        <span class="row-ctl"><span class="row-value">{p.value}</span></span>
+        <span class="row-ctl">
+          {#if p.id === 'models'}
+            <span class="row-value">
+              {movePct !== null ? t('data-locations:moving_percent', { p: movePct }) : p.value}
+            </span>
+            {#if info.models_dir_custom}
+              <button
+                class="sbtn icon"
+                disabled={busy}
+                title={t('data-locations:use_builtin_folder')}
+                aria-label={t('data-locations:use_builtin_folder')}
+                onclick={() => prepare('')}
+              >
+                <RotateCcw class="h-4 w-4" />
+              </button>
+            {/if}
+            <button
+              class="sbtn icon"
+              disabled={busy}
+              title={t('data-locations:change_models_folder')}
+              aria-label={t('data-locations:change_models_folder')}
+              onclick={pick}
+            >
+              <FolderOpen class="h-4 w-4" />
+            </button>
+          {:else}
+            <span class="row-value">{p.value}</span>
+          {/if}
+        </span>
       </div>
     </SettingRow>
+    {#if p.id === 'models' && pending}
+      {@const c = pending.check}
+      <SettingRow
+        id="data:models-move"
+        help={c.move_problem ?? t('data-locations:move_or_switch_help', { path: c.path })}
+      >
+        <div class="srow">
+          <span class="row-label" title={c.path}>
+            {c.move_problem ?? t('data-locations:existing_models_size', { size: size(c.move_bytes) })}
+          </span>
+          <span class="row-ctl">
+            {#if !c.move_problem}
+              <button class="sbtn" onclick={() => apply(pending!.arg, true, c.path)}>{t('data-locations:move')}</button>
+            {/if}
+            <button class="sbtn" onclick={() => apply(pending!.arg, false, c.path)}>
+              {t('data-locations:switch_without_moving')}
+            </button>
+            <button class="sbtn" onclick={() => (pending = null)}>{t('common:cancel')}</button>
+          </span>
+        </div>
+      </SettingRow>
+    {/if}
   {/each}
   {#each orphans as o (o.name)}
     <SettingRow id="data:orphan:{o.name}" help={t('data-locations:a_model_from_an_earlier_version_no', { name: o.name })}>
