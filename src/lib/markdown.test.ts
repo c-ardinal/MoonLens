@@ -36,7 +36,13 @@ describe('renderMarkdown', () => {
   it('shows image alt text without loading the image', () => {
     const html = renderMarkdown('![a **moon**](https://example.com/m.png)');
     expect(html).not.toMatch(/<img|example\.com/);
-    expect(html).toContain('a moon');
+    expect(html).toContain('a <strong>moon</strong>');
+  });
+
+  it('escapes HTML inside image alt text', () => {
+    const html = renderMarkdown('![<img src=x onerror=alert(1)>](unused) ![a ![b](c)](d)');
+    expect(html).not.toMatch(/<img/);
+    expect(html).toContain('&lt;img src=x onerror=alert(1)&gt;');
   });
 
   it('copes with syntax cut off mid-generation', () => {

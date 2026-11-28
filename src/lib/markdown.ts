@@ -10,8 +10,9 @@ const md = new MarkdownIt({ html: false, linkify: false, typographer: false, bre
 
 md.renderer.rules.link_open = () => '';
 md.renderer.rules.link_close = () => '';
+// 代替テキストは通常の行内要素と同様に変換（文字列は全てエスケープ）。
 md.renderer.rules.image = (tokens, idx, options, env, self) =>
-  self.renderInlineAsText(tokens[idx].children ?? [], options, env);
+  self.renderInline(tokens[idx].children ?? [], options, env);
 
 /** Markdown テキストを無害化済みの HTML へ変換。 */
 export function renderMarkdown(text: string): string {
