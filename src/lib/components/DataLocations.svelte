@@ -16,6 +16,7 @@
   } from '$lib/ipc';
   import { errorText } from '$lib/errors';
   import { notify } from '$lib/toast.svelte';
+  import { modelsDirChanged } from '$lib/models-dir.svelte';
   import SettingRow from './SettingRow.svelte';
 
   let info = $state<DataLocations | null>(null);
@@ -93,6 +94,7 @@
     if (move) movePct = 0;
     try {
       const left = await changeModelsDir(arg, move);
+      modelsDirChanged();
       notify(t(move ? 'data-locations:models_moved' : 'data-locations:models_folder_changed', { path }));
       if (left > 0) notify(t('data-locations:old_files_remain'));
     } catch (e) {

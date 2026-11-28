@@ -1,5 +1,6 @@
 <script lang="ts">
   import { t } from '$lib/i18n';
+  import { modelsDir } from '$lib/models-dir.svelte';
   import PixelTitle from '$lib/components/PixelTitle.svelte';
   import { slant } from '$lib/pixel/slant';
   import { onDestroy, onMount, tick, untrack } from 'svelte';
@@ -425,10 +426,13 @@
           <div use:replay={{ key: shown.section.id, effect: sectionMotion }}>
           <!-- モデル管理：一度表示後は分類切替でも保持（取得中の進捗・完了通知を継続） -->
           {#if modelsMounted}
-            <div style:display={component === 'llm-translate' ? null : 'none'}><LocalModels role="translate" /></div>
-            <div style:display={component === 'llm-assist' ? null : 'none'}><LocalModels role="assistant" /></div>
-            <div style:display={component === 'ocr' ? null : 'none'}><OcrModels /></div>
-            <div style:display={component === 'asr' ? null : 'none'}><AsrModels /></div>
+            <!-- 保存先の変更時は再生成（新しい保存先の取得状況を表示） -->
+            {#key modelsDir.version}
+              <div style:display={component === 'llm-translate' ? null : 'none'}><LocalModels role="translate" /></div>
+              <div style:display={component === 'llm-assist' ? null : 'none'}><LocalModels role="assistant" /></div>
+              <div style:display={component === 'ocr' ? null : 'none'}><OcrModels /></div>
+              <div style:display={component === 'asr' ? null : 'none'}><AsrModels /></div>
+            {/key}
           {/if}
           {#if component === 'data'}
             <DataLocations />
