@@ -856,11 +856,34 @@ export interface DataLocations {
   config_dir: string;
   data_dir: string;
   models_dir: string;
+  /** 利用者指定の保存先（storage.models_dir）。 */
+  models_dir_custom: boolean;
   log_dir: string;
   models_bytes: number;
   data_bytes: number;
 }
 export const dataLocations = () => safeInvoke<DataLocations>('data_locations');
+
+/** モデル保存先の変更可否（`path` が空文字列：既定の保存先）。 */
+export interface ModelsDirCheck {
+  path: string;
+  /** 移動時の複製量（バイト）。 */
+  move_bytes: number;
+  /** 現在の保存先に移動対象のファイルが存在。 */
+  has_models: boolean;
+  /** 変更不可の理由。 */
+  problem: string | null;
+  /** 移動不可の理由（移動せず変更は可能）。 */
+  move_problem: string | null;
+}
+/** フォルダー選択ダイアログ。取消は null。 */
+export const pickModelsDir = () => safeInvoke<string | null>('pick_models_dir', undefined, null);
+export const checkModelsDir = (path: string) => safeInvoke<ModelsDirCheck>('check_models_dir', { path });
+/** 保存先の変更。戻り値：削除未了の旧ファイル数（次回起動時に削除）。 */
+export const changeModelsDir = (path: string, moveModels: boolean) =>
+  safeInvoke<number>('change_models_dir', { path, moveModels });
+export const onModelsMoveProgress = (handler: (p: { copied: number; total: number }) => void): Promise<UnlistenFn> =>
+  listen<{ copied: number; total: number }>('moonlens://models-move-progress', (e) => handler(e.payload));
 
 /** A model file no catalog entry owns (left by an earlier version). */
 export interface OrphanFile {

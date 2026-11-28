@@ -26,14 +26,23 @@ const TITLE_ROLL = 62;
 const NUMBER_ROOM = 44;
 
 /**
- * 表示領域（CSS px）に対するドット 1 個の CSS 寸法。
- * 端末画素の整数倍（最大 2 倍表示）から、最小の論理寸法を満たす最大値を選択。
- * 例：125% 表示は 2 端末画素 = 1.6 CSS px、低い画面は 1 段階縮小。
+ * 2 倍表示を超える拡大の条件（論理寸法の下限）。案内行を含む通常配置を維持できる寸法。
+ * 大きいウィンドウでは配置全体（魔法陣・情報欄・文字）を整数倍で拡大し、比率を維持。
+ */
+const HOME_FILL = { w: HOME_MIN.w, h: HINT_MIN_H } as const;
+
+/**
+ * 表示領域（CSS px）に対するドット 1 個の CSS 寸法。端末画素の整数倍から最大値を選択。
+ * - 2 倍表示以下：最小の論理寸法（HOME_MIN）を満たす最大値。例：125% 表示は 2 端末画素 = 1.6 CSS px、低い画面は 1 段階縮小。
+ * - 2 倍表示超：通常配置の論理寸法（HOME_FILL）を満たす場合のみ拡大。例：2354×1475 は 4 端末画素（論理 588×368）。
  */
 export function homeDot(cssW: number, cssH: number, dpr: number): number {
-  const max = Math.max(1, Math.floor(2 * dpr + 1e-6));
-  for (let d = max; d > 1; d--)
-    if (Math.floor((cssW * dpr) / d) >= HOME_MIN.w && Math.floor((cssH * dpr) / d) >= HOME_MIN.h) return d / dpr;
+  const W = cssW * dpr;
+  const H = cssH * dpr;
+  const fits = (d: number, m: { w: number; h: number }) => Math.floor(W / d) >= m.w && Math.floor(H / d) >= m.h;
+  const base = Math.max(1, Math.floor(2 * dpr + 1e-6));
+  for (let d = Math.floor(Math.min(W / HOME_FILL.w, H / HOME_FILL.h)); d > base; d--) if (fits(d, HOME_FILL)) return d / dpr;
+  for (let d = base; d > 1; d--) if (fits(d, HOME_MIN)) return d / dpr;
   return 1 / dpr;
 }
 
