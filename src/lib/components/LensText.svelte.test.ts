@@ -33,6 +33,22 @@ describe('<LensText> 内容説明', () => {
     expect(queryByText('再試行')).not.toBeInTheDocument();
   });
 
+  it('renders the explanation Markdown without raw HTML', () => {
+    const { container, getByRole } = render(LensText, {
+      props: props({ status: 'done', text: '## 要点\n\n- **北風**と太陽\n\n<img src=x onerror=alert(1)>' })
+    });
+    expect(getByRole('heading', { name: '要点' })).toBeInTheDocument();
+    expect(container.querySelector('li strong')).toHaveTextContent('北風');
+    expect(container.querySelector('img')).toBeNull();
+  });
+
+  it('keeps translated text as plain text', () => {
+    const { container } = render(LensText, {
+      props: { ...props(null), view: { ...view(null), translation: '**訳文**' } }
+    });
+    expect(container.querySelector('strong')).toBeNull();
+  });
+
   it('offers a retry after a failure', async () => {
     const onexplain = vi.fn();
     const { getByRole } = render(LensText, {

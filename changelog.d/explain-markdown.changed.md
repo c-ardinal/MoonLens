@@ -1,0 +1,1 @@
+- Explanations (内容説明) in Window Translation and the overlay now render Markdown (headings, lists, emphasis, code, tables). Raw HTML is shown as text, and links and images show only their text, so nothing is loaded from outside.
