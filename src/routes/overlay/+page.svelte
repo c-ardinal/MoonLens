@@ -4,6 +4,7 @@
   import { Radio, Sparkles, X } from 'lucide-svelte';
   import PrivacyBadge from '$lib/components/PrivacyBadge.svelte';
   import ActionRibbon from '$lib/components/ActionRibbon.svelte';
+  import MarkdownText from '$lib/components/MarkdownText.svelte';
   import {
     getSettings,
     hideOverlay,
@@ -23,6 +24,8 @@
 
   let source = $state<string | null>(null);
   let translation = $state('');
+  /** 結果が内容説明（LLM の Markdown 出力）。訳文は記法を解釈せず原文のまま表示。 */
+  let explained = $state(false);
   let viaCloud = $state(false);
   let provider = $state('');
   let status = $state<'idle' | 'processing' | 'result' | 'error'>('idle');
@@ -78,6 +81,7 @@
         status = 'result';
         source = event.source_text;
         translation = extractText(event.result);
+        explained = false;
         viaCloud = event.result.via_cloud;
         provider = event.result.used_provider;
         intent = event.intent;
@@ -172,6 +176,7 @@
             target_language: settings?.subtitle?.target_language ?? 'ja'
           });
           translation = extractText(r);
+          explained = false;
           viaCloud = r.via_cloud;
           provider = r.used_provider;
           status = 'result';
@@ -193,6 +198,7 @@
       try {
         const r = await runExplain(prompt);
         translation = extractText(r);
+        explained = true;
         viaCloud = r.via_cloud;
         provider = r.used_provider;
         status = 'result';
@@ -252,10 +258,14 @@
       <p class="font-mono text-xs leading-relaxed break-words text-ink-faint">{source}</p>
       <hr class="my-2 border-border" />
     {/if}
-    <p
-      class="whitespace-pre-wrap break-words"
-      style="font-size: {look.fontSize}px; line-height: {look.lineHeight}"
-    >{translation}</p>
+    {#if explained}
+      <MarkdownText text={translation} style="font-size: {look.fontSize}px; line-height: {look.lineHeight}" />
+    {:else}
+      <p
+        class="whitespace-pre-wrap break-words"
+        style="font-size: {look.fontSize}px; line-height: {look.lineHeight}"
+      >{translation}</p>
+    {/if}
     <ActionRibbon {intent} onAction={onRibbonAction} />
   {:else}
     <p class="text-sm text-ink-faint">{t('overlay:shows_window_translation_results')}</p>

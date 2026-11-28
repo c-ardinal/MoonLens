@@ -22,7 +22,7 @@ use moonlens_lib::{
     },
     settings::{schema::Settings, SettingsStore},
     storage::Storage,
-    subtitle::{run_loop, Mode, Phase, SubtitleEvent},
+    subtitle::{run_loop, Mode, Phase, SubtitleEvent, WindowTarget},
 };
 use tokio::sync::mpsc;
 
@@ -176,6 +176,7 @@ impl Rig {
     /// `queued` is in the audio queue before the loop first reads it.
     fn start(
         mode: Mode,
+        target: WindowTarget,
         configure: impl FnOnce(&mut Settings),
         script: Vec<Heard>,
         queued: impl FnOnce(&[i16]) -> Vec<Vec<i16>>,
@@ -234,7 +235,7 @@ impl Rig {
             tokio::spawn(async move {
                 let emit = move |ev: SubtitleEvent| events.lock().unwrap().push(ev);
                 let stop = Arc::new(tokio::sync::Notify::new());
-                run_loop(&emit, settings, pipeline, rx, stop, mode).await
+                run_loop(&emit, settings, pipeline, rx, stop, mode, target).await
             })
         };
         Self {
@@ -273,8 +274,19 @@ async fn talk(
     script: Vec<Heard>,
     between: impl Fn(usize, &SettingsStore),
 ) -> Outcome {
+    talk_in(WindowTarget::default(), mode, configure, script, between).await
+}
+
+/// [`talk`] in a window that chose its target language through `target`.
+async fn talk_in(
+    target: WindowTarget,
+    mode: Mode,
+    configure: impl FnOnce(&mut Settings),
+    script: Vec<Heard>,
+    between: impl Fn(usize, &SettingsStore),
+) -> Outcome {
     let chunks = script.len();
-    let rig = Rig::start(mode, configure, script, |_| Vec::new());
+    let rig = Rig::start(mode, target, configure, script, |_| Vec::new());
     for n in 0..chunks {
         rig.tx.send(rig.tone.clone()).await.unwrap();
         tokio::time::timeout(Duration::from_secs(10), async {
@@ -478,6 +490,7 @@ async fn queued_turns_are_recognized_one_by_one() {
     ];
     let rig = Rig::start(
         Mode::Conversation,
+        WindowTarget::default(),
         |_| {},
         script,
         |tone| {
@@ -510,6 +523,7 @@ async fn queued_turns_are_recognized_one_by_one() {
 async fn an_empty_frame_cuts_nothing_outside_a_conversation() {
     let rig = Rig::start(
         Mode::default(),
+        WindowTarget::default(),
         |s| s.subtitle.source_language = "en".into(),
         vec![(None, "Hello there.")],
         |tone| {
@@ -519,4 +533,99 @@ async fn an_empty_frame_cuts_nothing_outside_a_conversation() {
     );
     let out = rig.finish().await;
     assert_eq!(out.asked.len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_window_translates_into_the_target_it_chose() {
+    let target = WindowTarget::default();
+    target.set(Some("en".into()));
+    let chosen = target.clone();
+    let out = talk_in(
+        target,
+        Mode::default(),
+        |s| s.subtitle.source_language = "fr".into(),
+        vec![(None, "Bonjour."), (None, "Merci."), (None, "Au revoir.")],
+        move |n, _| match n {
+            // Switched in the window: from the next chunk on.
+            0 => chosen.set(Some("ko".into())),
+            // Back to the configured language.
+            1 => chosen.set(None),
+            _ => {}
+        },
+    )
+    .await;
+    assert_eq!(
+        out.requests,
+        [
+            request("Bonjour.", "fr", "en"),
+            request("Merci.", "fr", "ko"),
+            request("Au revoir.", "fr", "ja"),
+        ]
+    );
+    let languages: Vec<_> = out
+        .events
+        .iter()
+        .filter_map(|e| match e {
+            SubtitleEvent::Chunk { language, .. } => Some(language.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(languages, ["en", "ko", "ja"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_conversation_window_takes_its_target_as_the_users_language() {
+    let target = WindowTarget::default();
+    // The configured partner language is English too: the conversation
+    // runs against Japanese then.
+    target.set(Some("en".into()));
+    let out = talk_in(
+        target,
+        Mode::Conversation,
+        |_| {},
+        vec![
+            (Some("ja"), "駅はどこですか。"),
+            (Some("en"), "Over there."),
+        ],
+        |_, _| {},
+    )
+    .await;
+    assert_eq!(
+        out.requests,
+        [
+            request("駅はどこですか。", "ja", "en"),
+            request("Over there.", "en", "ja"),
+        ]
+    );
+    let speakers: Vec<_> = out.lines().iter().map(|(s, ..)| *s).collect();
+    assert_eq!(speakers, [Some(Speaker::Partner), Some(Speaker::Own)]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_changed_target_ends_the_open_sentence_in_the_old_one() {
+    let target = WindowTarget::default();
+    let chosen = target.clone();
+    let out = talk_in(
+        target,
+        Mode::default(),
+        |s| {
+            s.subtitle.source_language = "en".into();
+            s.subtitle.realtime_correction = true;
+            s.subtitle.batch_correction = true;
+        },
+        // One sentence over two chunks, the target switched between.
+        vec![(None, "The station"), (None, "is over there.")],
+        move |n, _| {
+            if n == 0 {
+                chosen.set(Some("ko".into()));
+            }
+        },
+    )
+    .await;
+    // No correction joins the two halves across the two languages.
+    assert!(out
+        .corrections()
+        .iter()
+        .all(|(replaces, ..)| replaces.len() == 1));
+    assert_eq!(out.requests[1], request("is over there.", "en", "ko"));
 }
