@@ -46,6 +46,7 @@
   import InferenceDevice from '$lib/components/InferenceDevice.svelte';
   import TranslationCacheUsage from '$lib/components/TranslationCacheUsage.svelte';
   import { replay, wheelStep, type Effect } from '$lib/pixel/transition';
+  import { externalLink } from '$lib/external-link';
 
   /** The selector remembers the language last picked in its toolbar. */
   const SELECTOR_LANG_KEY = 'moonlens.selector.targetLanguage';
@@ -365,10 +366,8 @@
   <header class="head">
     <div class="page-title"><PixelTitle text={t('common:settings')} tag="h1" height={40} fit /></div>
     <p class="status" class:done={status === 'saved'} role="status">
-      {status === 'saving' ? t('settings:saving') : status === 'saved' ? t('settings:saved') : t('settings:autosave_on')}
+      {status === 'saving' ? t('settings:saving') : status === 'saved' ? t('settings:saved') : ''}
     </p>
-    <!-- 操作案内：全文を収容不可の幅では非表示（途中切れを防止） -->
-    <p class="hint" data-grid-glyph data-overflow-exempt><span>{t('settings:item_tab_pgup_dn_category')}</span></p>
     <div class="search">
       <Search class="icon" />
       <input id="settings-search" bind:value={query} type="search" placeholder={t('settings:search')} aria-label={t('settings:search')} />
@@ -494,7 +493,7 @@
         <span class="px-chip px-win-title" data-tone="amber" use:slant>{t('common:explain')}</span>
         <p use:replay={{ key: explain, effect: 'type' }}>
           <!-- 文と参照先の間隔は余白トークンで指定（空白文字の幅は文字サイズ設定により 4px 格子から逸脱） -->
-          {explain}{#if rows.link}<a href={rows.link.href} target="_blank" rel="noreferrer">{rows.link.label}</a>{/if}
+          {explain}{#if rows.link}<a href={rows.link.href} rel="noreferrer" use:externalLink>{rows.link.label}</a>{/if}
         </p>
       </section>
       </div>
@@ -538,6 +537,7 @@
   .search {
     position: relative;
     flex-shrink: 0;
+    margin-left: auto;
     width: clamp(240px, 22vw, 300px);
   }
   .search :global(.icon) {
@@ -670,23 +670,6 @@
   }
   .status.done {
     color: var(--ml-px-amber);
-  }
-  .hint {
-    display: flex;
-    flex: 1 1 0;
-    flex-wrap: wrap;
-    justify-content: flex-end;
-    min-width: 0;
-    height: var(--ml-sp-9);
-    margin: 0;
-    overflow: hidden;
-    color: var(--ml-px-faint);
-    white-space: nowrap;
-  }
-  /* 幅 0 の先頭項目：案内文が 1 行目へ収容不可の場合に 2 行目（表示範囲外）へ折返し */
-  .hint::before {
-    content: '';
-    height: 100%;
   }
   .savebar {
     position: fixed;

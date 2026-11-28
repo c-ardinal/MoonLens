@@ -212,7 +212,7 @@ export const SECTIONS: Section[] = [
   },
   {
     id: 'subtitle',
-    title: 'common:audio_translation',
+    title: 'settings:general',
     description: 'common:subtitles_for_system_audio_translated_live',
     fields: [
       {
@@ -227,7 +227,14 @@ export const SECTIONS: Section[] = [
         label: 'settings:conversation_partner_language',
         help: 'settings:face_to_face_conversation_translates_both_ways',
         options: SOURCE_LANGUAGE_OPTIONS
-      },
+      }
+    ]
+  },
+  {
+    id: 'subtitle-display',
+    title: 'settings:subtitle_display',
+    description: 'settings:subtitle_display_description',
+    fields: [
       {
         kind: 'toggle',
         path: 'subtitle.show_original',
@@ -243,7 +250,14 @@ export const SECTIONS: Section[] = [
         step: 1,
         unit: 'px',
         slider: true
-      },
+      }
+    ]
+  },
+  {
+    id: 'subtitle-recognition',
+    title: 'settings:speech_recognition',
+    description: 'settings:speech_recognition_description',
+    fields: [
       {
         kind: 'number',
         path: 'subtitle.chunk_seconds',
@@ -268,18 +282,6 @@ export const SECTIONS: Section[] = [
       },
       {
         kind: 'toggle',
-        path: 'subtitle.realtime_correction',
-        label: 'settings:real_time_correction',
-        help: 'settings:when_a_sentence_is_fully_recognized'
-      },
-      {
-        kind: 'toggle',
-        path: 'subtitle.batch_correction',
-        label: 'settings:batch_correction',
-        help: 'settings:retranslates_uncorrected_sentences_in_one'
-      },
-      {
-        kind: 'toggle',
         path: 'subtitle.block_stock_phrases',
         label: 'settings:block_stock_misrecognitions',
         help: 'settings:removes_stock_phrases_that_speech'
@@ -290,7 +292,33 @@ export const SECTIONS: Section[] = [
         label: 'settings:blocked_phrases_additions',
         help: 'settings:additions_to_the_bundled_list_blocks_on',
         placeholder: 'settings:e_g_thank_you'
+      }
+    ]
+  },
+  {
+    id: 'subtitle-correction',
+    title: 'settings:translation_correction',
+    description: 'settings:translation_correction_description',
+    fields: [
+      {
+        kind: 'toggle',
+        path: 'subtitle.realtime_correction',
+        label: 'settings:real_time_correction',
+        help: 'settings:when_a_sentence_is_fully_recognized'
       },
+      {
+        kind: 'toggle',
+        path: 'subtitle.batch_correction',
+        label: 'settings:batch_correction',
+        help: 'settings:retranslates_uncorrected_sentences_in_one'
+      }
+    ]
+  },
+  {
+    id: 'subtitle-file',
+    title: 'settings:subtitle_burn',
+    description: 'settings:subtitle_burn_description',
+    fields: [
       {
         kind: 'ffmpeg',
         path: 'subtitle.ffmpeg_path',
@@ -595,9 +623,12 @@ export const SECTIONS: Section[] = [
 ];
 
 export const GROUPS: Group[] = [
-  { id: 'translation', title: 'common:translation', sections: ['translation', 'glossary', 'layout-sets', 'pin', 'window-text', 'speech'] },
-  // `#group`：英語表示は帯幅内の短縮名（Audio）
-  { id: 'subtitle', title: 'settings:audio_group', sections: ['subtitle'] },
+  { id: 'translation', title: 'common:translation', sections: ['translation', 'glossary', 'layout-sets', 'pin', 'window-text'] },
+  {
+    id: 'subtitle',
+    title: 'settings:audio_group',
+    sections: ['subtitle', 'subtitle-display', 'subtitle-recognition', 'subtitle-correction', 'subtitle-file', 'speech']
+  },
   { id: 'models', title: 'common:models', sections: ['models', 'model-assist', 'model-ocr', 'model-asr'] },
   { id: 'output', title: 'settings:history_copy', sections: ['history', 'clipboard'] },
   { id: 'hotkeys', title: 'settings:shortcuts', sections: ['hotkeys', 'triggers'] },
