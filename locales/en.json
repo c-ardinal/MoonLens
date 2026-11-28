@@ -856,7 +856,7 @@
   "subtitle:the_source_app_exited_or_audio_capture": "The source app exited, or audio capture failed",
   "subtitle:threshold": "Threshold",
   "subtitle:whole_pc": "Whole PC",
-  "subtitle:your_language": "Your language (the target language in Settings)",
+  "subtitle:your_language": "Your language",
   "toast:copy_failed_error": "Copy failed: {error}",
   "toast:label_copied": "{label} copied",
   "toast:label_detail": "{label}: {detail}",

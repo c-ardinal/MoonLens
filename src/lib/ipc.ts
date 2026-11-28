@@ -411,7 +411,13 @@ export type AudioApps = {
 };
 
 /** 音声翻訳ウィンドウ 1 枚の音源と稼働状態。 */
-export type SubtitleSession = { source: AudioSource; device: string; running: boolean };
+/** `target_language`：ウィンドウ単位の翻訳先（null：設定値）。 */
+export type SubtitleSession = {
+  source: AudioSource;
+  device: string;
+  running: boolean;
+  target_language?: string | null;
+};
 
 export type SubtitleEvent =
   | { kind: 'started'; device: string; source: AudioSource }
@@ -465,6 +471,9 @@ export const setSubtitleSource = (source: AudioSource) =>
   safeInvoke<void>('set_subtitle_source', { source });
 export const subtitleSession = () =>
   safeInvoke<SubtitleSession | null>('subtitle_session', undefined, null);
+/** 呼出元の音声翻訳ウィンドウの翻訳先（次の認識結果から適用）。null：設定値。 */
+export const setSubtitleLanguage = (targetLanguage: string | null) =>
+  safeInvoke<void>('set_subtitle_language', { targetLanguage });
 /** 呼出元の音声翻訳ウィンドウのマウス処理：操作モード、本体を覆うメニュー等の有無。 */
 export const setSubtitleMouse = (operate: boolean, interactive: boolean) =>
   safeInvoke<void>('set_subtitle_mouse', { operate, interactive });

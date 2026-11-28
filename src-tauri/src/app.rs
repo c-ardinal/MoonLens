@@ -71,6 +71,7 @@ macro_rules! all_commands {
             ipc::close_subtitle_window,
             ipc::set_subtitle_source,
             ipc::subtitle_session,
+            ipc::set_subtitle_language,
             ipc::set_subtitle_mouse,
             ipc::list_audio_apps,
             ipc::get_onboarding_status,

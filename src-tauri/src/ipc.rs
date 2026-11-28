@@ -1595,6 +1595,27 @@ pub async fn subtitle_session(
     Ok(state.subtitle.session(window.label()))
 }
 
+/// Target language of the calling subtitle window from the next chunk
+/// on; `None` (or empty): the configured one.
+#[tauri::command]
+pub async fn set_subtitle_language(
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+    target_language: Option<String>,
+) -> Result<(), String> {
+    if state
+        .subtitle
+        .set_target(window.label(), clean_language(target_language))
+    {
+        Ok(())
+    } else {
+        Err(tr!(
+            "subtitle:audio_translation_window_not_found_label",
+            label = window.label()
+        ))
+    }
+}
+
 /// Mouse handling of the calling subtitle window: operate mode as the
 /// user set it, and whether its popups cover the body (see
 /// [`crate::subtitle_mouse`]).

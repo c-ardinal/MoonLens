@@ -856,7 +856,7 @@
   "subtitle:the_source_app_exited_or_audio_capture": "音源アプリ終了、または音声取得失敗",
   "subtitle:threshold": "認識閾値",
   "subtitle:whole_pc": "PC 全体",
-  "subtitle:your_language": "本人の言語（設定の翻訳先言語）",
+  "subtitle:your_language": "本人の言語",
   "toast:copy_failed_error": "コピー失敗：{error}",
   "toast:label_copied": "{label}：コピー完了",
   "toast:label_detail": "{label}：{detail}",
