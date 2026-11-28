@@ -8,8 +8,9 @@
 //! ```
 //!
 //! Per image: tick 1 reads the picture (new text, confirming); tick 2
-//! gets the same picture (the reading stands, translation would start);
-//! tick 3 gets the picture inverted (every line new, models warm).
+//! gets the same picture (the reading stands and is handed on to
+//! translation, which has no engine here and fails at once); tick 3
+//! gets the picture inverted (every line new, models warm).
 
 use std::sync::Arc;
 use std::time::Instant;
@@ -29,6 +30,12 @@ async fn main() -> anyhow::Result<()> {
         .with_writer(std::io::stderr)
         .try_init();
     let tmp = tempfile::tempdir()?;
+    // No translation engine: the timings are the reading alone, also
+    // where a translation model is installed.
+    std::fs::write(
+        tmp.path().join("config.toml"),
+        "[providers.translate]\nchain = [\"bench.none\"]\n",
+    )?;
     let store = Arc::new(SettingsStore::load_from(tmp.path().join("config.toml"))?);
     let plugins = Arc::new(PluginRegistry::load_from(
         tmp.path().join("plugins"),
