@@ -118,20 +118,32 @@ pub fn check_target(from: &Path, to: &Path) -> Result<(), Problem> {
 /// Path with `.` / `..` folded and, where the folder exists, links
 /// resolved, so two spellings of one folder compare equal.
 fn normalize(p: &Path) -> PathBuf {
-    if let Ok(c) = dunce_canonical(p) {
-        return c;
-    }
-    let mut out = PathBuf::new();
+    let mut lexical = PathBuf::new();
     for c in p.components() {
         match c {
             Component::CurDir => {}
             Component::ParentDir => {
-                out.pop();
+                lexical.pop();
             }
-            c => out.push(c),
+            c => lexical.push(c),
         }
     }
-    out
+    // The nearest existing parent in its canonical spelling (e.g. Windows
+    // short 8.3 names expanded), then the part that does not exist yet.
+    let mut base = lexical.as_path();
+    let mut rest = Vec::new();
+    loop {
+        if let Ok(c) = dunce_canonical(base) {
+            return rest.iter().rev().fold(c, |acc, part| acc.join(part));
+        }
+        match (base.parent(), base.file_name()) {
+            (Some(parent), Some(name)) => {
+                rest.push(name.to_os_string());
+                base = parent;
+            }
+            _ => return lexical,
+        }
+    }
 }
 
 /// `canonicalize` without Windows' `\\?\` prefix (which would make an
@@ -676,8 +688,8 @@ mod tests {
         });
         assert!(rebase_paths(&mut cfg, from, to));
         assert_eq!(
-            cfg["model_path"],
-            Path::new("/new/llm/custom.gguf").to_string_lossy().as_ref()
+            Path::new(cfg["model_path"].as_str().unwrap()),
+            Path::new("/new/llm/custom.gguf")
         );
         assert_eq!(cfg["models_dir"], "/elsewhere");
         assert!(!rebase_paths(&mut cfg, from, to));
