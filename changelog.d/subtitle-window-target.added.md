@@ -1,2 +1,1 @@
 - Audio Translation windows can each choose their target language from the title bar (in a conversation, your own language). A window added with ＋ starts in the same language.
-- Explanations (window translation, overlay) render Markdown: headings, lists, tables, emphasis and code.

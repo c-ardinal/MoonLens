@@ -293,7 +293,7 @@ export async function walkWindows(browser, url, { only = null, lang = 'ja' } = {
     }
     for (const placement of ['outside', 'free']) {
       const pg = await win('lens-1-text', '/lens/text/?id=lens-1', 420, 300);
-      await pg.evaluate(([blocks, placement]) => window.__emit('moonlens://lens-text', { blocks, translation: '', source: null, explanation: placement === 'free' ? { status: 'done', text: '## 概要\n**北風と太陽**の寓話の冒頭。\n\n* **北風**：力で旅人の外套を脱がせる\n* **太陽**：暖かさで脱がせる' } : null, placement }), [BLOCKS, placement]);
+      await pg.evaluate(([blocks, placement]) => window.__emit('moonlens://lens-text', { blocks, translation: '', source: null, explanation: placement === 'free' ? { status: 'done', text: '北風と太陽の寓話の冒頭。' } : null, placement }), [BLOCKS, placement]);
       await wait(pg, 300); await visit(pg, `lens-text-${placement}`);
       await pg.context().close();
     }

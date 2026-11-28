@@ -4,7 +4,6 @@
   import { Radio, Sparkles, X } from 'lucide-svelte';
   import PrivacyBadge from '$lib/components/PrivacyBadge.svelte';
   import ActionRibbon from '$lib/components/ActionRibbon.svelte';
-  import Markdown from '$lib/components/Markdown.svelte';
   import {
     getSettings,
     hideOverlay,
@@ -24,8 +23,6 @@
 
   let source = $state<string | null>(null);
   let translation = $state('');
-  /** 表示中の文字列は内容説明（Markdown として描画）。 */
-  let explained = $state(false);
   let viaCloud = $state(false);
   let provider = $state('');
   let status = $state<'idle' | 'processing' | 'result' | 'error'>('idle');
@@ -81,7 +78,6 @@
         status = 'result';
         source = event.source_text;
         translation = extractText(event.result);
-        explained = false;
         viaCloud = event.result.via_cloud;
         provider = event.result.used_provider;
         intent = event.intent;
@@ -94,7 +90,6 @@
         if (status !== 'result') {
           status = 'processing';
           translation = '';
-          explained = false;
         }
         translation += event.delta;
       } else if (event.kind === 'error') {
@@ -177,7 +172,6 @@
             target_language: settings?.subtitle?.target_language ?? 'ja'
           });
           translation = extractText(r);
-          explained = false;
           viaCloud = r.via_cloud;
           provider = r.used_provider;
           status = 'result';
@@ -199,7 +193,6 @@
       try {
         const r = await runExplain(prompt);
         translation = extractText(r);
-        explained = true;
         viaCloud = r.via_cloud;
         provider = r.used_provider;
         status = 'result';
@@ -259,16 +252,10 @@
       <p class="font-mono text-xs leading-relaxed break-words text-ink-faint">{source}</p>
       <hr class="my-2 border-border" />
     {/if}
-    {#if explained}
-      <div class="break-words" style="font-size: {look.fontSize}px; line-height: {look.lineHeight}">
-        <Markdown text={translation} />
-      </div>
-    {:else}
-      <p
-        class="whitespace-pre-wrap break-words"
-        style="font-size: {look.fontSize}px; line-height: {look.lineHeight}"
-      >{translation}</p>
-    {/if}
+    <p
+      class="whitespace-pre-wrap break-words"
+      style="font-size: {look.fontSize}px; line-height: {look.lineHeight}"
+    >{translation}</p>
     <ActionRibbon {intent} onAction={onRibbonAction} />
   {:else}
     <p class="text-sm text-ink-faint">{t('overlay:shows_window_translation_results')}</p>

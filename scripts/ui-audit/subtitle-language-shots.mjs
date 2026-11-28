@@ -1,4 +1,4 @@
-// 音声翻訳の翻訳先切替・内容説明の Markdown 表示の画面保存。
+// 音声翻訳の翻訳先切替の画面保存。
 // 使用：node scripts/ui-audit/subtitle-language-shots.mjs build [--out .shots]
 import { args, serve, init, launch, wait, MOCK } from './harness.mjs';
 
@@ -52,29 +52,4 @@ for (const [w, h] of [[900, 190], [480, 160]]) {
   await pg.context().close();
 }
 
-{
-  const pg = await page('lens-1-text', '/lens/text/?id=lens-1', 460, 520);
-  const text = [
-    '## 概要',
-    'この画面は**ゲームの設定画面**です。主な項目は次のとおりです。',
-    '',
-    '* **音量**：BGM・効果音の大きさ',
-    '* **言語**：表示言語の切替',
-    '    * 日本語',
-    '    * 英語',
-    '',
-    '| 項目 | 既定値 |',
-    '|:--|--:|',
-    '| 難易度 | 普通 |',
-    '| 字幕 | `ON` |',
-    '',
-    '> 補足：*変更は即時反映*。',
-    '',
-    '<script>alert(1)</script> は文字列のまま表示。'
-  ].join('\n');
-  await pg.evaluate((text) => window.__emit('moonlens://lens-text', { blocks: [], translation: '設定', source: 'Settings', explanation: { status: 'done', text }, placement: 'free' }), text);
-  await wait(pg, 300); await pg.screenshot({ path: `${out}/explain-markdown.png` });
-  console.log('script 要素数', await pg.locator('.explain script').count());
-  await pg.context().close();
-}
 await browser.close(); srv.close();
