@@ -98,7 +98,10 @@
     loading = true;
     error = null;
     try {
-      entries = await listHistory({ limit: 500, query });
+      const next = await listHistory({ limit: 500, query });
+      // 表示中の項目を固定：自動更新で先頭へ新規項目が入っても詳細を維持（再翻訳の中断を防止）
+      if (current) selectedId = current.id;
+      entries = next;
     } catch (e) {
       error = String(e);
     } finally {
