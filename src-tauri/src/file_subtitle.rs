@@ -7,6 +7,7 @@
 //! of 16 kHz mono) and blocks the decoder while a window is recognized
 //! and translated. What it keeps of a window afterwards is its text.
 
+use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -461,6 +462,9 @@ pub struct Status {
     pub phase: Phase,
     /// File name without its folder.
     pub name: String,
+    /// Counts the files started: a new number is a new file, whose
+    /// subtitles start from none.
+    pub file: u64,
     /// Length of the audio track, when the container states it.
     pub duration_ms: Option<u64>,
     /// The audio up to here is done.
@@ -470,6 +474,21 @@ pub struct Status {
     /// Subtitles so far.
     pub cues: usize,
     /// Why the job failed.
+    pub error: Option<String>,
+    /// Names of the files waiting for their turn, in order.
+    pub queued: Vec<String>,
+    /// The files of this batch that have ended, oldest first: the
+    /// ones that could not be opened among them.
+    pub finished: Vec<Finished>,
+}
+
+/// A file of the batch that has ended.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Finished {
+    pub name: String,
+    /// `Done`, `Cancelled` or `Failed`.
+    pub phase: Phase,
+    pub cues: usize,
     pub error: Option<String>,
 }
 
@@ -486,8 +505,10 @@ pub const EVENT: &str = "moonlens://file-subtitle";
 
 pub type Notify = Arc<dyn Fn(Update) + Send + Sync>;
 
-/// The file subtitle job: one file at a time. The subtitles of the last
-/// file stay for export until the next one starts.
+/// The file subtitle job: one file at a time, the others of a batch
+/// waiting in turn, so memory stays that of one file. The subtitles of
+/// the last file stay for export until the next one starts; every file
+/// is also kept in history.
 pub struct FileSubtitleService {
     settings: Arc<SettingsStore>,
     pipeline: Arc<Pipeline>,
@@ -504,10 +525,96 @@ struct Inner {
     path: PathBuf,
     target_language: String,
     lines: Vec<SubtitleLine>,
+    /// Files waiting for their turn.
+    queue: VecDeque<PathBuf>,
     job: Option<JoinHandle<()>>,
-    /// Counts the jobs: a stopped job that is still winding down must
+    /// Counts the files: a stopped job that is still winding down must
     /// not write into the next one.
     run: u64,
+}
+
+impl Inner {
+    fn sync_queue(&mut self) {
+        self.status.queued = self.queue.iter().map(|p| file_name(p)).collect();
+    }
+}
+
+fn file_name(path: &Path) -> String {
+    path.file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_default()
+}
+
+fn open_message(e: OpenError) -> String {
+    match e {
+        OpenError::Io(e) => tr!("file-subtitle:cannot_read_file", e = e),
+        OpenError::UnknownFormat => tr!("file-subtitle:unknown_format"),
+        OpenError::NoAudio => tr!("file-subtitle:no_audio_track"),
+        OpenError::UnsupportedCodec => tr!("file-subtitle:unsupported_codec"),
+    }
+}
+
+/// A file made the job's file: its audio and what records it.
+struct Begun {
+    rx: mpsc::Receiver<Vec<i16>>,
+    run_id: u64,
+    settings: SubtitleSettings,
+    recorder: Recorder,
+}
+
+/// Take the next file of the queue that opens and make it the job's
+/// file. A file that does not open goes to `finished`.
+fn begin_next(
+    inner: &mut Inner,
+    store: &Arc<SettingsStore>,
+    storage: &Arc<Storage>,
+) -> Option<Begun> {
+    while let Some(path) = inner.queue.pop_front() {
+        let name = file_name(&path);
+        let (duration_ms, rx) = match open(&path) {
+            Ok(opened) => opened,
+            Err(e) => {
+                inner.status.finished.push(Finished {
+                    name,
+                    phase: Phase::Failed,
+                    cues: 0,
+                    error: Some(open_message(e)),
+                });
+                continue;
+            }
+        };
+        let subtitle = store.snapshot().subtitle.clone();
+        inner.run += 1;
+        inner.path = path;
+        inner.target_language = subtitle.target_language.clone();
+        inner.lines = Vec::new();
+        let finished = std::mem::take(&mut inner.status.finished);
+        inner.status = Status {
+            phase: Phase::Running,
+            name: name.clone(),
+            file: inner.run,
+            duration_ms,
+            finished,
+            ..Default::default()
+        };
+        inner.sync_queue();
+        // The file translates with the languages it started with; so
+        // does its record, whatever the settings become meanwhile.
+        let recorder = Recorder::new(storage.clone(), store.clone())
+            .languages_fixed(&subtitle.source_language, &subtitle.target_language);
+        recorder.observe(&SubtitleEvent::Started {
+            device: name,
+            source: crate::audio::AudioSource::System,
+        });
+        return Some(Begun {
+            rx,
+            run_id: inner.run,
+            settings: subtitle,
+            recorder,
+        });
+    }
+    inner.sync_queue();
+    None
 }
 
 impl FileSubtitleService {
@@ -529,131 +636,192 @@ impl FileSubtitleService {
         self.inner.lock().status.clone()
     }
 
-    /// Start on `path`. Must run inside the async runtime. `notify`
-    /// hears every change, the last one included.
-    pub fn start(&self, path: &Path, notify: Notify) -> Result<Status, String> {
-        let engine = {
-            let s = self.settings.snapshot();
-            PipelineEngine {
-                pipeline: self.pipeline.clone(),
-                source_language: s.subtitle.source_language.clone(),
-                target_language: s.subtitle.target_language.clone(),
-            }
-        };
-        self.start_with(path, engine, notify)
+    /// Start on `paths`, one after another; while a job runs they wait
+    /// after the files already waiting. Must run inside the async
+    /// runtime. `notify` hears every change, the last one included.
+    pub fn start(&self, paths: &[PathBuf], notify: Notify) -> Result<Status, String> {
+        let settings = self.settings.clone();
+        let pipeline = self.pipeline.clone();
+        self.start_with(
+            paths,
+            move || {
+                let s = settings.snapshot();
+                PipelineEngine {
+                    pipeline: pipeline.clone(),
+                    source_language: s.subtitle.source_language.clone(),
+                    target_language: s.subtitle.target_language.clone(),
+                }
+            },
+            notify,
+        )
     }
 
-    /// [`Self::start`] with the recognition and translation given.
-    pub fn start_with(
+    /// [`Self::start`] with the recognition and translation `engine`
+    /// makes for each file. Files that cannot be used are refused: with
+    /// none left, nothing starts and the error says why; otherwise they
+    /// are listed in `finished`.
+    pub fn start_with<E: Engine + 'static>(
         &self,
-        path: &Path,
-        engine: impl Engine + 'static,
+        paths: &[PathBuf],
+        engine: impl Fn() -> E + Send + Sync + 'static,
         notify: Notify,
     ) -> Result<Status, String> {
+        // Only the headers are read here, before the lock: a running
+        // job is not held up.
+        let mut accepted = Vec::new();
+        let mut refused = Vec::new();
+        for path in paths {
+            match MediaAudio::open(path) {
+                Ok(_) => accepted.push(path.clone()),
+                Err(e) => refused.push(Finished {
+                    name: file_name(path),
+                    phase: Phase::Failed,
+                    cues: 0,
+                    error: Some(open_message(e)),
+                }),
+            }
+        }
+        if accepted.is_empty() {
+            let message = match refused.as_slice() {
+                [one] => one.error.clone().unwrap_or_default(),
+                all => all
+                    .iter()
+                    .map(|f| format!("{}: {}", f.name, f.error.as_deref().unwrap_or_default()))
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+            };
+            return Err(message);
+        }
+
         let mut inner = self.inner.lock();
         if inner.status.phase == Phase::Running {
-            return Err(tr!("file-subtitle:already_running"));
+            inner.queue.extend(accepted);
+            inner.status.finished.extend(refused);
+            inner.sync_queue();
+            let status = inner.status.clone();
+            drop(inner);
+            notify(Update {
+                status: status.clone(),
+                cue: None,
+            });
+            return Ok(status);
         }
-        let (duration_ms, rx) = open(path).map_err(|e| match e {
-            OpenError::Io(e) => tr!("file-subtitle:cannot_read_file", e = e),
-            OpenError::UnknownFormat => tr!("file-subtitle:unknown_format"),
-            OpenError::NoAudio => tr!("file-subtitle:no_audio_track"),
-            OpenError::UnsupportedCodec => tr!("file-subtitle:unsupported_codec"),
-        })?;
-        let name = path
-            .file_name()
-            .map(|n| n.to_string_lossy().to_string())
-            .unwrap_or_default();
-        let settings = self.settings.snapshot().subtitle.clone();
-        *inner = Inner {
-            status: Status {
-                phase: Phase::Running,
-                name: name.clone(),
-                duration_ms,
-                ..Default::default()
-            },
-            path: path.to_path_buf(),
-            target_language: settings.target_language.clone(),
-            lines: Vec::new(),
-            job: None,
-            run: inner.run + 1,
+        inner.queue = accepted.into();
+        inner.status.finished = refused;
+        let Some(first) = begin_next(&mut inner, &self.settings, &self.storage) else {
+            // Every file failed between the check and here.
+            let finished = std::mem::take(&mut inner.status.finished);
+            return Err(finished
+                .iter()
+                .map(|f| format!("{}: {}", f.name, f.error.as_deref().unwrap_or_default()))
+                .collect::<Vec<_>>()
+                .join("\n"));
         };
-        let run_id = inner.run;
-        // The job translates with the languages it started with; so
-        // does its record, whatever the settings become meanwhile.
-        let recorder = Recorder::new(self.storage.clone(), self.settings.clone())
-            .languages_fixed(&settings.source_language, &settings.target_language);
-        recorder.observe(&SubtitleEvent::Started {
-            device: name,
-            source: crate::audio::AudioSource::System,
-        });
         let shared = self.inner.clone();
+        let store = self.settings.clone();
+        let storage = self.storage.clone();
         inner.job = Some(tauri::async_runtime::spawn(async move {
-            let emit = |event: Event| {
-                let mut inner = shared.lock();
-                if inner.run != run_id {
-                    return;
-                }
-                let cue = match event {
-                    Event::Progress { done_ms, ready_ms } => {
-                        inner.status.done_ms = done_ms;
-                        inner.status.ready_ms = ready_ms;
-                        None
+            let mut begun = first;
+            loop {
+                let Begun {
+                    rx,
+                    run_id,
+                    settings,
+                    recorder,
+                } = begun;
+                let emit = |event: Event| {
+                    let mut inner = shared.lock();
+                    if inner.run != run_id {
+                        return;
                     }
-                    Event::Cue(cue) => {
-                        let seq = inner.lines.len();
-                        inner.lines.push(SubtitleLine {
-                            seq: seq as i64,
-                            start_ms: cue.start_ms as i64,
-                            end_ms: cue.end_ms as i64,
-                            original: cue.original.clone(),
-                            translated: cue.translated.clone(),
-                        });
-                        inner.status.cues = inner.lines.len();
-                        recorder.observe(&SubtitleEvent::Chunk {
-                            id: seq as u64,
-                            original: cue.original.clone(),
-                            translated: cue.translated.clone(),
-                            at_ms: cue.end_ms,
-                            duration_ms: cue.end_ms - cue.start_ms,
-                            speaker: None,
-                            language: inner.target_language.clone(),
-                            record: None,
-                        });
-                        Some(cue)
-                    }
+                    let cue = match event {
+                        Event::Progress { done_ms, ready_ms } => {
+                            inner.status.done_ms = done_ms;
+                            inner.status.ready_ms = ready_ms;
+                            None
+                        }
+                        Event::Cue(cue) => {
+                            let seq = inner.lines.len();
+                            inner.lines.push(SubtitleLine {
+                                seq: seq as i64,
+                                start_ms: cue.start_ms as i64,
+                                end_ms: cue.end_ms as i64,
+                                original: cue.original.clone(),
+                                translated: cue.translated.clone(),
+                            });
+                            inner.status.cues = inner.lines.len();
+                            recorder.observe(&SubtitleEvent::Chunk {
+                                id: seq as u64,
+                                original: cue.original.clone(),
+                                translated: cue.translated.clone(),
+                                at_ms: cue.end_ms,
+                                duration_ms: cue.end_ms - cue.start_ms,
+                                speaker: None,
+                                language: inner.target_language.clone(),
+                                record: None,
+                            });
+                            Some(cue)
+                        }
+                    };
+                    let status = inner.status.clone();
+                    drop(inner);
+                    notify(Update { status, cue });
                 };
-                let status = inner.status.clone();
-                drop(inner);
-                notify(Update { status, cue });
-            };
-            let result = run(rx, &engine, &settings, &emit).await;
-            let status = {
-                let mut inner = shared.lock();
-                if inner.run != run_id {
-                    return;
-                }
-                match result {
-                    Ok(()) => inner.status.phase = Phase::Done,
-                    Err(e) => {
-                        inner.status.phase = Phase::Failed;
-                        inner.status.error = Some(e);
+                let result = run(rx, &engine(), &settings, &emit).await;
+                drop(recorder);
+                // One change per turn: the next file running, or the
+                // batch at its end (the last file's outcome).
+                let (status, next) = {
+                    let mut inner = shared.lock();
+                    if inner.run != run_id {
+                        return;
                     }
+                    match result {
+                        Ok(()) => inner.status.phase = Phase::Done,
+                        Err(e) => {
+                            inner.status.phase = Phase::Failed;
+                            inner.status.error = Some(e);
+                        }
+                    }
+                    let ended = Finished {
+                        name: inner.status.name.clone(),
+                        phase: inner.status.phase,
+                        cues: inner.status.cues,
+                        error: inner.status.error.clone(),
+                    };
+                    inner.status.finished.push(ended);
+                    let next = begin_next(&mut inner, &store, &storage);
+                    if next.is_none() {
+                        inner.job = None;
+                    }
+                    (inner.status.clone(), next)
+                };
+                notify(Update { status, cue: None });
+                match next {
+                    Some(b) => begun = b,
+                    None => return,
                 }
-                inner.job = None;
-                inner.status.clone()
-            };
-            notify(Update { status, cue: None });
+            }
         }));
         Ok(inner.status.clone())
     }
 
-    /// Stop the running job. Its subtitles so far stay for export.
+    /// Stop the running job and drop the files waiting. Its subtitles
+    /// so far stay for export.
     pub fn cancel(&self) -> Status {
         let mut inner = self.inner.lock();
         if let Some(job) = inner.job.take() {
             job.abort();
             inner.status.phase = Phase::Cancelled;
+            let ended = Finished {
+                name: inner.status.name.clone(),
+                phase: Phase::Cancelled,
+                cues: inner.status.cues,
+                error: None,
+            };
+            inner.status.finished.push(ended);
+            inner.queue.clear();
+            inner.sync_queue();
         }
         inner.status.clone()
     }

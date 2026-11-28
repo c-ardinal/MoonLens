@@ -124,7 +124,7 @@ macro_rules! all_commands {
             ipc::get_subtitle_record,
             ipc::replace_subtitle_lines,
             ipc::export_subtitle_record,
-            ipc::pick_input_file,
+            ipc::pick_input_files,
             ipc::start_file_subtitle,
             ipc::cancel_file_subtitle,
             ipc::file_subtitle_status,
@@ -353,6 +353,21 @@ pub fn build() -> Result<()> {
                 if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                     api.prevent_close();
                     let _ = window.hide();
+                }
+                // Files dropped on the main window open in ファイル翻訳
+                // (the page listens). Logged, as an OS that withholds the
+                // drop (an app run as administrator gets none from
+                // Explorer) otherwise leaves no trace.
+                if let tauri::WindowEvent::DragDrop(drop) = event {
+                    match drop {
+                        tauri::DragDropEvent::Enter { paths, .. } => {
+                            tracing::info!("file drag entered: {} file(s)", paths.len())
+                        }
+                        tauri::DragDropEvent::Drop { paths, .. } => {
+                            tracing::info!("files dropped: {}", paths.len())
+                        }
+                        _ => {}
+                    }
                 }
                 // Coming back to the app after a while: the translation
                 // model may have been freed (see `model_idle`).

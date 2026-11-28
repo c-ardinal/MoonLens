@@ -1,7 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
   LOG_LINE_RE,
+  MAX_PART,
   PUNCT_ONLY_RE,
+  cost,
+  partJoiner,
+  splitLine,
+  trimHistory,
   shouldBypassLine,
   splitLeadingWs,
   translateLines,
@@ -339,5 +344,126 @@ describe('translateLines', () => {
     });
     expect(seen[0]).toEqual([]);
     expect(seen[0]).not.toBe(seen[1]);
+  });
+});
+
+// -------------------- long lines --------------------
+
+describe('splitLine', () => {
+  it('keeps a line within the budget whole', () => {
+    expect(splitLine('Short line.')).toEqual(['Short line.']);
+  });
+
+  it('cuts a long line at sentence ends, and the parts give the line back', () => {
+    const sentence = 'This sentence is about forty characters. ';
+    const line = sentence.repeat(60).trim();
+    const parts = splitLine(line);
+    expect(parts.length).toBeGreaterThan(1);
+    expect(parts.join('')).toBe(line);
+    for (const p of parts) {
+      expect(cost(p)).toBeLessThanOrEqual(MAX_PART);
+      expect(p.trim().endsWith('.')).toBe(true);
+    }
+  });
+
+  it('cuts Japanese at 。', () => {
+    const line = '長文の段落を区間単位で翻訳する。'.repeat(40);
+    const parts = splitLine(line);
+    expect(parts.join('')).toBe(line);
+    for (const p of parts) {
+      expect(cost(p)).toBeLessThanOrEqual(MAX_PART);
+      expect(p.endsWith('。')).toBe(true);
+    }
+  });
+
+  it('cuts a sentence over the budget at a comma, else anywhere', () => {
+    const commas = Array.from({ length: 80 }, (_, i) => `節${i}の内容、`).join('') + '終端。';
+    const parts = splitLine(commas);
+    expect(parts.join('')).toBe(commas);
+    expect(parts.slice(0, -1).every((p) => p.endsWith('、'))).toBe(true);
+    const solid = 'あ'.repeat(1000);
+    const pieces = splitLine(solid);
+    expect(pieces.join('')).toBe(solid);
+    expect(pieces.every((p) => cost(p) <= MAX_PART)).toBe(true);
+  });
+});
+
+describe('partJoiner', () => {
+  it('joins without spaces for Japanese and Chinese, with spaces otherwise', () => {
+    expect(partJoiner('ja')).toBe('');
+    expect(partJoiner('ja-easy')).toBe('');
+    expect(partJoiner('zh-Hant')).toBe('');
+    expect(partJoiner('en')).toBe(' ');
+    expect(partJoiner('ko')).toBe(' ');
+  });
+});
+
+describe('trimHistory', () => {
+  it('drops the oldest pairs over the budget', () => {
+    const h: Array<readonly [string, string]> = [
+      ['a'.repeat(10), 'b'.repeat(10)],
+      ['c'.repeat(10), 'd'.repeat(10)],
+      ['e'.repeat(10), 'f'.repeat(10)]
+    ];
+    trimHistory(h, 45);
+    expect(h.map(([s]) => s[0])).toEqual(['c', 'e']);
+  });
+});
+
+describe('translateLines with long lines', () => {
+  it('translates a long line part by part, with the parts before as history', async () => {
+    const line = 'One sentence of the paragraph goes here. '.repeat(50).trim();
+    const seen: Array<{ part: string; history: number }> = [];
+    const progress: Array<[number, number]> = [];
+    const res = await translateLines(
+      line,
+      async (part, history) => {
+        seen.push({ part, history: history.length });
+        return { text: `[${part.length}]`, provider: 'p', viaCloud: false };
+      },
+      (done, total) => progress.push([done, total])
+    );
+    expect(seen.length).toBeGreaterThan(1);
+    expect(seen.map((s) => s.history)).toEqual(seen.map((_, i) => i));
+    expect(seen.every((s) => cost(s.part) <= MAX_PART)).toBe(true);
+    expect(res.output).toBe(seen.map((s) => `[${s.part.length}]`).join(' '));
+    expect(progress.at(-1)).toEqual([seen.length, seen.length]);
+    expect(res.translatedCount).toBe(1);
+  });
+
+  it('keeps the source of a failed part in place', async () => {
+    const line = '文その一。'.repeat(150);
+    let n = 0;
+    const res = await translateLines(
+      line,
+      async (part) => {
+        n += 1;
+        if (n === 2) throw new Error('boom');
+        return { text: '訳。', provider: null, viaCloud: false };
+      },
+      undefined,
+      ''
+    );
+    const parts = splitLine(line);
+    expect(res.output).toBe(['訳。', parts[1], ...parts.slice(2).map(() => '訳。')].join(''));
+  });
+});
+
+describe('translateLines when nothing translates', () => {
+  it('reports the failure instead of returning the source', async () => {
+    await expect(
+      translateLines('Only line.', async () => {
+        throw new Error('model missing');
+      })
+    ).rejects.toThrow('model missing');
+  });
+
+  it('splits a long text without sentence ends in one pass', () => {
+    const solid = 'a'.repeat(500_000);
+    const started = performance.now();
+    const parts = splitLine(solid);
+    expect(performance.now() - started).toBeLessThan(2000);
+    expect(parts.join('')).toBe(solid);
+    expect(parts.every((p) => cost(p) <= MAX_PART)).toBe(true);
   });
 });

@@ -733,12 +733,12 @@ export const exportSubtitleRecord = (
   content: SubtitleExportContent
 ) => safeInvoke<string | null>('export_subtitle_record', { id, format, content }, null);
 
-/** ファイル翻訳の対象ファイル（画像・動画・音声）を選択。取消は null。 */
-export const pickInputFile = () => safeInvoke<string | null>('pick_input_file', undefined, null);
+/** ファイル翻訳の対象ファイル（画像・動画・音声）を選択（複数可）。取消は空。 */
+export const pickInputFiles = () => safeInvoke<string[]>('pick_input_files', undefined, []);
 
-/** ファイルの字幕生成を開始。進行は `onFileSubtitle` で受信。 */
-export const startFileSubtitle = (path: string) =>
-  safeInvoke<import('./file-subtitle').FileSubtitleStatus>('start_file_subtitle', { path });
+/** ファイルの字幕生成を開始（複数は順次、生成中は待機列へ追加）。進行は `onFileSubtitle` で受信。 */
+export const startFileSubtitle = (paths: string[]) =>
+  safeInvoke<import('./file-subtitle').FileSubtitleStatus>('start_file_subtitle', { paths });
 
 export const cancelFileSubtitle = () =>
   safeInvoke<import('./file-subtitle').FileSubtitleStatus>('cancel_file_subtitle');

@@ -13,6 +13,7 @@
   } from '$lib/ipc';
   import {
     PHASE_LABELS,
+    isBatch,
     positionLabel,
     progressRatio,
     type FileSubtitleCue,
@@ -56,6 +57,7 @@
 
   const running = $derived(status.phase === 'running');
   const ratio = $derived(progressRatio(status));
+  const batch = $derived(isBatch(status));
   // 推論中は演出を停止（翻訳性能を優先）
   $effect(() => (running ? holdMotion() : undefined));
 
@@ -109,7 +111,6 @@
   <header class="flex flex-wrap items-end justify-between gap-3">
     <div class="min-w-0">
       <div class="page-title"><PixelTitle text={t('common:file_translation')} tag="h1" height={40} fit /></div>
-      <p class="truncate text-sm text-ink-muted">{t('file-subtitle:description')}</p>
     </div>
     <div class="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-2">
       <button
@@ -122,7 +123,7 @@
   </header>
 
   {#if notice}
-    <p class="rounded-ml border border-red-500/50 bg-red-500/10 p-3 text-sm break-words text-red-500" role="alert">
+    <p class="rounded-ml border border-red-500/50 bg-red-500/10 p-3 text-sm break-words whitespace-pre-line text-red-500" role="alert">
       {notice.message}
       {#if notice.fix}
         <button class="ml-1 text-accent underline-offset-2 hover:underline" onclick={() => goto(notice!.fix!.route)}>
@@ -184,6 +185,25 @@
     {#if status.phase === 'failed' && status.error}
       <p class="mt-2 text-sm break-words text-red-500" role="alert">{status.error}</p>
     {/if}
+    {#if batch}
+      <!-- 複数ファイル：待機中（処理順）、終了済み（新しい順）。処理中のファイルは上段 -->
+      <ul class="batch mt-3 border-t border-border pt-2 text-sm" aria-label={t('file-subtitle:files')}>
+        {#each status.queued as name, i (i)}
+          <li>
+            <span class="truncate text-ink-muted" title={name}>{name}</span>
+            <span class="text-ink-faint">{t('file-subtitle:queued')}</span>
+          </li>
+        {/each}
+        {#each [...status.finished].reverse() as f, i (i)}
+          <li>
+            <span class="truncate" title={f.name}>{f.name}</span>
+            <span class="tabular-nums {f.phase === 'failed' ? 'text-red-500' : 'text-ink-muted'}" title={f.error ?? undefined}>
+              {#if f.phase === 'failed' && f.error}{f.error}{:else}{t(PHASE_LABELS[f.phase])}・{t('file-subtitle:cues_n', { n: f.cues })}{/if}
+            </span>
+          </li>
+        {/each}
+      </ul>
+    {/if}
   </section>
 
   <div class="body" class:with-player={media}>
@@ -225,6 +245,23 @@
 </main>
 
 <style>
+  /* 複数ファイルの一覧：名称（残余の幅）と状態。長い一覧は欄内で送り */
+  .batch {
+    max-height: 7.5rem;
+    overflow-y: auto;
+  }
+  .batch li {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: var(--ml-sp-3);
+    padding-block: var(--ml-sp-1);
+  }
+  .batch li > :last-child {
+    max-width: 24rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
   /* 1 画面収容：見出し行・進行状況の残余を字幕一覧へ配分 */
   main.fit {
     overflow-y: hidden;

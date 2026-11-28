@@ -3,16 +3,16 @@
   import PixelTitle from '$lib/components/PixelTitle.svelte';
   import ImageTranslate, { type ImageInput } from '$lib/components/ImageTranslate.svelte';
   import FileSubtitle from '$lib/components/FileSubtitle.svelte';
-  import { onDestroy, onMount } from 'svelte';
+  import { onDestroy, onMount, untrack } from 'svelte';
   import { goto } from '$app/navigation';
-  import { Captions, Clapperboard, FolderOpen, ImageIcon } from 'lucide-svelte';
+  import { Captions, ChevronLeft, ChevronRight, Clapperboard, FolderOpen, ImageIcon } from 'lucide-svelte';
   import {
     cancelFileSubtitle,
     fileSubtitleCues,
     fileSubtitleMediaUrl,
     fileSubtitleStatus,
     onFileSubtitle,
-    pickInputFile,
+    pickInputFiles,
     readImageFile,
     startFileSubtitle
   } from '$lib/ipc';
@@ -20,6 +20,7 @@
   import { MAX_IMAGE_BYTES, baseName, firstImageFile } from '$lib/image-translate';
   import { fileKind, initialView, type FileView } from '$lib/file-open';
   import { parseError, type UiError } from '$lib/errors';
+  import { fileDrop, takeDropped } from '$lib/file-drop.svelte';
 
   /** 表示中の画面。ファイルの種別で確定（画像：画像翻訳、動画・音声：字幕生成）。 */
   let view = $state<FileView>('idle');
@@ -32,35 +33,86 @@
   /** 再生対象の URL（ジョブの開始時に取得）。 */
   let media = $state<string | null>(null);
   let error = $state<UiError | null>(null);
-  let dragging = $state(false);
+  const dragging = $derived(fileDrop.dragging);
+  /** 表示対象の画像の一覧（ファイル選択・ドロップ）と表示中の番号。ペースト画像は一覧外。 */
+  let images = $state<string[]>([]);
+  let imageAt = $state(0);
+  /** 画面の初期化（ジョブの状態の取得）の完了。ドロップの処理は完了後。 */
+  let ready = $state(false);
   let opened = 0;
   const unlisteners: (() => void)[] = [];
 
-  function showImage(bytes: Uint8Array, name: string) {
+  /** 画像を表示。表示の可否を返却（不可の場合は理由を通知）。 */
+  function showImage(bytes: Uint8Array, name: string): boolean {
     if (bytes.byteLength > MAX_IMAGE_BYTES) {
       error = { code: 'error', message: t('common:image_too_large_limit_40_mb'), fix: null };
-      return;
+      return false;
     }
     image = { id: ++opened, bytes, name };
     view = 'image';
+    return true;
   }
 
-  /** ファイルを開始：種別で処理を振分け。失敗時は表示中の画面を維持し、理由を通知。 */
-  async function open(path: string | null | undefined) {
-    if (!path) return;
+  /** 一覧の画像を表示。失敗時は表示中の画面を維持し、理由を通知。表示の可否を返却。 */
+  async function showImageAt(index: number): Promise<boolean> {
+    const path = images[index];
+    if (!path) return false;
     error = null;
     try {
-      if (fileKind(path) === 'image') {
-        showImage(new Uint8Array(await readImageFile(path)), baseName(path));
-      } else {
-        status = await startFileSubtitle(path);
-        reloads++;
-        cues = [];
-        await loadMedia();
-        view = 'media';
-      }
+      if (!showImage(new Uint8Array(await readImageFile(path)), baseName(path))) return false;
+      imageAt = index;
+      return true;
     } catch (e) {
       error = parseError(e);
+      return false;
+    }
+  }
+
+  /**
+   * 前後の画像へ移動。読込不可の画像は理由を通知し、次の画像を表示（残りの画像への到達を維持）。
+   */
+  async function stepImage(dir: 1 | -1) {
+    let skipped: UiError | null = null;
+    for (let i = imageAt + dir; i >= 0 && i < images.length; i += dir) {
+      if (await showImageAt(i)) {
+        error = skipped;
+        return;
+      }
+      skipped ??= error;
+    }
+  }
+
+  /**
+   * ファイルを開始：種別で処理を振分け（画像：一覧で順次表示、動画・音声：字幕生成を順次実行）。
+   * 失敗時は表示中の画面を維持し、理由を通知。
+   */
+  async function open(paths: string[]) {
+    if (paths.length === 0) return;
+    error = null;
+    const imagePaths = paths.filter((p) => fileKind(p) === 'image');
+    const mediaPaths = paths.filter((p) => fileKind(p) === 'media');
+    if (mediaPaths.length > 0) {
+      try {
+        const next = await startFileSubtitle(mediaPaths);
+        const newFile = next.file !== status.file;
+        status = next;
+        if (newFile) {
+          reloads++;
+          cues = [];
+          await loadMedia();
+        }
+        if (imagePaths.length === 0) view = 'media';
+      } catch (e) {
+        error = parseError(e);
+      }
+    }
+    if (imagePaths.length > 0) {
+      const failure = error;
+      images = imagePaths;
+      imageAt = -1;
+      await stepImage(1);
+      // 字幕生成側の失敗を画像の表示後も通知
+      error ??= failure;
     }
   }
 
@@ -92,7 +144,7 @@
 
   async function pick() {
     try {
-      await open(await pickInputFile());
+      await open(await pickInputFiles());
     } catch (e) {
       error = parseError(e);
     }
@@ -112,6 +164,7 @@
     if (!file) return;
     e.preventDefault();
     error = null;
+    images = [];
     showImage(new Uint8Array(await file.arrayBuffer()), file.name || t('image:pasted_image'));
   }
 
@@ -125,7 +178,14 @@
       unlisteners.push(
         await onFileSubtitle((update) => {
           const started = !isJob(status) && isJob(update.status);
+          // 順番待ちの次のファイルへ移行：字幕・再生対象を入替
+          const newFile = isJob(status) && update.status.file !== status.file;
           status = update.status;
+          if (newFile) {
+            reloads++;
+            cues = [];
+            loadMedia();
+          }
           // ファイル未選択の表示中にジョブを検知：進行状況へ移行
           if (view === 'idle') view = initialView(status);
           if (started && !media) loadMedia();
@@ -134,21 +194,17 @@
           if (next.reload) reloadCues();
         })
       );
-      const { getCurrentWebview } = await import('@tauri-apps/api/webview');
-      unlisteners.push(
-        await getCurrentWebview().onDragDropEvent((e) => {
-          const p = e.payload;
-          if (p.type === 'enter' || p.type === 'over') dragging = true;
-          else if (p.type === 'leave') dragging = false;
-          else if (p.type === 'drop') {
-            dragging = false;
-            open(p.paths[0]);
-          }
-        })
-      );
     } catch {
       /* pure frontend dev */
     }
+    ready = true;
+  });
+
+  // ドロップされたファイル（他画面でのドロップを含む）を処理
+  $effect(() => {
+    if (!ready || !fileDrop.pending) return;
+    const paths = takeDropped();
+    if (paths) untrack(() => open(paths));
   });
 
   onDestroy(() => unlisteners.forEach((u) => u()));
@@ -157,6 +213,30 @@
 {#if view === 'image' && image}
   <ImageTranslate {image} notice={error} {dragging} onpick={pick}>
     {#snippet extra()}
+      {#if images.length > 1}
+        <!-- 複数の画像：前後の画像へ切替 -->
+        <span class="inline-flex items-center gap-1" data-part="image-pager">
+          <button
+            class="sbtn icon neutral"
+            title={t('file:previous_image')}
+            aria-label={t('file:previous_image')}
+            disabled={imageAt === 0}
+            onclick={() => stepImage(-1)}
+          >
+            <ChevronLeft class="h-3.5 w-3.5" />
+          </button>
+          <span class="text-sm tabular-nums text-ink-muted">{imageAt + 1} / {images.length}</span>
+          <button
+            class="sbtn icon neutral"
+            title={t('file:next_image')}
+            aria-label={t('file:next_image')}
+            disabled={imageAt >= images.length - 1}
+            onclick={() => stepImage(1)}
+          >
+            <ChevronRight class="h-3.5 w-3.5" />
+          </button>
+        </span>
+      {/if}
       {#if job}
         <!-- 字幕生成のジョブへの復帰（画像の表示中も本体側で継続） -->
         <button class="sbtn" data-action="show-subtitle-job" onclick={() => ((error = null), (view = 'media'))}>
@@ -172,7 +252,6 @@
     <header class="flex flex-wrap items-end justify-between gap-3">
       <div class="min-w-0">
         <div class="page-title"><PixelTitle text={t('common:file_translation')} tag="h1" height={40} fit /></div>
-        <p class="truncate text-sm text-ink-muted">{t('file:description')}</p>
       </div>
       <div class="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-2">
         <button
