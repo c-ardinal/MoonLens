@@ -11,14 +11,15 @@
 //! against the SDK WIT, which is kept in lockstep with the host WIT.
 
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, OnceLock};
 
 use anyhow::{Context, Result};
 use async_trait::async_trait;
 use parking_lot::Mutex;
 use tokio::task;
 use wasmtime::component::{Component, Linker, ResourceTable};
-use wasmtime::{Config, Engine, Store};
+use wasmtime::{Config, Engine, Store, UpdateDeadline};
 use wasmtime_wasi::{WasiCtx, WasiCtxBuilder, WasiCtxView, WasiView};
 
 use crate::providers::{
@@ -52,7 +53,7 @@ impl WasiView for State {
 pub struct WasmPlugin {
     provides: Vec<String>,
     instance: Arc<Mutex<Option<LoadedInstance>>>,
-    component_bytes: Vec<u8>,
+    component_bytes: Arc<[u8]>,
 }
 
 struct LoadedInstance {
@@ -81,7 +82,7 @@ impl WasmPlugin {
         Ok(Self {
             provides: manifest.capabilities.provides.clone(),
             instance: Arc::new(Mutex::new(None)),
-            component_bytes,
+            component_bytes: component_bytes.into(),
         })
     }
 
@@ -117,11 +118,92 @@ fn parse_cap(s: &str) -> Option<Capability> {
     })
 }
 
+/// One engine for every plugin. Epoch interruption lets a call be
+/// stopped from outside ([`Cancel`]): without it a call the pipeline
+/// gave up on (timeout) keeps a blocking thread and the plugin's lock
+/// busy until it returns, possibly never.
 fn engine() -> Result<Engine> {
+    static ENGINE: OnceLock<Engine> = OnceLock::new();
+    if let Some(e) = ENGINE.get() {
+        return Ok(e.clone());
+    }
     let mut cfg = Config::new();
     cfg.wasm_component_model(true);
     cfg.consume_fuel(false);
-    Engine::new(&cfg)
+    cfg.epoch_interruption(true);
+    let engine = Engine::new(&cfg)?;
+    Ok(ENGINE.get_or_init(|| engine).clone())
+}
+
+/// Period of the epoch ticker while a plugin call runs.
+const TICK: std::time::Duration = std::time::Duration::from_millis(100);
+
+/// Plugin calls running now; the ticker sleeps while there are none.
+static RUNNING: AtomicUsize = AtomicUsize::new(0);
+
+/// Marks a plugin call as running: while one runs, the epoch moves
+/// every [`TICK`], so a cancel whose own epoch step a callback missed
+/// (it read the flag just before the step, then re-armed past it) is
+/// still seen within one tick. Idle, the ticker thread is parked.
+struct Running;
+
+impl Running {
+    fn start(engine: &Engine) -> Self {
+        static TICKER: OnceLock<std::thread::Thread> = OnceLock::new();
+        let ticker = TICKER.get_or_init(|| {
+            let engine = engine.clone();
+            std::thread::Builder::new()
+                .name("wasm-epoch".into())
+                .spawn(move || loop {
+                    while RUNNING.load(Ordering::Acquire) == 0 {
+                        std::thread::park();
+                    }
+                    std::thread::sleep(TICK);
+                    engine.increment_epoch();
+                })
+                .expect("spawn wasm epoch ticker")
+                .thread()
+                .clone()
+        });
+        RUNNING.fetch_add(1, Ordering::AcqRel);
+        ticker.unpark();
+        Self
+    }
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        RUNNING.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+/// A store whose code runs until a call arms its own cancel check: a
+/// new store's epoch deadline is zero, so instrumented code (a start
+/// function run while instantiating) would trap at once.
+fn new_store<T>(engine: &Engine, data: T) -> Store<T> {
+    let mut store = Store::new(engine, data);
+    store.set_epoch_deadline(1);
+    store.epoch_deadline_callback(|_| Ok(UpdateDeadline::Continue(1)));
+    store
+}
+
+/// Stops the running call when the caller stops waiting for it (the
+/// future of [`WasmProvider::run`] was dropped, e.g. on a timeout).
+/// The epoch only moves on such a drop, so a running call pays nothing
+/// until then: no ticker thread.
+struct Cancel {
+    flag: Arc<AtomicBool>,
+    engine: Engine,
+    finished: bool,
+}
+
+impl Drop for Cancel {
+    fn drop(&mut self) {
+        if !self.finished {
+            self.flag.store(true, Ordering::Relaxed);
+            self.engine.increment_epoch();
+        }
+    }
 }
 
 fn build_instance(bytes: &[u8]) -> Result<LoadedInstance> {
@@ -141,7 +223,7 @@ fn build_instance(bytes: &[u8]) -> Result<LoadedInstance> {
         wasi,
     };
 
-    let mut store = Store::new(&engine, state);
+    let mut store = new_store(&engine, state);
     let bindings = Plugin::instantiate(&mut store, &component, &linker)
         .context("instantiate plugin component")?;
     Ok(LoadedInstance { store, bindings })
@@ -150,7 +232,7 @@ fn build_instance(bytes: &[u8]) -> Result<LoadedInstance> {
 struct WasmProvider {
     id: String,
     capability: Capability,
-    component: Vec<u8>,
+    component: Arc<[u8]>,
     instance: Arc<Mutex<Option<LoadedInstance>>>,
 }
 
@@ -171,20 +253,52 @@ impl Provider for WasmProvider {
     async fn run(&self, input: TaskInput) -> Result<TaskOutput, ProviderError> {
         let component = self.component.clone();
         let cell = self.instance.clone();
+        let mut cancel = Cancel {
+            flag: Arc::new(AtomicBool::new(false)),
+            engine: engine().map_err(provider_other)?,
+            finished: false,
+        };
+        let flag = cancel.flag.clone();
         // wasmtime is synchronous in the configuration we use; offload to
         // the blocking pool so the async runtime stays responsive.
         let out: Result<TaskOutput, ProviderError> = task::spawn_blocking(move || {
             let mut guard = cell.lock();
+            // Given up on while waiting for another call to finish.
+            if flag.load(Ordering::Relaxed) {
+                return Err(ProviderError::Other("plugin call cancelled".into()));
+            }
             if guard.is_none() {
                 *guard = Some(build_instance(&component).map_err(provider_other)?);
             }
             let inst = guard.as_mut().unwrap();
+            // Checked whenever the epoch moves: another call's cancel
+            // lets this one go on.
+            inst.store.set_epoch_deadline(1);
+            let stop = flag.clone();
+            inst.store.epoch_deadline_callback(move |_| {
+                if stop.load(Ordering::Relaxed) {
+                    anyhow::bail!("plugin call cancelled");
+                }
+                Ok(UpdateDeadline::Continue(1))
+            });
+            // Given up on before the check above was armed: its epoch
+            // step came too early to reach the callback.
+            if flag.load(Ordering::Relaxed) {
+                return Err(ProviderError::Other("plugin call cancelled".into()));
+            }
             let wit_input = to_wit_input(input);
+            let running = Running::start(&inst.store.engine().clone());
             let res = inst
                 .bindings
                 .moonlens_plugin_provider()
-                .call_run(&mut inst.store, &wit_input)
-                .map_err(provider_other)?;
+                .call_run(&mut inst.store, &wit_input);
+            drop(running);
+            if flag.load(Ordering::Relaxed) {
+                // A trapped instance may be left half-way: start afresh.
+                *guard = None;
+                return Err(ProviderError::Other("plugin call cancelled".into()));
+            }
+            let res = res.map_err(provider_other)?;
             match res {
                 Ok(out) => Ok(from_wit_output(out)),
                 Err(err) => Err(map_wit_error(err)),
@@ -192,6 +306,7 @@ impl Provider for WasmProvider {
         })
         .await
         .map_err(provider_other_join)?;
+        cancel.finished = true;
         out
     }
 }
@@ -286,5 +401,148 @@ fn map_wit_error(err: wit_types::ProviderError) -> ProviderError {
         W::UnsupportedLanguage((a, b)) => ProviderError::UnsupportedLanguage(a, b),
         W::LowConfidence => ProviderError::LowConfidence,
         W::Other(s) => ProviderError::Other(s),
+    }
+}
+
+#[cfg(test)]
+mod cancel_tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    /// A call that never returns stops once its caller gives up.
+    #[test]
+    fn a_dropped_call_stops_a_running_plugin() {
+        let engine = engine().unwrap();
+        let module = wasmtime::Module::new(
+            &engine,
+            wat::parse_str(r#"(module (func (export "spin") (loop $l (br $l))))"#).unwrap(),
+        )
+        .unwrap();
+        let cancel = Cancel {
+            flag: Arc::new(AtomicBool::new(false)),
+            engine: engine.clone(),
+            finished: false,
+        };
+        let flag = cancel.flag.clone();
+        let started = Instant::now();
+        let run = std::thread::spawn(move || {
+            let mut store = Store::new(&engine, ());
+            store.set_epoch_deadline(1);
+            store.epoch_deadline_callback(move |_| {
+                if flag.load(Ordering::Relaxed) {
+                    anyhow::bail!("plugin call cancelled");
+                }
+                Ok(UpdateDeadline::Continue(1))
+            });
+            let instance = wasmtime::Instance::new(&mut store, &module, &[]).unwrap();
+            let spin = instance
+                .get_typed_func::<(), ()>(&mut store, "spin")
+                .unwrap();
+            spin.call(&mut store, ())
+        });
+        std::thread::sleep(Duration::from_millis(200));
+        drop(cancel);
+        let res = run.join().unwrap();
+        assert!(res.is_err(), "the call should have been stopped");
+        assert!(started.elapsed() < Duration::from_secs(10));
+    }
+
+    /// A cancel whose epoch step went unseen (a callback read the flag
+    /// just before it and re-armed past it) still stops the call: the
+    /// ticker moves the epoch while a call runs.
+    #[test]
+    fn a_cancel_missed_by_the_callback_still_stops_the_call() {
+        let engine = engine().unwrap();
+        let module = wasmtime::Module::new(
+            &engine,
+            wat::parse_str(r#"(module (func (export "spin") (loop $l (br $l))))"#).unwrap(),
+        )
+        .unwrap();
+        let flag = Arc::new(AtomicBool::new(false));
+        let stop = flag.clone();
+        let started = Instant::now();
+        let run = std::thread::spawn(move || {
+            let mut store = new_store(&engine, ());
+            store.set_epoch_deadline(1);
+            store.epoch_deadline_callback(move |_| {
+                if stop.load(Ordering::Relaxed) {
+                    anyhow::bail!("plugin call cancelled");
+                }
+                Ok(UpdateDeadline::Continue(1))
+            });
+            let instance = wasmtime::Instance::new(&mut store, &module, &[]).unwrap();
+            let spin = instance
+                .get_typed_func::<(), ()>(&mut store, "spin")
+                .unwrap();
+            let _running = Running::start(&engine);
+            spin.call(&mut store, ())
+        });
+        std::thread::sleep(Duration::from_millis(200));
+        // The flag alone, without the epoch step of `Cancel::drop`.
+        flag.store(true, Ordering::Relaxed);
+        let res = run.join().unwrap();
+        assert!(res.is_err(), "the call should have been stopped");
+        assert!(started.elapsed() < Duration::from_secs(10));
+    }
+
+    /// A start function runs while instantiating, before any call arms
+    /// its cancel check.
+    #[test]
+    fn a_start_function_runs_on_a_new_store() {
+        let engine = engine().unwrap();
+        let module = wasmtime::Module::new(
+            &engine,
+            wat::parse_str(
+                r#"(module (global $n (mut i32) (i32.const 0))
+                    (func $init (loop $l
+                      (global.set $n (i32.add (global.get $n) (i32.const 1)))
+                      (br_if $l (i32.lt_u (global.get $n) (i32.const 1000)))))
+                    (start $init))"#,
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let mut store = new_store(&engine, ());
+        wasmtime::Instance::new(&mut store, &module, &[]).unwrap();
+    }
+
+    /// Another call's cancel does not stop this one.
+    #[test]
+    fn a_call_survives_another_calls_cancel() {
+        let engine = engine().unwrap();
+        let module = wasmtime::Module::new(
+            &engine,
+            wat::parse_str(
+                r#"(module (func (export "count") (param i32) (result i32)
+                    (local $i i32)
+                    (loop $l
+                      (local.set $i (i32.add (local.get $i) (i32.const 1)))
+                      (br_if $l (i32.lt_u (local.get $i) (local.get 0))))
+                    (local.get $i)))"#,
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let mine = Arc::new(AtomicBool::new(false));
+        let other = Cancel {
+            flag: Arc::new(AtomicBool::new(false)),
+            engine: engine.clone(),
+            finished: false,
+        };
+        let mut store = Store::new(&engine, ());
+        store.set_epoch_deadline(1);
+        let stop = mine.clone();
+        store.epoch_deadline_callback(move |_| {
+            if stop.load(Ordering::Relaxed) {
+                anyhow::bail!("plugin call cancelled");
+            }
+            Ok(UpdateDeadline::Continue(1))
+        });
+        drop(other);
+        let instance = wasmtime::Instance::new(&mut store, &module, &[]).unwrap();
+        let count = instance
+            .get_typed_func::<i32, i32>(&mut store, "count")
+            .unwrap();
+        assert_eq!(count.call(&mut store, 1_000_000).unwrap(), 1_000_000);
     }
 }

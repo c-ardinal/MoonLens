@@ -51,6 +51,9 @@ impl SidecarPlugin {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit())
+            // Unloading the plugin (or a failed load) ends the process
+            // instead of leaving it running unseen.
+            .kill_on_drop(true)
             .env_clear();
         for k in &manifest.permissions.env {
             if let Ok(v) = std::env::var(k) {
@@ -162,6 +165,12 @@ impl Provider for SidecarProvider {
         };
         let (tx, rx) = oneshot::channel();
         self.conn.pending.lock().insert(id, tx);
+        // A request the caller stopped waiting for (timeout) or that
+        // failed to send leaves no entry behind.
+        let _forget = Forget {
+            conn: &self.conn,
+            id,
+        };
 
         let req = RpcRequest {
             jsonrpc: "2.0",
@@ -199,6 +208,19 @@ impl Provider for SidecarProvider {
                     .unwrap_or_else(|| "unknown sidecar error".into()),
             )),
         }
+    }
+}
+
+/// Removes a request from [`Conn::pending`] when its call ends, also
+/// when the call's future is dropped before the answer came.
+struct Forget<'a> {
+    conn: &'a Conn,
+    id: u64,
+}
+
+impl Drop for Forget<'_> {
+    fn drop(&mut self) {
+        self.conn.pending.lock().remove(&self.id);
     }
 }
 
