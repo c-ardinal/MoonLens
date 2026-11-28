@@ -10,6 +10,7 @@
 <div class="md {className}" {style}>{@html html}</div>
 
 <style>
+  /* 余白は 4px 格子（grid-audit）へ整列 */
   .md {
     overflow-wrap: anywhere;
   }
@@ -20,10 +21,10 @@
     margin-bottom: 0;
   }
   .md :global(:is(p, ul, ol, blockquote, pre, table)) {
-    margin: 0 0 0.5em;
+    margin: 0 0 8px;
   }
   .md :global(:is(h1, h2, h3, h4, h5, h6)) {
-    margin: 0.75em 0 0.25em;
+    margin: 12px 0 4px;
     font-weight: 700;
     line-height: 1.35;
   }
@@ -37,7 +38,7 @@
     font-size: 1em;
   }
   .md :global(:is(ul, ol)) {
-    padding-left: 1.4em;
+    padding-left: 20px;
   }
   .md :global(ul) {
     list-style: disc;
@@ -46,10 +47,10 @@
     list-style: decimal;
   }
   .md :global(li + li) {
-    margin-top: 0.15em;
+    margin-top: 4px;
   }
   .md :global(li > :is(ul, ol)) {
-    margin: 0.15em 0 0;
+    margin: 4px 0 0;
   }
   .md :global(strong) {
     font-weight: 700;
@@ -59,7 +60,7 @@
   }
   .md :global(code) {
     border-radius: 4px;
-    padding: 0 0.3em;
+    padding: 0 4px;
     font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace;
     font-size: 0.92em;
     background: color-mix(in oklab, currentColor 12%, transparent);
@@ -67,7 +68,7 @@
   .md :global(pre) {
     overflow-x: auto;
     border-radius: 6px;
-    padding: 0.5em 0.75em;
+    padding: 8px 12px;
     background: color-mix(in oklab, currentColor 10%, transparent);
   }
   .md :global(pre code) {
@@ -75,12 +76,12 @@
     background: none;
   }
   .md :global(blockquote) {
-    border-left: 3px solid color-mix(in oklab, currentColor 35%, transparent);
-    padding-left: 0.75em;
+    border-left: 4px solid color-mix(in oklab, currentColor 35%, transparent);
+    padding-left: 12px;
     opacity: 0.85;
   }
   .md :global(hr) {
-    margin: 0.75em 0;
+    margin: 12px 0;
     border: 0;
     border-top: 1px solid color-mix(in oklab, currentColor 25%, transparent);
   }
@@ -91,7 +92,7 @@
   }
   .md :global(:is(th, td)) {
     border: 1px solid color-mix(in oklab, currentColor 25%, transparent);
-    padding: 0.2em 0.5em;
+    padding: 4px 8px;
   }
   .md :global(th) {
     font-weight: 700;
