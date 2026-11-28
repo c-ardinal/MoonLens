@@ -448,3 +448,22 @@ describe('translateLines with long lines', () => {
     expect(res.output).toBe(['訳。', parts[1], ...parts.slice(2).map(() => '訳。')].join(''));
   });
 });
+
+describe('translateLines when nothing translates', () => {
+  it('reports the failure instead of returning the source', async () => {
+    await expect(
+      translateLines('Only line.', async () => {
+        throw new Error('model missing');
+      })
+    ).rejects.toThrow('model missing');
+  });
+
+  it('splits a long text without sentence ends in one pass', () => {
+    const solid = 'a'.repeat(500_000);
+    const started = performance.now();
+    const parts = splitLine(solid);
+    expect(performance.now() - started).toBeLessThan(2000);
+    expect(parts.join('')).toBe(solid);
+    expect(parts.every((p) => cost(p) <= MAX_PART)).toBe(true);
+  });
+});

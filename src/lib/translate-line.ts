@@ -107,17 +107,26 @@ export const HISTORY_BUDGET = 6000;
 const SOFT_BREAKS = [/[、，,;；:：]\s*/g, /\s+/g];
 
 /** Cut `text` (one sentence) into pieces of at most `max` cost,
- *  preferring a comma or a space near the end of each piece. */
+ *  preferring a comma or a space near the end of each piece. One pass
+ *  over the text: each piece looks only at its own prefix. */
 function cutSentence(text: string, max: number): string[] {
   const out: string[] = [];
-  let rest = text;
-  while (cost(rest) > max) {
-    // Longest prefix within the budget, by code point.
-    const chars = Array.from(rest);
-    let fit = 0;
+  let start = 0;
+  while (start < text.length) {
+    // Longest prefix from `start` within the budget, by code point.
+    let end = start;
     let used = 0;
-    while (fit < chars.length && used + cost(chars[fit]) <= max) used += cost(chars[fit++]);
-    const head = chars.slice(0, fit).join('');
+    while (end < text.length) {
+      const ch = String.fromCodePoint(text.codePointAt(end)!);
+      if (used + cost(ch) > max) break;
+      used += cost(ch);
+      end += ch.length;
+    }
+    if (end >= text.length) {
+      out.push(text.slice(start));
+      break;
+    }
+    const head = text.slice(start, end);
     let cut = head.length;
     for (const re of SOFT_BREAKS) {
       let last = -1;
@@ -128,10 +137,9 @@ function cutSentence(text: string, max: number): string[] {
         break;
       }
     }
-    out.push(rest.slice(0, cut));
-    rest = rest.slice(cut);
+    out.push(head.slice(0, cut));
+    start += cut;
   }
-  if (rest) out.push(rest);
   return out;
 }
 
@@ -211,6 +219,7 @@ export async function translateLines(
   let firstProvider: string | null = null;
   let firstViaCloud = false;
   let firstSet = false;
+  let firstError: unknown = null;
   const history: Array<readonly [string, string]> = [];
 
   for (let i = 0; i < lines.length; i += 1) {
@@ -236,8 +245,9 @@ export async function translateLines(
           firstViaCloud = translation.viaCloud;
           firstSet = true;
         }
-      } catch {
+      } catch (e) {
         // A failed part keeps its source: no hole in the output.
+        firstError ??= e;
         translated.push(source);
       }
       done += 1;
@@ -246,6 +256,9 @@ export async function translateLines(
     out[i] = `${leading}${translated.filter((t) => t).join(joiner)}`;
     lineCount += 1;
   }
+
+  // Nothing translated: the failure, not the source passed off as a result.
+  if (!firstSet && firstError !== null) throw firstError;
 
   return {
     output: out.join('\n'),
