@@ -77,6 +77,8 @@
   import { extractText } from '$lib/result';
   import { errorText } from '$lib/errors';
   import { parseView } from '$lib/layout-sets';
+  import { fontWeight } from '$lib/window-text';
+  import { windowText } from '$lib/window-text.svelte';
   import { displayAccelerator } from '$lib/hotkey';
   import { unspoken, type Spoken } from '$lib/speech';
   import { Speaker } from '$lib/speech.svelte';
@@ -437,7 +439,7 @@
     });
     if (!stream.active || !bodyEl) return;
     const shown = showOriginal || peek || paused ? [] : boxes;
-    const items = streamItems(shown, layouts, dpr, bodyEl.offsetTop);
+    const items = streamItems(shown, layouts, dpr, bodyEl.offsetTop, windowText);
     // After the boxes of this update were laid out (their layouts
     // arrive in the same flush).
     const timer = setTimeout(() => setStreamPaint(id, items).catch(() => {}), 0);
@@ -827,7 +829,8 @@
           style="left: {b.rect.left}px; top: {b.rect.top}px; width: {b.rect.width}px; height: {b.rect.height}px;
                  background: {paint.background};
                  color: {paint.color};
-                 clip-path: {paint.clip};"
+                 clip-path: {paint.clip};
+                 opacity: {windowText.opacity};"
         >
           {#if paint.erase}
             <img
@@ -849,6 +852,8 @@
               onlayout={(l, fit) => placed(b.rect.key, l, fit, sizeGroupKey(b.block))}
               background={paint.background}
               outline={paint.outline}
+              fontFamily={windowText.family}
+              weight={windowText.weight === 'source' ? null : fontWeight(windowText.weight, b.block.bold)}
             />
           {/if}
         </div>

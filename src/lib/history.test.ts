@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { HistoryEntry } from './ipc';
-import { applyFilter, countByFilter, filterOf, kindLabel, nextSelection } from './history';
+import { applyFilter, bothText, countByFilter, filterOf, kindLabel, nextSelection } from './history';
 
 const row = (id: number, kind: string): HistoryEntry => ({
   id,
@@ -67,5 +67,26 @@ describe('nextSelection', () => {
   });
   it('is null for an empty list', () => {
     expect(nextSelection([], 1)).toBeNull();
+  });
+});
+
+describe('bothText', () => {
+  it('puts the source above the result, blank-line separated', () => {
+    expect(bothText({ source_text: 'Hello', result_text: 'こんにちは' })).toBe('Hello\n\nこんにちは');
+  });
+
+  it('skips a missing side', () => {
+    expect(bothText({ source_text: null, result_text: 'https://example.com' })).toBe('https://example.com');
+  });
+
+  it('interleaves subtitle lines, keeping lines without a translation', () => {
+    const lines = [
+      { original: 'One', translated: '一' },
+      { original: 'Two', translated: '' },
+      { original: 'Three', translated: '三' }
+    ];
+    expect(bothText({ source_text: 'One\nTwo\nThree', result_text: '一\n三' }, lines)).toBe(
+      'One\n一\n\nTwo\n\nThree\n三'
+    );
   });
 });

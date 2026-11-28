@@ -1,6 +1,7 @@
 <script lang="ts">
   import { t, textEm } from '$lib/i18n';
   import { ChevronDown, RotateCw, X } from 'lucide-svelte';
+  import MarkdownText from './MarkdownText.svelte';
   import { TEXT_PLACEMENTS, parsePlacement, type TextPlacement, type TextView } from '$lib/lens-text';
 
   /**
@@ -59,7 +60,7 @@
       {#if view.explanation?.status === 'pending'}
         <section class="explain" role="status">{t('lens-text:generating_explanation')}</section>
       {:else if view.explanation?.status === 'done'}
-        <section class="explain">{view.explanation.text}</section>
+        <MarkdownText class="explain" text={view.explanation.text} />
       {:else if view.explanation?.status === 'failed'}
         <section class="explain failed" role="alert">
           <span>{t('lens-text:could_not_generate_the_explanation_error', { error: view.explanation.message })}</span>
@@ -162,12 +163,15 @@
     user-select: text;
     -webkit-user-select: text;
   }
-  .explain {
+  .content :global(.explain) {
     margin-bottom: 12px;
     border-radius: 6px;
     padding: 8px;
-    white-space: pre-wrap;
     background: rgba(255, 255, 255, 0.05);
+  }
+  .explain.failed,
+  .explain[role='status'] {
+    white-space: pre-wrap;
   }
   .explain.failed {
     display: flex;

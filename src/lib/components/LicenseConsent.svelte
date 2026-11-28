@@ -3,6 +3,7 @@
   import { acceptLicense } from '$lib/ipc';
   import { errorText } from '$lib/errors';
   import { LICENSES } from '$lib/licenses';
+  import { externalLink } from '$lib/external-link';
 
   interface Props {
     /** ライセンス id（`CatalogModel.consent`）。 */
@@ -44,7 +45,7 @@
     </ul>
     <p class="links">
       {#each [info.fullText, ...info.links] as l (l.href)}
-        <a href={l.href} target="_blank" rel="noreferrer">{t(l.label)}</a>
+        <a href={l.href} rel="noreferrer" use:externalLink>{t(l.label)}</a>
       {/each}
     </p>
     {#if error}<p class="err" role="alert">{error}</p>{/if}

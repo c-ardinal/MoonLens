@@ -3,8 +3,15 @@
   import { onDestroy, onMount } from 'svelte';
   import { page } from '$app/state';
   import { afterNavigate, goto } from '$app/navigation';
-  import { getOnboardingStatus, getSettings, onNavigate, onSettingsChanged } from '$lib/ipc';
+  import {
+    getOnboardingStatus,
+    getSettings,
+    mainWindowReady,
+    onNavigate,
+    onSettingsChanged
+  } from '$lib/ipc';
   import { applyAppearance } from '$lib/appearance';
+  import { applyWindowText } from '$lib/window-text.svelte';
   import { applyLocale } from '$lib/i18n';
   import '$lib/i18n/reactive.svelte';
   import { applyPixelSkin } from '$lib/pixel/skin';
@@ -15,6 +22,7 @@
   import CommandPalette from '$lib/components/CommandPalette.svelte';
   import Toaster from '$lib/components/Toaster.svelte';
   import ContextMenu from '$lib/components/ContextMenu.svelte';
+  import { watchFileDrop } from '$lib/file-drop.svelte';
 
   let { children } = $props();
   const unlisteners: (() => void)[] = [];
@@ -44,10 +52,15 @@
   });
 
   onMount(async () => {
+    // ファイルのドロップ：メインウィンドウの全画面で受付、ファイル翻訳で処理
+    watchFileDrop(() => page.url.pathname !== '/file/' && goto('/file/'))
+      .then((stop) => unlisteners.push(stop))
+      .catch(() => {});
     try {
       const apply = (s: unknown) => {
         applyAppearance(s);
         applyLocale(s);
+        applyWindowText(s);
       };
       apply(await getSettings());
       unlisteners.push(await onSettingsChanged(apply));
@@ -59,6 +72,9 @@
     } catch {
       /* backend not reachable during pure-frontend dev; keep defaults */
     }
+    // 起動時：画面構築・外観適用の完了時点でメインウィンドウを表示。
+    // 非表示のウィンドウでは描画フレーム（requestAnimationFrame）が発生しないため、完了直後に通知。
+    if (isMain) mainWindowReady().catch(() => {});
   });
   onDestroy(() => unlisteners.forEach((u) => u()));
 </script>

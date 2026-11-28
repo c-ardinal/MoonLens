@@ -1,36 +1,44 @@
 <script lang="ts">
   import { t } from '$lib/i18n';
   import { tick } from 'svelte';
-  import {
-    allowsDrag,
-    editableOf,
-    menuItemsFor,
-    runEditAction,
-    type MenuItem
-  } from '$lib/webview-guard';
+  import { allowsDrag, editableOf, menuItemsFor, runEditAction } from '$lib/webview-guard';
+  import { takeContextItems, type ContextItem } from '$lib/context-menu';
 
-  // 全ウィンドウ共通：組込ブラウザの標準メニューを抑止し、編集操作のみの専用メニューを表示。
-  let items = $state<MenuItem[]>([]);
+  // 全ウィンドウ共通：組込ブラウザの標準メニューを抑止し、編集操作の専用メニューを表示。
+  // 要素固有の項目（`offerContextItems`）の提示時は当該項目を表示。
+  let items = $state<ContextItem[]>([]);
   let pos = $state({ x: 0, y: 0 });
   let active = $state(-1);
   let menu = $state<HTMLDivElement | null>(null);
-  let editable: HTMLElement | null = null;
+  /** 要素固有の項目を表示中。 */
+  let custom = $state(false);
 
   const open = $derived(items.length > 0);
 
   function close() {
     items = [];
     active = -1;
-    editable = null;
   }
 
   async function onContextMenu(e: MouseEvent) {
+    // 提示項目は今回の右クリック限り（未使用でも破棄）。
+    const offered = takeContextItems();
     // 開発時のみ：Shift + 右クリックで標準メニュー（要素検証用）。
     if (import.meta.env.DEV && e.shiftKey) return;
     e.preventDefault();
     if (menu?.contains(e.target as Node)) return;
-    editable = editableOf(e.target);
-    items = menuItemsFor(e.target, window.getSelection()?.toString() ?? '');
+    custom = offered !== null;
+    if (offered) {
+      items = offered;
+    } else {
+      const target = editableOf(e.target);
+      items = menuItemsFor(e.target, window.getSelection()?.toString() ?? '').map((m) => ({
+        id: m.action,
+        label: m.label,
+        enabled: m.enabled,
+        run: () => runEditAction(m.action, target)
+      }));
+    }
     if (!items.length) return close();
     active = -1;
     pos = { x: e.clientX, y: e.clientY };
@@ -48,18 +56,19 @@
     if (!allowsDrag(e.target)) e.preventDefault();
   }
 
-  async function run(item: MenuItem) {
-    if (!item.enabled) return;
-    const target = editable;
+  const enabled = (item: ContextItem) => item.enabled !== false;
+
+  async function run(item: ContextItem) {
+    if (!enabled(item)) return;
     close();
-    await runEditAction(item.action, target);
+    await item.run();
   }
 
   function step(dir: 1 | -1) {
     const n = items.length;
     for (let i = 1; i <= n; i++) {
       const next = (active + dir * i + n * 2) % n;
-      if (items[next].enabled) {
+      if (enabled(items[next])) {
         active = next;
         return;
       }
@@ -100,19 +109,21 @@
     class="ctx-menu"
     role="menu"
     tabindex="-1"
-    aria-label={t('context-menu:edit_menu')}
+    aria-label={custom ? t('context-menu:item_menu') : t('context-menu:edit_menu')}
     style:left="{pos.x}px"
     style:top="{pos.y}px"
     onmousedown={(e) => e.preventDefault()}
   >
-    {#each items as item, i (item.action)}
+    {#each items as item, i (item.id)}
+      {#if item.separator}<div class="sep" role="separator"></div>{/if}
       <button
         type="button"
         role="menuitem"
         tabindex="-1"
         class:active={i === active}
-        disabled={!item.enabled}
-        onmouseenter={() => (active = item.enabled ? i : -1)}
+        class:danger={item.danger}
+        disabled={!enabled(item)}
+        onmouseenter={() => (active = enabled(item) ? i : -1)}
         onclick={() => run(item)}
       >
         {item.label}
@@ -140,6 +151,11 @@
     user-select: none;
     -webkit-user-select: none;
   }
+  /* メインウィンドウ：文字サイズの設定へ追従（本文と同寸法） */
+  :global([data-skin='pixel']) .ctx-menu {
+    font-size: calc(32px * var(--ml-body-zoom, 0.75));
+    line-height: calc(36px * var(--ml-body-zoom, 0.75));
+  }
   button {
     padding: 4px 12px;
     text-align: left;
@@ -149,6 +165,14 @@
   }
   button.active {
     background: var(--ml-accent-soft);
+  }
+  button.danger:not(:disabled) {
+    color: var(--ml-px-red, #ef4444);
+  }
+  .sep {
+    height: 1px;
+    margin: 4px 0;
+    background: var(--ml-border);
   }
   button:disabled {
     color: var(--ml-ink-faint);

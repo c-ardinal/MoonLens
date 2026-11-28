@@ -552,8 +552,14 @@ fn ocr_progress(app: &AppHandle) -> Box<ocr_ocrs::ProgressCb> {
     })
 }
 
+/// Hold off a move of the models folder while a download writes into it.
+fn begin_download() -> Result<crate::providers::model_store::DownloadGuard, String> {
+    crate::providers::model_store::begin_download().ok_or_else(|| tr!("models-dir:moving"))
+}
+
 #[tauri::command]
 pub async fn install_ocr_models(app: AppHandle) -> Result<String, String> {
+    let _writing = begin_download()?;
     let dir = ocr_ocrs::default_models_dir().ok_or("no data dir")?;
     let cb = ocr_progress(&app);
     // PP-OCR (Japanese / Chinese / English) first: it is the default
@@ -632,6 +638,7 @@ pub async fn ocr_scripts_status() -> Result<Vec<OcrScriptStatus>, String> {
 #[tauri::command]
 pub async fn install_ocr_script(app: AppHandle, id: String) -> Result<(), String> {
     use crate::providers::ocr_scripts;
+    let _writing = begin_download()?;
     let dir = ocr_ocrs::default_models_dir().ok_or("no data dir")?;
     let script = ocr_scripts::by_id(&id).ok_or_else(|| format!("unknown script {id}"))?;
     let cb = ocr_progress(&app);
@@ -984,6 +991,9 @@ pub async fn pick_and_install_plugin(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<Option<String>, String> {
+    if !state.plugins.is_available() {
+        return Err("plugins are not available in this build".into());
+    }
     use tauri_plugin_dialog::DialogExt;
     let dialog = app.dialog().clone();
     let chosen = tokio::task::spawn_blocking(move || {
@@ -1010,6 +1020,9 @@ pub async fn install_plugin_from_path(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<String, String> {
+    if !state.plugins.is_available() {
+        return Err("plugins are not available in this build".into());
+    }
     let dest = app
         .path()
         .app_data_dir()
@@ -1049,6 +1062,13 @@ fn copy_dir(src: &std::path::Path, dst: &std::path::Path) -> std::io::Result<()>
         }
     }
     Ok(())
+}
+
+/// The main window's page is built and styled: the window can show
+/// (see [`crate::startup`]).
+#[tauri::command]
+pub fn main_window_ready(app: AppHandle) {
+    crate::startup::main_ready(&app);
 }
 
 #[tauri::command]
@@ -1189,9 +1209,9 @@ const INPUT_EXTENSIONS: &[&str] = &[
     "flac", "ogg", "oga", "aiff", "aif", "caf",
 ];
 
-/// ファイル翻訳の対象ファイル（画像・動画・音声）を選択。取消は `None`。
+/// ファイル翻訳の対象ファイル（画像・動画・音声）を選択（複数可）。取消は空。
 #[tauri::command]
-pub async fn pick_input_file(app: AppHandle) -> Result<Option<String>, String> {
+pub async fn pick_input_files(app: AppHandle) -> Result<Vec<String>, String> {
     use tauri_plugin_dialog::DialogExt;
     let dialog = app.dialog().clone();
     let label = crate::tr!("file:image_video_and_audio_files");
@@ -1199,19 +1219,26 @@ pub async fn pick_input_file(app: AppHandle) -> Result<Option<String>, String> {
         dialog
             .file()
             .add_filter(label, INPUT_EXTENSIONS)
-            .blocking_pick_file()
+            .blocking_pick_files()
     })
     .await
     .map_err(|e| e.to_string())?;
-    let Some(file) = chosen else { return Ok(None) };
-    let path = file.into_path().map_err(|e| e.to_string())?;
-    Ok(Some(path.to_string_lossy().to_string()))
+    chosen
+        .unwrap_or_default()
+        .into_iter()
+        .map(|file| {
+            file.into_path()
+                .map(|p| p.to_string_lossy().to_string())
+                .map_err(|e| e.to_string())
+        })
+        .collect()
 }
 
-/// ファイルの字幕生成を開始。進行は `moonlens://file-subtitle` で通知。
+/// ファイルの字幕生成を開始（複数は順次、生成中は待機列へ追加）。
+/// 進行は `moonlens://file-subtitle` で通知。
 #[tauri::command]
 pub async fn start_file_subtitle(
-    path: String,
+    paths: Vec<String>,
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<crate::file_subtitle::Status, String> {
@@ -1219,14 +1246,20 @@ pub async fn start_file_subtitle(
     let on_update = app.clone();
     let notify = std::sync::Arc::new(move |update: crate::file_subtitle::Update| {
         let app = &on_update;
+        // The batch ended: the next file of a batch is already running
+        // when its predecessor's end is heard.
         if update.status.phase != crate::file_subtitle::Phase::Running {
             release_speech_model(app);
         }
         let _ = app.emit(crate::file_subtitle::EVENT, update);
     });
-    let started = state
-        .file_subtitle
-        .start(std::path::Path::new(&path), notify);
+    let started = state.file_subtitle.start(
+        &paths
+            .iter()
+            .map(std::path::PathBuf::from)
+            .collect::<Vec<_>>(),
+        notify,
+    );
     // A file that cannot be used ends no job: the model the preflight
     // loaded goes here, unless a job that was already running holds it.
     if started.is_err()
@@ -1593,6 +1626,27 @@ pub async fn subtitle_session(
     state: State<'_, AppState>,
 ) -> Result<Option<crate::subtitle::SessionInfo>, String> {
     Ok(state.subtitle.session(window.label()))
+}
+
+/// Target language of the calling subtitle window from the next chunk
+/// on; `None` (or empty): the configured one.
+#[tauri::command]
+pub async fn set_subtitle_language(
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+    target_language: Option<String>,
+) -> Result<(), String> {
+    if state
+        .subtitle
+        .set_target(window.label(), clean_language(target_language))
+    {
+        Ok(())
+    } else {
+        Err(tr!(
+            "subtitle:audio_translation_window_not_found_label",
+            label = window.label()
+        ))
+    }
 }
 
 /// Mouse handling of the calling subtitle window: operate mode as the
@@ -2193,6 +2247,8 @@ pub struct DataLocations {
     pub config_dir: String,
     pub data_dir: String,
     pub models_dir: String,
+    /// The user chose the models folder (`storage.models_dir`).
+    pub models_dir_custom: bool,
     /// Log files (`moonlens.log`); attach them to bug reports.
     pub log_dir: String,
     pub models_bytes: u64,
@@ -2214,6 +2270,7 @@ pub async fn data_locations(app: AppHandle) -> Result<DataLocations, String> {
         config_dir: config_dir.display().to_string(),
         data_dir: data_dir.display().to_string(),
         models_dir: models_dir.display().to_string(),
+        models_dir_custom: crate::models_dir::custom().is_some(),
         log_dir: crate::log_dir()
             .map(|p| p.display().to_string())
             .unwrap_or_default(),
@@ -2225,6 +2282,234 @@ pub async fn data_locations(app: AppHandle) -> Result<DataLocations, String> {
             data_bytes
         },
     })
+}
+
+/// Choose a folder for the models with the platform's folder picker.
+/// `None` when the user cancels.
+#[tauri::command]
+pub async fn pick_models_dir(app: AppHandle) -> Result<Option<String>, String> {
+    use tauri_plugin_dialog::DialogExt;
+    let dialog = app.dialog().clone();
+    let start = ocr_ocrs::default_models_dir();
+    let chosen = tokio::task::spawn_blocking(move || {
+        let mut d = dialog.file();
+        if let Some(dir) = start.as_ref().and_then(|d| d.parent()) {
+            d = d.set_directory(dir);
+        }
+        d.blocking_pick_folder()
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    let Some(dir) = chosen else { return Ok(None) };
+    Ok(Some(
+        dir.into_path()
+            .map_err(|e| e.to_string())?
+            .display()
+            .to_string(),
+    ))
+}
+
+/// What switching the models folder to `path` ("" = the built-in one)
+/// would take, for the confirmation on the settings screen.
+#[derive(Serialize)]
+pub struct ModelsDirCheck {
+    /// The folder as it will be used.
+    pub path: String,
+    /// Bytes a move copies.
+    pub move_bytes: u64,
+    /// The current folder holds files to move (or already in `path`).
+    pub has_models: bool,
+    /// Why `path` cannot be used at all.
+    pub problem: Option<String>,
+    /// Why the models cannot be moved there (switching still works).
+    pub move_problem: Option<String>,
+}
+
+fn models_dir_target(path: &str) -> Result<PathBuf, String> {
+    if path.trim().is_empty() {
+        ocr_ocrs::builtin_models_dir().ok_or_else(|| "no data dir".to_string())
+    } else {
+        Ok(PathBuf::from(path.trim()))
+    }
+}
+
+fn gb(n: u64) -> String {
+    format!("{:.1} GB", n as f64 / 1_073_741_824.0)
+}
+
+fn models_dir_problem(p: crate::models_dir::Problem) -> String {
+    use crate::models_dir::Problem;
+    match p {
+        Problem::Same => tr!("models-dir:same"),
+        Problem::Nested => tr!("models-dir:nested"),
+        Problem::NotAbsolute => tr!("models-dir:not_absolute"),
+        Problem::Conflict(rel) => tr!("models-dir:conflict", name = rel.display()),
+        Problem::LinkedFolder(rel) => tr!("models-dir:linked_folder", name = rel.display()),
+        Problem::Unreadable(rel) => tr!("models-dir:unreadable", name = rel.display()),
+        Problem::NoSpace { need, free } => {
+            tr!("models-dir:no_space", need = gb(need), free = gb(free))
+        }
+    }
+}
+
+fn check_models_dir_blocking(from: &std::path::Path, to: &std::path::Path) -> ModelsDirCheck {
+    use crate::models_dir as md;
+    let mut out = ModelsDirCheck {
+        path: to.display().to_string(),
+        move_bytes: 0,
+        has_models: false,
+        problem: None,
+        move_problem: None,
+    };
+    if let Err(p) = md::check_target(from, to) {
+        out.problem = Some(models_dir_problem(p));
+        return out;
+    }
+    match md::plan(from, to) {
+        Ok(plan) => {
+            out.move_bytes = plan.bytes();
+            out.has_models = !plan.is_empty();
+            let free = crate::providers::model_store::free_space(to);
+            if let Err(p) = md::check_space(
+                &plan,
+                free,
+                crate::providers::model_store::FREE_SPACE_MARGIN,
+            ) {
+                out.move_problem = Some(models_dir_problem(p));
+            }
+        }
+        Err(p) => {
+            out.has_models = true;
+            out.move_problem = Some(models_dir_problem(p));
+        }
+    }
+    out
+}
+
+#[tauri::command]
+pub async fn check_models_dir(path: String) -> Result<ModelsDirCheck, String> {
+    let from = ocr_ocrs::default_models_dir().ok_or("no data dir")?;
+    let to = models_dir_target(&path)?;
+    tokio::task::spawn_blocking(move || check_models_dir_blocking(&from, &to))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[derive(Clone, Serialize)]
+pub struct ModelsMoveProgress {
+    pub copied: u64,
+    pub total: u64,
+}
+
+/// Switch the models folder to `path` ("" = the built-in one). With
+/// `move_models` the models are copied over first and the originals
+/// deleted after the switch; progress arrives as
+/// `moonlens://models-move-progress`. Returns how many originals could
+/// not be deleted yet (they go at the next start).
+#[tauri::command]
+pub async fn change_models_dir(
+    path: String,
+    move_models: bool,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<usize, String> {
+    use crate::models_dir as md;
+    let Some(_moving) = crate::providers::model_store::begin_move() else {
+        return Err(tr!("models-dir:busy"));
+    };
+    let from = ocr_ocrs::default_models_dir().ok_or("no data dir")?;
+    let to = models_dir_target(&path)?;
+    md::check_target(&from, &to).map_err(models_dir_problem)?;
+    // A move into the current folder may still owe deletions in the
+    // folder before it; its record lives here and must not be lost.
+    let f = from.clone();
+    let pending = tokio::task::spawn_blocking(move || {
+        md::finish_pending(&f);
+        md::has_pending(&f)
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    if pending {
+        return Err(tr!("models-dir:pending_cleanup"));
+    }
+    let (mut made, mut moved) = (Vec::new(), Vec::new());
+    if move_models {
+        let (f, t) = (from.clone(), to.clone());
+        let emitter = app.clone();
+        (made, moved) = tokio::task::spawn_blocking(move || -> Result<_, String> {
+            let plan = md::plan(&f, &t).map_err(models_dir_problem)?;
+            let free = crate::providers::model_store::free_space(&t);
+            md::check_space(
+                &plan,
+                free,
+                crate::providers::model_store::FREE_SPACE_MARGIN,
+            )
+            .map_err(models_dir_problem)?;
+            let last = std::sync::atomic::AtomicU64::new(u64::MAX);
+            let made = md::copy(&plan, &f, &t, &|copied, total| {
+                // One event per percent.
+                let pct = copied.saturating_mul(100) / total.max(1);
+                if last.swap(pct, std::sync::atomic::Ordering::Relaxed) != pct {
+                    let _ = emitter.emit(
+                        "moonlens://models-move-progress",
+                        ModelsMoveProgress { copied, total },
+                    );
+                }
+            })
+            .map_err(|e| tr!("models-dir:move_failed", e = e))?;
+            let moved = plan.moved();
+            md::write_marker(&f, &t, &moved).map_err(|e| {
+                md::discard(&made);
+                tr!("models-dir:move_failed", e = e)
+            })?;
+            Ok((made, moved))
+        })
+        .await
+        .map_err(|e| e.to_string())??;
+    }
+    let mut next = (*state.settings.snapshot()).clone();
+    next.storage.models_dir = if path.trim().is_empty() {
+        String::new()
+    } else {
+        to.display().to_string()
+    };
+    if move_models {
+        // Models picked by path from the old folder move along.
+        for cfg in next.providers.configs.values_mut() {
+            md::rebase_paths(cfg, &from, &to);
+        }
+    }
+    if !move_models {
+        // A record found there is not from this move: never act on it.
+        let _ = std::fs::remove_file(to.join(md::MOVED_FROM_MARKER));
+    }
+    if let Err(e) = state.settings.save(next) {
+        if move_models {
+            // The originals stay in use: drop the copies again.
+            md::discard(&made);
+            let _ = std::fs::remove_file(to.join(md::MOVED_FROM_MARKER));
+        }
+        return Err(e.to_string());
+    }
+    md::apply(&state.settings.snapshot().storage.models_dir);
+    // Engines that read the old folder are rebuilt on the new one.
+    state.pipeline.rebuild_providers();
+    if !move_models {
+        return Ok(0);
+    }
+    let zero = std::time::Duration::ZERO;
+    crate::providers::translate_llama::unload_idle(zero);
+    crate::providers::ocr_ppocr::unload_idle(zero);
+    ocr_ocrs::unload_idle(zero);
+    tokio::task::spawn_blocking(move || {
+        let left = md::remove_originals(&from, &to, &moved);
+        if left == 0 {
+            let _ = std::fs::remove_file(to.join(md::MOVED_FROM_MARKER));
+        }
+        left
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 
 fn dir_size(p: &std::path::Path) -> u64 {

@@ -146,7 +146,7 @@ const IMAGE_RESULT = {
   }
 };
 /** ファイル字幕の進行通知：長時間・長名称のファイル、字幕 12 件（長文を含む）。 */
-const FILE_STATUS = { phase: 'running', name: 'conference-keynote-2026-11-27-full-recording-1080p.mp4', duration_ms: 3 * 3600_000 + 754_000, done_ms: 3600_000 + 125_000, ready_ms: 3600_000 + 120_000, cues: 12, error: null };
+const FILE_STATUS = { phase: 'running', name: 'conference-keynote-2026-11-27-full-recording-1080p.mp4', duration_ms: 3 * 3600_000 + 754_000, done_ms: 3600_000 + 125_000, ready_ms: 3600_000 + 120_000, cues: 12, error: null, file: 1, queued: [], finished: [] };
 const FILE_UPDATES = Array.from({ length: 12 }, (_, i) => ({
   status: { ...FILE_STATUS, cues: i + 1 },
   cue: {
@@ -171,7 +171,7 @@ export const pasteImage = (pg) => pg.evaluate(async () => {
  * メインウィンドウの全状態を巡回し、各状態で visit(page, 状態名) を実行。
  * 状態：ホーム・パレット・テキスト翻訳（結果・通知・右クリックメニュー）・
  * ファイル翻訳（空・画像の結果・字幕の生成中・完了・失敗）・
- * 履歴（音声翻訳の記録・通知・確認）・初期設定（許諾確認を含む）・設定の全分類（許諾確認を含む）。
+ * 履歴（音声翻訳の記録・出力メニュー・右クリックメニュー・通知・他の操作・確認）・初期設定（許諾確認を含む）・設定の全分類（許諾確認を含む）。
  */
 export async function walkMain(browser, url, { textSize = 'medium', width = 1280, height = 800, scale = 1, lang = 'ja' } = {}, visit) {
   const l = label(lang);
@@ -194,12 +194,17 @@ export async function walkMain(browser, url, { textSize = 'medium', width = 1280
   await reach('file-done', async () => { await pg.evaluate((u) => window.__emit('moonlens://file-subtitle', u), { status: { ...FILE_STATUS, phase: 'done', done_ms: FILE_STATUS.duration_ms, ready_ms: FILE_STATUS.duration_ms }, cue: null }); await pg.getByRole('button', { name: l('file-subtitle:save_srt') }).waitFor({ timeout: 2000 }); }); await visit(pg, 'file-done');
   await reach('file-ffmpeg', async () => { await pg.evaluate(() => { window.__mock.ffmpeg_status = { path: null, check: null }; }); await pg.getByRole('button', { name: l('file-burn:start') }).click({ timeout: 2000 }); await pg.getByText(l('file-burn:guide_place')).waitFor({ timeout: 2000 }); }); await visit(pg, 'file-ffmpeg');
   await pg.mouse.move(0, 0); await pg.evaluate(() => { window.__mock.ffmpeg_status = { path: 'C:\\Tools\\ffmpeg\\bin\\ffmpeg.exe', check: 'ok' }; });
+  await reach('file-batch', async () => { await pg.evaluate((u) => window.__emit('moonlens://file-subtitle', u), { status: { ...FILE_STATUS, cues: 12, queued: ['interview-part-2-long-file-name-for-layout-check.mkv', 'podcast-episode-47.mp3'], finished: [{ name: 'lecture-01.mp4', phase: 'done', cues: 248, error: null }, { name: 'clip-without-audio.mp4', phase: 'failed', cues: 0, error: l('file-subtitle:no_audio_track') }] }, cue: null }); await pg.locator('.batch li').nth(3).waitFor({ timeout: 2000 }); }); await visit(pg, 'file-batch');
   await reach('file-failed', async () => { await pg.evaluate((u) => window.__emit('moonlens://file-subtitle', u), { status: { ...FILE_STATUS, phase: 'failed', error: l('subtitle:speech_recognition_model_not_downloaded') }, cue: null }); await pg.getByRole('alert').waitFor({ timeout: 2000 }); }); await visit(pg, 'file-failed');
   await pg.close();
   pg = await open('/history/'); await visit(pg, 'history');
   await reach('history-subtitle', async () => { await pg.locator('li button').filter({ hasText: l('common:audio_translation') }).first().click({ timeout: 2000 }); await pg.getByText(l('subtitle-record-detail:audio_source').split('{')[0]).first().waitFor({ timeout: 2000 }); await wait(pg, 300); }); await visit(pg, 'history-subtitle');
-  await reach('history-toast', async () => { await pg.getByRole('button', { name: l('common:delete_this_item') }).first().click({ timeout: 2000 }); await pg.locator('.toast').first().waitFor({ timeout: 2000 }); }); await visit(pg, 'history-toast');
-  await reach('history-confirm', async () => { await pg.getByText(l('common:clear_all')).click({ timeout: 2000 }); await pg.getByRole('dialog').waitFor({ timeout: 2000 }); }); await visit(pg, 'history-confirm');
+  await reach('history-export', async () => { await pg.getByRole('button', { name: l('subtitle-record-detail:export') }).click({ timeout: 2000 }); await pg.getByRole('menu').waitFor({ timeout: 2000 }); }); await visit(pg, 'history-export');
+  await pg.keyboard.press('Escape'); await wait(pg, 200);
+  await reach('history-item-menu', async () => { await pg.locator('li button').filter({ hasText: l('common:audio_translation') }).first().click({ button: 'right', timeout: 2000 }); await pg.locator('.ctx-menu').waitFor({ timeout: 2000 }); }); await visit(pg, 'history-item-menu');
+  await reach('history-toast', async () => { await pg.locator('.ctx-menu').getByRole('menuitem', { name: l('common:delete') }).click({ timeout: 2000 }); await pg.locator('.toast').first().waitFor({ timeout: 2000 }); }); await visit(pg, 'history-toast');
+  await reach('history-more', async () => { await pg.getByRole('button', { name: l('history:more_actions') }).click({ timeout: 2000 }); await pg.getByRole('menuitem', { name: l('common:clear_all') }).waitFor({ timeout: 2000 }); }); await visit(pg, 'history-more');
+  await reach('history-confirm', async () => { await pg.getByRole('menuitem', { name: l('common:clear_all') }).click({ timeout: 2000 }); await pg.getByRole('dialog').waitFor({ timeout: 2000 }); }); await visit(pg, 'history-confirm');
   await pg.close();
   pg = await open('/setup/'); await visit(pg, 'setup'); await pg.close();
   // 初期設定：許諾確認（取得対象に同意が必要なモデルを含む場合のみ表示される手順）
@@ -250,6 +255,9 @@ const ATTACHED = { target: { id: 11, pid: 100, app: 'Game.exe', title: 'Chapter 
  * メインウィンドウ以外（ウィンドウ翻訳・字幕・訳文オーバーレイ）の全状態を巡回し、各状態で visit(page, 状態名) を実行。
  * only：lens／subtitle／overlay の単独指定。lang：表示言語。
  */
+/** 内容説明（LLM の Markdown 出力）の見本。 */
+const EXPLAIN_MD = '## 概要\n\nイソップ寓話「**北風と太陽**」の冒頭。旅人の外套を脱がせる*力比べ*。\n\n- 北風：力ずく\n- 太陽：`穏やかな`暖かさ\n\n| 登場 | 手段 |\n|---|---|\n| 北風 | 強風 |\n| 太陽 | 日差し |\n\n> 強制より説得が有効という教訓。';
+
 export async function walkWindows(browser, url, { only = null, lang = 'ja' } = {}, visit) {
   async function win(label, route, w, h) {
     const ctx = await browser.newContext({ viewport: { width: w, height: h }, deviceScaleFactor: 1, reducedMotion: 'reduce' });
@@ -293,7 +301,7 @@ export async function walkWindows(browser, url, { only = null, lang = 'ja' } = {
     }
     for (const placement of ['outside', 'free']) {
       const pg = await win('lens-1-text', '/lens/text/?id=lens-1', 420, 300);
-      await pg.evaluate(([blocks, placement]) => window.__emit('moonlens://lens-text', { blocks, translation: '', source: null, explanation: placement === 'free' ? { status: 'done', text: '北風と太陽の寓話の冒頭。' } : null, placement }), [BLOCKS, placement]);
+      await pg.evaluate(([blocks, placement, md]) => window.__emit('moonlens://lens-text', { blocks, translation: '', source: null, explanation: placement === 'free' ? { status: 'done', text: md } : null, placement }), [BLOCKS, placement, EXPLAIN_MD]);
       await wait(pg, 300); await visit(pg, `lens-text-${placement}`);
       await pg.context().close();
     }
@@ -341,6 +349,12 @@ export async function walkWindows(browser, url, { only = null, lang = 'ja' } = {
     await emit({ kind: 'processing', message: label(lang)('common:translating') }); await wait(pg, 200); await visit(pg, 'overlay-processing');
     await emit({ kind: 'result', source_text: 'The North Wind and the Sun', result: { output: { Text: '北風と太陽' }, via_cloud: false, used_provider: 'PLaMo' }, intent: 'translate', source_rect: null });
     await wait(pg, 300); await visit(pg, 'overlay-result');
+    await reach('overlay-explain', async () => {
+      await pg.evaluate((md) => { window.__mock.run_explain = { task: 'explain', output: { Text: md }, used_provider: 'Gemma', via_cloud: false, latency_ms: 0, fallback_reasons: [] }; }, EXPLAIN_MD);
+      await pg.getByRole('button', { name: label(lang)('common:explain') }).click({ timeout: 2000 });
+      await pg.locator('.md h2').waitFor({ timeout: 2000 });
+    });
+    await visit(pg, 'overlay-explain');
     await emit({ kind: 'error', message: '翻訳失敗：モデル未導入' }); await wait(pg, 200); await visit(pg, 'overlay-error');
     await pg.context().close();
   }

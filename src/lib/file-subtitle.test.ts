@@ -5,6 +5,7 @@ import {
   progressRatio,
   applyUpdate,
   type FileSubtitleCue,
+  isBatch,
   type FileSubtitleStatus
 } from './file-subtitle';
 
@@ -64,5 +65,16 @@ describe('applyUpdate', () => {
 
   it('asks for all subtitles when a new file started', () => {
     expect(applyUpdate([cue(0), cue(1)], update(0, null)).reload).toBe(true);
+  });
+});
+
+describe('isBatch', () => {
+  it('lists the files only when more than one is given', () => {
+    expect(isBatch(running({}))).toBe(false);
+    expect(isBatch(running({ queued: ['b.mp4'] }))).toBe(true);
+    expect(isBatch(running({ finished: [{ name: 'a.mp4', phase: 'done', cues: 3, error: null }] }))).toBe(true);
+    const one = { name: 'a.mp4', phase: 'done' as const, cues: 3, error: null };
+    expect(isBatch(running({ phase: 'done', finished: [one] }))).toBe(false);
+    expect(isBatch(running({ phase: 'done', finished: [one, one] }))).toBe(true);
   });
 });

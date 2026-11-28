@@ -1,0 +1,1 @@
+- The first translation after an update no longer waits 10-20 s for the GPU: the built-in model compiles its GPU kernels in the background right after it loads.

@@ -493,6 +493,10 @@ pub fn preload(path: PathBuf, use_gpu: bool, cfg: &serde_json::Value) {
         std::thread::spawn(move || {
             if let Err(e) = engine::ensure_loaded(&path, &params) {
                 tracing::warn!("preloading {}: {e}", path.display());
+                return;
+            }
+            if let Err(e) = engine::warm_up(&path, &params) {
+                tracing::warn!("warming up {}: {e}", path.display());
             }
         });
     }
@@ -592,7 +596,7 @@ mod engine {
     };
     use crate::providers::ProviderError;
 
-    struct Loaded {
+    pub(super) struct Loaded {
         /// Declared before `model` so it is dropped first: the context
         /// borrows the boxed model (see [`Session`]).
         session: Option<Session>,
@@ -601,6 +605,9 @@ mod engine {
         /// The weights really sit on a GPU (not the CPU fallback).
         on_gpu: bool,
         template: Option<String>,
+        /// [`warm_up`] ran on this load: the GPU's pipelines are built,
+        /// and a second run would only drop the prompt cache.
+        warmed: bool,
         /// Boxed so its address is stable for the session's borrow.
         model: Box<LlamaModel>,
     }
@@ -776,6 +783,7 @@ mod engine {
             n_gpu_layers: params.n_gpu_layers,
             on_gpu,
             template,
+            warmed: false,
             model: Box::new(model),
         });
         Ok(())
@@ -904,21 +912,18 @@ mod engine {
 
     const N_BATCH: usize = 512;
 
-    fn run_session(
-        loaded: &mut Loaded,
+    /// The context of `loaded`, created or replaced when it holds fewer
+    /// than `need` tokens or runs on another thread count (reused while
+    /// it is big enough), and the model it belongs to.
+    fn session_for<'a>(
+        loaded: &'a mut Loaded,
         params: &GenParams,
-        tokens: &[LlamaToken],
-        sink: Option<&ChunkSink>,
-        cancel: &AtomicBool,
-    ) -> Result<String, ProviderError> {
+        need: u32,
+    ) -> Result<(&'a mut Session, &'a LlamaModel), ProviderError> {
         let backend = backend()?;
-        let on_gpu = loaded.on_gpu;
         let Loaded { session, model, .. } = loaded;
         let model: &LlamaModel = model;
-
-        // ---- context (reused while it is big enough) --------------------
         let threads = thread_count(params.threads);
-        let need = (tokens.len() as u32 + 256).max(params.n_ctx);
         if session
             .as_ref()
             .is_some_and(|s| s.n_ctx < need || s.threads != threads)
@@ -941,7 +946,83 @@ mod engine {
                 cached: Vec::new(),
             });
         }
-        let sess = session.as_mut().expect("just created");
+        Ok((session.as_mut().expect("just created"), model))
+    }
+
+    /// Batch sizes [`warm_up`] evaluates one after another in one
+    /// sequence: a short and a long prompt, prompts that follow earlier
+    /// text, and single generated tokens, at short and long histories.
+    /// Each size class and history length takes other GPU kernels.
+    pub(super) const WARM_UP_BATCHES: [usize; 9] = [171, 1, 8, 40, 400, 1, 512, 1, 8];
+
+    /// Run the GPU kernels a translation uses once, on throwaway input,
+    /// so the first real request does not wait for them. The Vulkan
+    /// backend compiles a kernel the first time it runs and the driver
+    /// keeps it on disk per executable: the first requests of a new
+    /// build took 12-18 s each in its prompt evaluation, later ones
+    /// 0.01 s. Nothing of the run stays in the context. A model on the
+    /// CPU compiles nothing and is left alone; so is a model already
+    /// warmed up (preload runs many times per load).
+    pub fn warm_up(path: &Path, params: &GenParams) -> Result<(), ProviderError> {
+        let cell = cell_for(path);
+        let mut guard = cell.lock();
+        match guard.as_mut() {
+            Some(loaded) if loaded.on_gpu && !loaded.warmed => {
+                warm_up_loaded(loaded, params)?;
+                loaded.warmed = true;
+                Ok(())
+            }
+            _ => Ok(()),
+        }
+    }
+
+    pub(super) fn warm_up_loaded(
+        loaded: &mut Loaded,
+        params: &GenParams,
+    ) -> Result<(), ProviderError> {
+        let started = Instant::now();
+        let total: usize = WARM_UP_BATCHES.iter().sum();
+        let need = (total as u32 + 256).max(params.n_ctx);
+        let run = |loaded: &mut Loaded| -> Result<(), ProviderError> {
+            let (sess, model) = session_for(loaded, params, need)?;
+            let token = model.vocab().bos();
+            sess.ctx.clear_kv_cache();
+            sess.cached.clear();
+            let mut batch = LlamaBatch::new(N_BATCH, 1);
+            let mut pos = 0i32;
+            for n in WARM_UP_BATCHES {
+                batch.clear();
+                for i in 0..n {
+                    batch.add(token, pos, &[0], i == n - 1).map_err(other)?;
+                    pos += 1;
+                }
+                sess.ctx.decode(&mut batch).map_err(other)?;
+            }
+            sess.ctx.clear_kv_cache();
+            Ok(())
+        };
+        let res = run(loaded);
+        if res.is_err() {
+            loaded.session = None;
+        }
+        tracing::info!(
+            "local model warm-up: {} tokens in {:.2}s",
+            total,
+            started.elapsed().as_secs_f32()
+        );
+        res
+    }
+
+    fn run_session(
+        loaded: &mut Loaded,
+        params: &GenParams,
+        tokens: &[LlamaToken],
+        sink: Option<&ChunkSink>,
+        cancel: &AtomicBool,
+    ) -> Result<String, ProviderError> {
+        let on_gpu = loaded.on_gpu;
+        let need = (tokens.len() as u32 + 256).max(params.n_ctx);
+        let (sess, model) = session_for(loaded, params, need)?;
         let vocab = model.vocab();
 
         // ---- reuse the cached prefix, evaluate the rest ------------------
@@ -1060,6 +1141,60 @@ mod engine {
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.subsec_nanos())
             .unwrap_or(0)
+    }
+
+    #[cfg(test)]
+    mod warm_up_tests {
+        use super::*;
+
+        #[test]
+        fn warm_up_fits_one_batch_each_and_the_usual_context() {
+            assert!(WARM_UP_BATCHES.iter().all(|&n| (1..=N_BATCH).contains(&n)));
+            let total: usize = WARM_UP_BATCHES.iter().sum();
+            // No larger context than a translation gets anyway.
+            assert!(total as u32 + 256 <= GenParams::default().n_ctx);
+        }
+
+        /// Needs `plamo-3-translate-0.8b-Q4_K_M.gguf` in the models
+        /// folder: `cargo test --release --lib warm_up_leaves -- --ignored`.
+        /// Runs on the CPU (no GPU in CI), where the same decode calls
+        /// run as on the GPU.
+        #[test]
+        #[ignore]
+        fn warm_up_leaves_the_translation_unchanged() {
+            let path = crate::providers::llm_models::default_models_dir()
+                .unwrap()
+                .join("plamo-3-translate-0.8b-Q4_K_M.gguf");
+            let params = GenParams {
+                n_gpu_layers: 0,
+                ..GenParams::default()
+            };
+            let job = Job::Pfml3 {
+                text: "The north wind and the sun were disputing which was the stronger.".into(),
+                target: "ja".into(),
+                glossary: Vec::new(),
+                form: None,
+                context: Default::default(),
+            };
+            let cancel = AtomicBool::new(false);
+            let before = generate(&path, &params, &job, None, &cancel).unwrap();
+            {
+                let cell = cell_for(&path);
+                let mut guard = cell.lock();
+                warm_up_loaded(guard.as_mut().unwrap(), &params).unwrap();
+                assert!(guard
+                    .as_ref()
+                    .unwrap()
+                    .session
+                    .as_ref()
+                    .unwrap()
+                    .cached
+                    .is_empty());
+            }
+            let after = generate(&path, &params, &job, None, &cancel).unwrap();
+            assert!(!before.is_empty());
+            assert_eq!(before, after);
+        }
     }
 
     #[cfg(test)]

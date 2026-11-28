@@ -130,6 +130,8 @@ sticky_session_ms = 30000
 
 ## プラグイン
 
+> **無効化中**：動作評価の完了まで、アプリ側の入口と読込を停止（`src-tauri/src/plugins/mod.rs` の `PLUGINS_ENABLED`、`src/lib/extensions.ts` の `EXTENSIONS_ENABLED`）。
+
 ### 2 形態
 
 1. **WebAssembly Component プラグイン**: `wasmtime` サンドボックス内で動作。
@@ -172,6 +174,12 @@ sticky_session_ms = 30000
 npm install
 npm run tauri:dev
 ```
+
+### 速度確認用の起動
+
+`npm run tauri:dev` は最適化無しのデバッグビルドで、OCR の読取が製品版の約 4 倍の所要時間。
+速度の確認・計測は `npm run tauri:dev:fast`（最適化付き・リンク時最適化無しの `fast` プロファイル）で実施。
+ビルド先は `target/fast`。初回ビルドはデバッグビルドより長時間。
 
 ### ビルド
 
