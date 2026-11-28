@@ -103,3 +103,17 @@ export function dateLabel(created: number): string {
     minute: '2-digit'
   });
 }
+
+/** 「両文コピー」の文字列：原文・訳文の順に空行区切り。字幕記録は行単位で原文・訳文を交互に配置。 */
+export function bothText(
+  entry: Pick<HistoryEntry, 'source_text' | 'result_text'>,
+  lines?: { original: string; translated: string }[]
+): string {
+  if (lines?.length) {
+    return lines
+      .map((l) => [l.original, l.translated].filter(Boolean).join('\n'))
+      .filter(Boolean)
+      .join('\n\n');
+  }
+  return [entry.source_text, entry.result_text].filter(Boolean).join('\n\n');
+}
