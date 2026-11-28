@@ -77,6 +77,8 @@ export interface LensBlock {
    * repainted from their surroundings, drawn instead of the box.
    */
   erase?: ErasePatch | null;
+  /** Labels set in one font share a number: their translations get one size. */
+  size_group?: number | null;
 }
 
 /** Text-only erase picture of a block. */

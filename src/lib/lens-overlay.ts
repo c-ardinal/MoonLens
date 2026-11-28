@@ -220,6 +220,52 @@ export function growRoom(blocks: LensBlock[], i: number, limitRight: number): nu
   return Math.max(0, right - (x + w));
 }
 
+/**
+ * Label group of a block (labels set in one font, see `size_group`), or
+ * null. The height hint is part of the key: blocks of different
+ * readings may carry the same group number.
+ */
+export function sizeGroupKey(b: LensBlock): string | null {
+  return b.size_group == null ? null : `${b.size_group}:${b.line_height}`;
+}
+
+/** A painted box's group and the font size its translation fits at. */
+export interface FittedSize {
+  group: string | null;
+  fit: number;
+}
+
+/**
+ * One font size per label group, by box key: the smallest size a member
+ * fits at, so every translation of the group fits at it. A member that
+ * only fits far smaller (a much longer translation) is left out of the
+ * group's size and keeps its own, so it does not shrink the rest.
+ */
+export function groupFontCaps(sizes: Map<string, FittedSize>): Map<string, number> {
+  const groups = new Map<string, [string, number][]>();
+  for (const [key, { group, fit }] of sizes) {
+    if (group == null) continue;
+    const members = groups.get(group) ?? [];
+    members.push([key, fit]);
+    groups.set(group, members);
+  }
+  const caps = new Map<string, number>();
+  for (const members of groups.values()) {
+    if (members.length < 2) continue;
+    const fits = members.map(([, f]) => f).sort((a, b) => a - b);
+    const median = fits[Math.floor(fits.length / 2)];
+    const cap = Math.min(...fits.filter((f) => f >= median * 0.7));
+    for (const [key] of members) caps.set(key, cap);
+  }
+  return caps;
+}
+
+/** The same sizes for the same boxes. */
+export function sameCaps(a: Record<string, number>, b: Record<string, number>): boolean {
+  const keys = Object.keys(a);
+  return keys.length === Object.keys(b).length && keys.every((k) => a[k] === b[k]);
+}
+
 export const rgb = (c: [number, number, number] | null | undefined, fallback: string) =>
   c ? `rgb(${c[0]}, ${c[1]}, ${c[2]})` : fallback;
 

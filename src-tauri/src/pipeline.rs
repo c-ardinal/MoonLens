@@ -14,7 +14,7 @@ use tokio::time::timeout;
 use futures::StreamExt;
 
 use crate::{
-    erase, intent, lang, layout,
+    erase, intent, lang, layout, ocr_cleanup,
     plugins::PluginRegistry,
     providers::{
         asr_whisper::WhisperCppProvider, glossary::TranslateOptions, ocr_ocrs::OcrsProvider,
@@ -750,7 +750,15 @@ impl Pipeline {
             stats.map_or(0.0, |s| s.mean),
             stats.map_or(0.0, |s| s.std),
         );
-        let mut text_blocks = layout::group_lines(lines);
+        // Game screens: texture read as text, letter-spaced words run
+        // together (see `ocr_cleanup`).
+        let rgba = img.to_rgba8();
+        let mut lines = lines.to_vec();
+        ocr_cleanup::drop_uncertain_on_picture(&rgba, &mut lines);
+        for line in &mut lines {
+            ocr_cleanup::restore_word_gaps(&rgba, line);
+        }
+        let mut text_blocks = layout::group_lines(&lines);
         let height = img.height() as f32;
         let (view_top, view_bottom) =
             visible.map_or((0.0, height), |v| (v.y as f32, v.y as f32 + v.h as f32));
@@ -789,7 +797,6 @@ impl Pipeline {
             };
         }
 
-        let rgba = img.to_rgba8();
         let erase_time = std::cell::Cell::new(Duration::ZERO);
         let mut blocks: Vec<LensBlock> = text_blocks
             .iter()
@@ -812,11 +819,15 @@ impl Pipeline {
                     false => layout::sample_row(&in_picture),
                 };
                 let colors = (b.bbox[2] > 0.0).then(|| layout::estimate_colors(&rgba, sample));
+                // Against the sampled row's own height: the font-size hint
+                // of a block may come from its neighbours (see
+                // `layout::group_lines`).
+                let row_height = match in_picture.lines.is_empty() {
+                    true => b.line_height,
+                    false => sample[3],
+                };
                 let bold = colors.is_some_and(|c| {
-                    layout::looks_bold(
-                        &b.text,
-                        layout::stroke_ratio(&rgba, sample, c, b.line_height),
-                    )
+                    layout::looks_bold(&b.text, layout::stroke_ratio(&rgba, sample, c, row_height))
                 });
                 let row_limits = colors
                     .map(|c| layout::row_limits(&rgba, b, c.background))
@@ -859,6 +870,7 @@ impl Pipeline {
                     lines: b.lines.clone(),
                     row_limits,
                     erase,
+                    size_group: b.size_group,
                 }
             })
             .collect();
@@ -1466,6 +1478,11 @@ pub struct LensBlock {
     /// instead of the one-colour box.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub erase: Option<erase::ErasePatch>,
+    /// Labels set in one font share an id (see
+    /// [`layout::TextBlock::size_group`]): the renderer draws their
+    /// translations in one size.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size_group: Option<u32>,
 }
 
 impl LensBlock {

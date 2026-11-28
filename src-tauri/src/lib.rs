@@ -35,6 +35,7 @@ pub mod media_audio;
 pub mod model_idle;
 pub mod models_dir;
 pub mod notices;
+pub mod ocr_cleanup;
 pub mod overlay;
 pub mod pipeline;
 #[cfg(test)]
