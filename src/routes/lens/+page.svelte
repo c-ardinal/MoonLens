@@ -40,7 +40,18 @@
     type LensDescriptor,
     type LensReadMode
   } from '$lib/ipc';
-  import { blockPaint, joinedText, languageLabel, languageName, maskClip, rgb } from '$lib/lens-overlay';
+  import {
+    blockPaint,
+    groupFontCaps,
+    joinedText,
+    languageLabel,
+    languageName,
+    maskClip,
+    rgb,
+    sameCaps,
+    sizeGroupKey,
+    type FittedSize
+  } from '$lib/lens-overlay';
   import {
     addSample,
     observed,
@@ -395,11 +406,23 @@
   /** Lines of each painted box as FlowText placed them, by box key. */
   const layouts = new Map<string, FlowResult>();
   let layoutsVersion = $state(0);
-  function placed(key: string, layout: FlowResult) {
+  /** Font size each box's translation fits at, with its label group. */
+  const fits = new Map<string, FittedSize>();
+  /** Size shared by the labels of one group, by box key. */
+  let fontCaps = $state.raw<Record<string, number>>({});
+  function placed(key: string, layout: FlowResult, fit: number, group: string | null) {
     layouts.set(key, layout);
+    fits.set(key, { group, fit });
     // Called from the box's own layout effect, which must not come to
     // depend on the counter.
     untrack(() => layoutsVersion++);
+    // A box's own cap changes while its layout effect runs: written
+    // after it, so the box lays out again (and reports the same fit).
+    if (group != null) queueMicrotask(applyFontCaps);
+  }
+  function applyFontCaps() {
+    const caps = Object.fromEntries(groupFontCaps(fits));
+    if (!sameCaps(caps, fontCaps)) fontCaps = caps;
   }
   $effect(() => {
     void layoutsVersion;
@@ -407,6 +430,11 @@
     // source text, so a long reading would keep every past layout.
     const keys = new Set(boxes.map((b) => b.rect.key));
     for (const key of layouts.keys()) if (!keys.has(key)) layouts.delete(key);
+    for (const key of fits.keys()) if (!keys.has(key)) fits.delete(key);
+    untrack(() => {
+      if (Object.keys(fontCaps).some((key) => !keys.has(key)))
+        fontCaps = Object.fromEntries(Object.entries(fontCaps).filter(([key]) => keys.has(key)));
+    });
     if (!stream.active || !bodyEl) return;
     const shown = showOriginal || peek || paused ? [] : boxes;
     const items = streamItems(shown, layouts, dpr, bodyEl.offsetTop);
@@ -817,7 +845,8 @@
               text={b.block.translation ?? ''}
               scale={dpr}
               grow={b.grow}
-              onlayout={(l) => placed(b.rect.key, l)}
+              fontCap={fontCaps[b.rect.key]}
+              onlayout={(l, fit) => placed(b.rect.key, l, fit, sizeGroupKey(b.block))}
               background={paint.background}
               outline={paint.outline}
             />

@@ -12,6 +12,7 @@
     grow = 0,
     background = 'transparent',
     outline = null,
+    fontCap = Infinity,
     onlayout
   }: {
     block: LensBlock;
@@ -26,8 +27,13 @@
     background?: string;
     /** Outline colour, for text written straight onto a picture. */
     outline?: string | null;
-    /** The lines as placed, on every new layout. */
-    onlayout?: (layout: FlowResult) => void;
+    /** Largest font (CSS px) to use: the size shared by a label group. */
+    fontCap?: number;
+    /**
+     * The lines as placed, on every new layout, and the font size the
+     * text fits at without `fontCap`.
+     */
+    onlayout?: (layout: FlowResult, fit: number) => void;
   } = $props();
 
   let host = $state<HTMLElement | null>(null);
@@ -60,17 +66,21 @@
     if (!ctx) return;
     // Measure at 100 px and scale: widths are linear in the font size.
     ctx.font = `${weight} 100px ${cs.fontFamily}`;
-    const placed = flowLayout(text, {
+    const options = {
       width,
       height,
       rows: rowsOf(block),
       align: block.align ?? 'left',
       maxFont: (block.line_height / scale) * 0.9,
       grow,
-      measure: (t) => ctx.measureText(t).width / 100
-    });
+      measure: (t: string) => ctx.measureText(t).width / 100
+    } as const;
+    const fit = flowLayout(text, options);
+
+    const placed =
+      fontCap < fit.fontSize ? flowLayout(text, { ...options, maxFont: fontCap }) : fit;
     layout = placed;
-    onlayout?.(placed);
+    onlayout?.(placed, fit.fontSize);
   });
 </script>
 

@@ -34,6 +34,7 @@ pub mod macos_permissions;
 pub mod media_audio;
 pub mod model_idle;
 pub mod notices;
+pub mod ocr_cleanup;
 pub mod overlay;
 pub mod pipeline;
 #[cfg(test)]

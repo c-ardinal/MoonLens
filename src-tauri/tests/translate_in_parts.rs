@@ -115,6 +115,7 @@ fn bundle(texts: &[String]) -> CaptureFlowResult {
                 lines: vec![],
                 row_limits: vec![],
                 erase: None,
+                size_group: None,
             })
             .collect(),
         image_size: Some([100, 100]),

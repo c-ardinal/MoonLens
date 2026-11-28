@@ -200,21 +200,25 @@ fn plan(img: &RgbaImage, t: &Target<'_>) -> Option<Plan> {
     let fg = text_colour(&inside, &band).unwrap_or(t.foreground.map(|c| c as i32));
     let dist2 = |a: [i32; 3], b: [i32; 3]| (0..3).map(|c| (a[c] - b[c]).pow(2)).sum::<i32>();
     let median = [channels[0].1, channels[1].1, channels[2].1];
-    let mut mask = vec![false; w * h];
+    // One mask per text colour found.
+    let mut inks: Vec<([i32; 3], Vec<bool>)> = Vec::new();
+    let mut taken = vec![false; w * h];
     let mut ink = fg;
     // Words in another colour (a highlighted term) are text as well:
     // look for further colours among the pixels not taken yet.
     for more in (0..MAX_INKS).rev() {
         let reach = ((dist2(ink, median) as f32).sqrt() * 0.5).clamp(36.0, 96.0);
         let reach2 = (reach * reach) as i32;
-        for (i, m) in mask.iter_mut().enumerate() {
-            *m |= in_text[i] && dist2(px(i), ink) <= reach2;
-        }
+        let own: Vec<bool> = (0..w * h)
+            .map(|i| in_text[i] && !taken[i] && dist2(px(i), ink) <= reach2)
+            .collect();
+        own.iter().zip(taken.iter_mut()).for_each(|(o, t)| *t |= *o);
+        inks.push((ink, own));
         if more == 0 {
             break;
         }
         let rest: Vec<[i32; 3]> = (0..w * h)
-            .filter(|&i| in_text[i] && !mask[i])
+            .filter(|&i| in_text[i] && !taken[i])
             .map(px)
             .collect();
         match text_colour(&rest, &band) {
@@ -223,10 +227,26 @@ fn plan(img: &RgbaImage, t: &Target<'_>) -> Option<Plan> {
         }
     }
     let text_px = in_text.iter().filter(|t| **t).count().max(1);
-    let cover = mask.iter().filter(|m| **m).count() as f32 / text_px as f32;
-    if !(0.005..=MAX_COVER).contains(&cover) {
+    let cover = |m: &[bool]| m.iter().filter(|m| **m).count() as f32 / text_px as f32;
+    let fits = |m: &[bool]| (0.005..=MAX_COVER).contains(&cover(m));
+    // A glow around the text shows as further colours that fill most of
+    // the rows: erase the text colour alone then (the halo pass below
+    // takes the glow nearest the text).
+    let mask = if fits(&taken) {
+        taken
+    } else if inks.len() > 1 && fits(&inks[0].1) {
+        inks.truncate(1);
+        inks[0].1.clone()
+    } else {
         return None;
-    }
+    };
+    // Outlined text: the colour found first may be the outline (it
+    // covers more pixels than the thin strokes inside it).
+    let outlined_fill = outline_fill(&inks, w);
+    let (fg, outlined) = match outlined_fill {
+        Some(fill) => (fill, true),
+        None => (fg, false),
+    };
     // Anti-aliased edges and a thin outline of the source text.
     let grow = (t.line_height * 0.08).round().clamp(1.0, 4.0) as usize;
     let mut near = mask.clone();
@@ -249,11 +269,11 @@ fn plan(img: &RgbaImage, t: &Target<'_>) -> Option<Plan> {
         let mut sorted = open.clone();
         sorted.sort_unstable();
         let typical = sorted[sorted.len() / 2];
-        // Away from the text colour: a shadow under light text is dark.
-        let side = -(luma(&fg) - typical).signum();
+        // A shadow under light text is darker than the background, a
+        // glow around it lighter: either counts.
         let off = |v: &[i32]| {
             v.iter()
-                .filter(|l| (**l - typical) * side >= HALO_CONTRAST)
+                .filter(|l| (**l - typical).abs() >= HALO_CONTRAST)
                 .count() as f32
                 / v.len() as f32
         };
@@ -266,9 +286,52 @@ fn plan(img: &RgbaImage, t: &Target<'_>) -> Option<Plan> {
     Some(Plan {
         area,
         mask,
-        outline,
+        outline: outline || outlined,
         foreground: fg.map(|c| c as u8),
     })
+}
+
+/// The fill colour of outlined text, when the first two of `inks` are
+/// an outline and the fill inside it: runs of the second colour along a
+/// pixel row have the first colour on both sides (within the
+/// anti-aliasing between them). A drop shadow touches the text on one
+/// side only, a word in another colour not at all.
+fn outline_fill(inks: &[([i32; 3], Vec<bool>)], w: usize) -> Option<[i32; 3]> {
+    let [(outer, outer_mask), (inner, inner_mask), ..] = inks else {
+        return None;
+    };
+    let lum = |p: &[i32; 3]| (299 * p[0] + 587 * p[1] + 114 * p[2]) / 1000;
+    if (lum(outer) - lum(inner)).abs() < 80 || w == 0 {
+        return None;
+    }
+    let n_outer = outer_mask.iter().filter(|m| **m).count();
+    let n_inner = inner_mask.iter().filter(|m| **m).count();
+    if n_inner * 6 < n_outer {
+        return None;
+    }
+    // Outer colour within 3 px of a run end, on the same pixel row.
+    let outer_near = |row: usize, xs: &mut dyn Iterator<Item = usize>| {
+        xs.take(3).any(|x| outer_mask[row * w + x])
+    };
+    let (mut runs, mut enclosed) = (0usize, 0usize);
+    for row in 0..inner_mask.len() / w {
+        let mut x = 0;
+        while x < w {
+            if !inner_mask[row * w + x] {
+                x += 1;
+                continue;
+            }
+            let start = x;
+            while x < w && inner_mask[row * w + x] {
+                x += 1;
+            }
+            runs += 1;
+            let left = outer_near(row, &mut (0..start).rev());
+            let right = outer_near(row, &mut (x..w));
+            enclosed += (left && right) as usize;
+        }
+    }
+    (runs >= 20 && enclosed * 10 >= runs * 6).then_some(*inner)
 }
 
 /// The colour of the text: the one that is frequent inside the rows
@@ -643,6 +706,51 @@ mod tests {
                 assert_eq!(px[3], 255, "shadow pixel {ix},{iy} left as is");
             }
         }
+    }
+
+    #[test]
+    fn outlined_text_keeps_its_fill_colour_and_asks_for_an_outline() {
+        // White bars ringed by 2 px of black (game subtitles), on a
+        // gentle gradient: the black ring has more pixels than the white
+        // fill, which made the translation black.
+        let img = RgbaImage::from_fn(W, H, |x, y| {
+            let ring = (20..220).contains(&x) && (20..40).contains(&y) && x % 12 < 7;
+            let fill =
+                (22..218).contains(&x) && (22..38).contains(&y) && (2..5).contains(&(x % 12));
+            let [r, g, b] = if fill {
+                [255, 255, 255]
+            } else if ring {
+                [0, 0, 0]
+            } else {
+                [100 + (x / 8) as u8, 60, 110]
+            };
+            Rgba([r, g, b, 255])
+        });
+        let rows = [ROW];
+        let p = patch(&img, &target(&rows)).expect("patch");
+        assert_eq!(p.foreground, [255, 255, 255]);
+        assert!(p.outline);
+    }
+
+    #[test]
+    fn glowing_text_is_still_erased() {
+        // White bars with an orange glow filling the rest of the row: the
+        // glow colours used to count as text and cover too much of it.
+        let img = RgbaImage::from_fn(W, H, |x, y| {
+            let bar = (22..218).contains(&x) && (22..38).contains(&y) && x % 12 < 3;
+            let glow = (18..222).contains(&x) && (18..42).contains(&y);
+            let [r, g, b] = if bar {
+                [255, 250, 220]
+            } else if glow {
+                [255 - (x % 12) as u8 * 6, 150, 40]
+            } else {
+                gradient(x, y)
+            };
+            Rgba([r, g, b, 255])
+        });
+        let rows = [ROW];
+        let p = patch(&img, &target(&rows)).expect("patch");
+        assert_eq!(p.foreground, [255, 250, 220]);
     }
 
     #[test]

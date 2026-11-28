@@ -22,7 +22,18 @@
     type CaptureFlowResult,
     type LensBlock
   } from '$lib/ipc';
-  import { LANGUAGES, applyStreaming, blockCssRect, blockPaint, growRoom, joinedText } from '$lib/lens-overlay';
+  import {
+    LANGUAGES,
+    applyStreaming,
+    blockCssRect,
+    blockPaint,
+    groupFontCaps,
+    growRoom,
+    joinedText,
+    sameCaps,
+    sizeGroupKey,
+    type FittedSize
+  } from '$lib/lens-overlay';
   import FlowText from '$lib/components/FlowText.svelte';
   import { scanlineHole } from '$lib/pixel/scanline';
   import { parseError, type UiError } from '$lib/errors';
@@ -63,6 +74,28 @@
   /** Image px per CSS px of the shown image. */
   let scale = $state(1);
   let blocks = $state<LensBlock[]>([]);
+  /** Fitted font size of each drawn translation and the size shared by its label group, by block. */
+  const fits = new Map<string, FittedSize>();
+  let fontCaps = $state.raw<Record<string, number>>({});
+  const blockKey = (b: LensBlock, i: number) => `${i}:${b.source}`;
+  function placed(key: string, fit: number, group: string | null) {
+    fits.set(key, { group, fit });
+    // Written after the layout effect that reported it, so the box
+    // lays out again with its cap.
+    if (group != null)
+      queueMicrotask(() => {
+        const caps = Object.fromEntries(groupFontCaps(fits));
+    if (!sameCaps(caps, fontCaps)) fontCaps = caps;
+      });
+  }
+  $effect(() => {
+    const keys = new Set(blocks.map(blockKey));
+    for (const key of fits.keys()) if (!keys.has(key)) fits.delete(key);
+    untrack(() => {
+      if (Object.keys(fontCaps).some((key) => !keys.has(key)))
+        fontCaps = Object.fromEntries(Object.entries(fontCaps).filter(([key]) => keys.has(key)));
+    });
+  });
   let result = $state<CaptureFlowResult | null>(null);
   let busy = $state(false);
   // 推論中はメインウィンドウの演出を停止
@@ -323,6 +356,8 @@
                       text={b.translation}
                       {scale}
                       grow={growRoom(blocks, i, crop.w) / scale}
+                      fontCap={fontCaps[blockKey(b, i)]}
+                      onlayout={(_, fit) => placed(blockKey(b, i), fit, sizeGroupKey(b))}
                       background={paint.background}
                       outline={paint.outline}
                     />
