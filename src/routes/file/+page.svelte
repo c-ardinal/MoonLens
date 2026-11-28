@@ -42,25 +42,43 @@
   let opened = 0;
   const unlisteners: (() => void)[] = [];
 
-  function showImage(bytes: Uint8Array, name: string) {
+  /** 画像を表示。表示の可否を返却（不可の場合は理由を通知）。 */
+  function showImage(bytes: Uint8Array, name: string): boolean {
     if (bytes.byteLength > MAX_IMAGE_BYTES) {
       error = { code: 'error', message: t('common:image_too_large_limit_40_mb'), fix: null };
-      return;
+      return false;
     }
     image = { id: ++opened, bytes, name };
     view = 'image';
+    return true;
   }
 
-  /** 一覧の画像を表示。失敗時は表示中の画面を維持し、理由を通知。 */
-  async function showImageAt(index: number) {
+  /** 一覧の画像を表示。失敗時は表示中の画面を維持し、理由を通知。表示の可否を返却。 */
+  async function showImageAt(index: number): Promise<boolean> {
     const path = images[index];
-    if (!path) return;
-    imageAt = index;
+    if (!path) return false;
     error = null;
     try {
-      showImage(new Uint8Array(await readImageFile(path)), baseName(path));
+      if (!showImage(new Uint8Array(await readImageFile(path)), baseName(path))) return false;
+      imageAt = index;
+      return true;
     } catch (e) {
       error = parseError(e);
+      return false;
+    }
+  }
+
+  /**
+   * 前後の画像へ移動。読込不可の画像は理由を通知し、次の画像を表示（残りの画像への到達を維持）。
+   */
+  async function stepImage(dir: 1 | -1) {
+    let skipped: UiError | null = null;
+    for (let i = imageAt + dir; i >= 0 && i < images.length; i += dir) {
+      if (await showImageAt(i)) {
+        error = skipped;
+        return;
+      }
+      skipped ??= error;
     }
   }
 
@@ -91,7 +109,8 @@
     if (imagePaths.length > 0) {
       const failure = error;
       images = imagePaths;
-      await showImageAt(0);
+      imageAt = -1;
+      await stepImage(1);
       // 字幕生成側の失敗を画像の表示後も通知
       error ??= failure;
     }
@@ -202,7 +221,7 @@
             title={t('file:previous_image')}
             aria-label={t('file:previous_image')}
             disabled={imageAt === 0}
-            onclick={() => showImageAt(imageAt - 1)}
+            onclick={() => stepImage(-1)}
           >
             <ChevronLeft class="h-3.5 w-3.5" />
           </button>
@@ -212,7 +231,7 @@
             title={t('file:next_image')}
             aria-label={t('file:next_image')}
             disabled={imageAt >= images.length - 1}
-            onclick={() => showImageAt(imageAt + 1)}
+            onclick={() => stepImage(1)}
           >
             <ChevronRight class="h-3.5 w-3.5" />
           </button>
