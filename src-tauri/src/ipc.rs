@@ -991,6 +991,9 @@ pub async fn pick_and_install_plugin(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<Option<String>, String> {
+    if !state.plugins.is_available() {
+        return Err("plugins are not available in this build".into());
+    }
     use tauri_plugin_dialog::DialogExt;
     let dialog = app.dialog().clone();
     let chosen = tokio::task::spawn_blocking(move || {
@@ -1017,6 +1020,9 @@ pub async fn install_plugin_from_path(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<String, String> {
+    if !state.plugins.is_available() {
+        return Err("plugins are not available in this build".into());
+    }
     let dest = app
         .path()
         .app_data_dir()

@@ -14,6 +14,7 @@ import {
   SECTIONS,
   setPath
 } from './settings-meta';
+import { EXTENSIONS_ENABLED } from './extensions';
 
 /** `section.key` pairs declared in the embedded default config. */
 function defaultTomlPaths(): Set<string> {
@@ -49,6 +50,13 @@ describe('settings-meta', () => {
     const paths = allFields().map((f) => f.path);
     expect(new Set(paths).size).toBe(paths.length);
     expect(new Set(SECTIONS.map((s) => s.id)).size).toBe(SECTIONS.length);
+  });
+
+  it('hides the extensions section and group while extensions are off', () => {
+    expect(EXTENSIONS_ENABLED).toBe(false);
+    expect(SECTIONS.some((s) => s.id === 'plugins')).toBe(false);
+    expect(GROUPS.some((g) => g.id === 'plugins' || g.sections.includes('plugins'))).toBe(false);
+    expect(GROUPS.every((g) => g.sections.length > 0)).toBe(true);
   });
 
   it('puts every section in exactly one group', () => {
