@@ -202,6 +202,10 @@ export const ocrScriptFile = (id: string) => `ppocrv5-rec-${id}.onnx`;
 export const onSettingsChanged = (handler: (s: Settings) => void): Promise<UnlistenFn> =>
   listen<Settings>('moonlens://settings-changed', (e) => handler(e.payload));
 
+/** 履歴の追加・変更・削除（全ウィンドウ・全経路）。 */
+export const onHistoryChanged = (handler: () => void): Promise<UnlistenFn> =>
+  listen('moonlens://history-changed', () => handler());
+
 /** A GGUF model the built-in translation engine can run. */
 export interface LlmModel {
   id: string;
@@ -413,7 +417,13 @@ export type AudioApps = {
 };
 
 /** 音声翻訳ウィンドウ 1 枚の音源と稼働状態。 */
-export type SubtitleSession = { source: AudioSource; device: string; running: boolean };
+/** `target_language`：ウィンドウ単位の翻訳先（null：設定値）。 */
+export type SubtitleSession = {
+  source: AudioSource;
+  device: string;
+  running: boolean;
+  target_language?: string | null;
+};
 
 export type SubtitleEvent =
   | { kind: 'started'; device: string; source: AudioSource }
@@ -467,6 +477,9 @@ export const setSubtitleSource = (source: AudioSource) =>
   safeInvoke<void>('set_subtitle_source', { source });
 export const subtitleSession = () =>
   safeInvoke<SubtitleSession | null>('subtitle_session', undefined, null);
+/** 呼出元の音声翻訳ウィンドウの翻訳先（次の認識結果から適用）。null：設定値。 */
+export const setSubtitleLanguage = (targetLanguage: string | null) =>
+  safeInvoke<void>('set_subtitle_language', { targetLanguage });
 /** 呼出元の音声翻訳ウィンドウのマウス処理：操作モード、本体を覆うメニュー等の有無。 */
 export const setSubtitleMouse = (operate: boolean, interactive: boolean) =>
   safeInvoke<void>('set_subtitle_mouse', { operate, interactive });
@@ -722,12 +735,12 @@ export const exportSubtitleRecord = (
   content: SubtitleExportContent
 ) => safeInvoke<string | null>('export_subtitle_record', { id, format, content }, null);
 
-/** ファイル翻訳の対象ファイル（画像・動画・音声）を選択。取消は null。 */
-export const pickInputFile = () => safeInvoke<string | null>('pick_input_file', undefined, null);
+/** ファイル翻訳の対象ファイル（画像・動画・音声）を選択（複数可）。取消は空。 */
+export const pickInputFiles = () => safeInvoke<string[]>('pick_input_files', undefined, []);
 
-/** ファイルの字幕生成を開始。進行は `onFileSubtitle` で受信。 */
-export const startFileSubtitle = (path: string) =>
-  safeInvoke<import('./file-subtitle').FileSubtitleStatus>('start_file_subtitle', { path });
+/** ファイルの字幕生成を開始（複数は順次、生成中は待機列へ追加）。進行は `onFileSubtitle` で受信。 */
+export const startFileSubtitle = (paths: string[]) =>
+  safeInvoke<import('./file-subtitle').FileSubtitleStatus>('start_file_subtitle', { paths });
 
 export const cancelFileSubtitle = () =>
   safeInvoke<import('./file-subtitle').FileSubtitleStatus>('cancel_file_subtitle');
@@ -849,11 +862,34 @@ export interface DataLocations {
   config_dir: string;
   data_dir: string;
   models_dir: string;
+  /** 利用者指定の保存先（storage.models_dir）。 */
+  models_dir_custom: boolean;
   log_dir: string;
   models_bytes: number;
   data_bytes: number;
 }
 export const dataLocations = () => safeInvoke<DataLocations>('data_locations');
+
+/** モデル保存先の変更可否（`path` が空文字列：既定の保存先）。 */
+export interface ModelsDirCheck {
+  path: string;
+  /** 移動時の複製量（バイト）。 */
+  move_bytes: number;
+  /** 現在の保存先に移動対象のファイルが存在。 */
+  has_models: boolean;
+  /** 変更不可の理由。 */
+  problem: string | null;
+  /** 移動不可の理由（移動せず変更は可能）。 */
+  move_problem: string | null;
+}
+/** フォルダー選択ダイアログ。取消は null。 */
+export const pickModelsDir = () => safeInvoke<string | null>('pick_models_dir', undefined, null);
+export const checkModelsDir = (path: string) => safeInvoke<ModelsDirCheck>('check_models_dir', { path });
+/** 保存先の変更。戻り値：削除未了の旧ファイル数（次回起動時に削除）。 */
+export const changeModelsDir = (path: string, moveModels: boolean) =>
+  safeInvoke<number>('change_models_dir', { path, moveModels });
+export const onModelsMoveProgress = (handler: (p: { copied: number; total: number }) => void): Promise<UnlistenFn> =>
+  listen<{ copied: number; total: number }>('moonlens://models-move-progress', (e) => handler(e.payload));
 
 /** A model file no catalog entry owns (left by an earlier version). */
 export interface OrphanFile {

@@ -5,6 +5,7 @@
 //! regressions.
 
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 use crate::tr;
 use anyhow::{Context, Result};
@@ -16,6 +17,10 @@ use tauri::{AppHandle, Manager};
 pub struct Storage {
     db: Mutex<Connection>,
     pub data_dir: PathBuf,
+    /// Called after every write that changes the history list, with no
+    /// lock held. The app forwards it to the windows, so an open history
+    /// page follows new and removed rows without a reload button.
+    on_change: OnceLock<Box<dyn Fn() + Send + Sync>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -114,6 +119,7 @@ impl Storage {
         Ok(Self {
             db: Mutex::new(db),
             data_dir: data_dir.as_ref().to_path_buf(),
+            on_change: OnceLock::new(),
         })
     }
 
@@ -126,7 +132,29 @@ impl Storage {
         Ok(Self {
             db: Mutex::new(db),
             data_dir: PathBuf::new(),
+            on_change: OnceLock::new(),
         })
+    }
+
+    /// Register the change listener (see `on_change`). Only the first
+    /// registration takes effect.
+    pub fn set_on_change(&self, f: impl Fn() + Send + Sync + 'static) {
+        let _ = self.on_change.set(Box::new(f));
+    }
+
+    /// Run a write under the lock, then tell the listener (lock released).
+    fn write<T>(&self, f: impl FnOnce(&mut Connection) -> Result<T>) -> Result<T> {
+        let out = f(&mut self.db.lock());
+        if out.is_ok() {
+            self.changed();
+        }
+        out
+    }
+
+    fn changed(&self) {
+        if let Some(f) = self.on_change.get() {
+            f();
+        }
     }
 
     /// Schema version this build writes (`PRAGMA user_version`).
@@ -203,22 +231,23 @@ impl Storage {
         image_path: Option<&str>,
     ) -> Result<i64> {
         let now = now_seconds();
-        let db = self.db.lock();
-        db.execute(
-            "INSERT INTO history
+        self.write(|db| {
+            db.execute(
+                "INSERT INTO history
               (created_at, kind, source_text, result_text, provider, via_cloud, image_path)
               VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-            rusqlite::params![
-                now,
-                kind,
-                source_text,
-                result_text,
-                provider,
-                via_cloud as i32,
-                image_path
-            ],
-        )?;
-        Ok(db.last_insert_rowid())
+                rusqlite::params![
+                    now,
+                    kind,
+                    source_text,
+                    result_text,
+                    provider,
+                    via_cloud as i32,
+                    image_path
+                ],
+            )?;
+            Ok(db.last_insert_rowid())
+        })
     }
 
     pub fn recent(&self, limit: usize) -> Result<Vec<HistoryEntry>> {
@@ -284,10 +313,11 @@ impl Storage {
     }
 
     pub fn prune_older_than(&self, epoch_seconds: i64) -> Result<usize> {
-        let db = self.db.lock();
-        let n = db.execute("DELETE FROM history WHERE created_at < ?1", [epoch_seconds])?;
-        Self::purge_subtitle_orphans(&db)?;
-        Ok(n)
+        self.write(|db| {
+            let n = db.execute("DELETE FROM history WHERE created_at < ?1", [epoch_seconds])?;
+            Self::purge_subtitle_orphans(db)?;
+            Ok(n)
+        })
     }
 
     /// Delete a single entry by primary key. Returns the number of rows
@@ -297,15 +327,16 @@ impl Storage {
         if max_entries == 0 {
             return Ok(0);
         }
-        let db = self.db.lock();
-        let n = db.execute(
-            "DELETE FROM history WHERE id NOT IN (
+        self.write(|db| {
+            let n = db.execute(
+                "DELETE FROM history WHERE id NOT IN (
                SELECT id FROM history ORDER BY created_at DESC, id DESC LIMIT ?1
              )",
-            [max_entries as i64],
-        )?;
-        Self::purge_subtitle_orphans(&db)?;
-        Ok(n)
+                [max_entries as i64],
+            )?;
+            Self::purge_subtitle_orphans(db)?;
+            Ok(n)
+        })
     }
 
     /// Apply the history retention settings: drop rows older than
@@ -330,11 +361,12 @@ impl Storage {
     /// and delete share one lock, so a run still recording cannot add a
     /// line in between that an undo would then lose.
     pub fn delete_keeping_record(&self, id: i64) -> Result<(usize, Option<SubtitleRecord>)> {
-        let db = self.db.lock();
-        let record = read_record(&db, id)?;
-        let n = db.execute("DELETE FROM history WHERE id = ?1", [id])?;
-        Self::purge_subtitle_orphans(&db)?;
-        Ok((n, record))
+        self.write(|db| {
+            let record = read_record(db, id)?;
+            let n = db.execute("DELETE FROM history WHERE id = ?1", [id])?;
+            Self::purge_subtitle_orphans(db)?;
+            Ok((n, record))
+        })
     }
 
     /// Put a deleted row back under its original id and timestamp (undo
@@ -351,51 +383,52 @@ impl Storage {
         entry: &HistoryEntry,
         record: Option<&SubtitleRecord>,
     ) -> Result<usize> {
-        let mut db = self.db.lock();
-        let tx = db.transaction()?;
-        let n = tx.execute(
-            "INSERT OR IGNORE INTO history
+        self.write(|db| {
+            let tx = db.transaction()?;
+            let n = tx.execute(
+                "INSERT OR IGNORE INTO history
               (id, created_at, kind, source_text, result_text, provider, via_cloud, image_path)
               VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-            rusqlite::params![
-                entry.id,
-                entry.created_at,
-                entry.kind,
-                entry.source_text,
-                entry.result_text,
-                entry.provider,
-                entry.via_cloud as i32,
-                entry.image_path
-            ],
-        )?;
-        if n > 0 {
-            if let Some(r) = record {
-                tx.execute(
-                    "INSERT OR REPLACE INTO subtitle_session
+                rusqlite::params![
+                    entry.id,
+                    entry.created_at,
+                    entry.kind,
+                    entry.source_text,
+                    entry.result_text,
+                    entry.provider,
+                    entry.via_cloud as i32,
+                    entry.image_path
+                ],
+            )?;
+            if n > 0 {
+                if let Some(r) = record {
+                    tx.execute(
+                        "INSERT OR REPLACE INTO subtitle_session
                       (history_id, source, source_language, target_language, revision,
                        conversation)
                       VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-                    rusqlite::params![
-                        entry.id,
-                        r.source,
-                        r.source_language,
-                        r.target_language,
-                        r.revision,
-                        r.conversation
-                    ],
-                )?;
-                write_lines(&tx, entry.id, &r.lines)?;
-                // `entry` may be older than the record (lines recorded
-                // after the list was loaded): the lines decide the texts.
-                rebuild_texts(&tx, entry.id)?;
-                tx.execute(
-                    "UPDATE subtitle_session SET revision = ?2 WHERE history_id = ?1",
-                    rusqlite::params![entry.id, r.revision],
-                )?;
+                        rusqlite::params![
+                            entry.id,
+                            r.source,
+                            r.source_language,
+                            r.target_language,
+                            r.revision,
+                            r.conversation
+                        ],
+                    )?;
+                    write_lines(&tx, entry.id, &r.lines)?;
+                    // `entry` may be older than the record (lines recorded
+                    // after the list was loaded): the lines decide the texts.
+                    rebuild_texts(&tx, entry.id)?;
+                    tx.execute(
+                        "UPDATE subtitle_session SET revision = ?2 WHERE history_id = ?1",
+                        rusqlite::params![entry.id, r.revision],
+                    )?;
+                }
             }
-        }
-        tx.commit()?;
-        Ok(n)
+            tx.commit()?;
+            Ok(n)
+        })
     }
 
     /// The history row with this id.
@@ -443,23 +476,24 @@ impl Storage {
         target_language: &str,
         conversation: bool,
     ) -> Result<i64> {
-        let mut db = self.db.lock();
-        let tx = db.transaction()?;
-        tx.execute(
-            "INSERT INTO history
+        self.write(|db| {
+            let tx = db.transaction()?;
+            tx.execute(
+                "INSERT INTO history
               (created_at, kind, source_text, result_text, provider, via_cloud, image_path)
               VALUES (?1, ?2, '', '', NULL, 0, NULL)",
-            rusqlite::params![now_seconds(), crate::pipeline::history_kind::SUBTITLE],
-        )?;
-        let id = tx.last_insert_rowid();
-        tx.execute(
-            "INSERT INTO subtitle_session
+                rusqlite::params![now_seconds(), crate::pipeline::history_kind::SUBTITLE],
+            )?;
+            let id = tx.last_insert_rowid();
+            tx.execute(
+                "INSERT INTO subtitle_session
               (history_id, source, source_language, target_language, conversation)
               VALUES (?1, ?2, ?3, ?4, ?5)",
-            rusqlite::params![id, source, source_language, target_language, conversation],
-        )?;
-        tx.commit()?;
-        Ok(id)
+                rusqlite::params![id, source, source_language, target_language, conversation],
+            )?;
+            tx.commit()?;
+            Ok(id)
+        })
     }
 
     /// Append a line after the last one and extend the row's texts.
@@ -472,25 +506,26 @@ impl Storage {
         original: &str,
         translated: &str,
     ) -> Result<SubtitleLine> {
-        let mut db = self.db.lock();
-        let tx = db.transaction()?;
-        require_session(&tx, id)?;
-        let seq: i64 = tx.query_row(
-            "SELECT COALESCE(MAX(seq) + 1, 0) FROM subtitle_line WHERE history_id = ?1",
-            [id],
-            |r| r.get(0),
-        )?;
-        let line = SubtitleLine {
-            seq,
-            start_ms,
-            end_ms,
-            original: original.to_string(),
-            translated: translated.to_string(),
-        };
-        insert_line(&tx, id, &line)?;
-        rebuild_texts(&tx, id)?;
-        tx.commit()?;
-        Ok(line)
+        self.write(|db| {
+            let tx = db.transaction()?;
+            require_session(&tx, id)?;
+            let seq: i64 = tx.query_row(
+                "SELECT COALESCE(MAX(seq) + 1, 0) FROM subtitle_line WHERE history_id = ?1",
+                [id],
+                |r| r.get(0),
+            )?;
+            let line = SubtitleLine {
+                seq,
+                start_ms,
+                end_ms,
+                original: original.to_string(),
+                translated: translated.to_string(),
+            };
+            insert_line(&tx, id, &line)?;
+            rebuild_texts(&tx, id)?;
+            tx.commit()?;
+            Ok(line)
+        })
     }
 
     /// Replace the lines `first_seq..=last_seq` (consecutive) by one line
@@ -509,44 +544,45 @@ impl Storage {
         texts: &[(&str, &str)],
         expected_len: usize,
     ) -> Result<()> {
-        let mut db = self.db.lock();
-        let tx = db.transaction()?;
-        require_session(&tx, id)?;
-        let lines = read_lines(&tx, id)?;
-        if lines.len() != expected_len {
-            anyhow::bail!(
-                "subtitle record {id} has {} lines, not {expected_len}",
-                lines.len()
-            );
-        }
-        let (inside, outside): (Vec<_>, Vec<_>) = lines
-            .into_iter()
-            .partition(|l| (first_seq..=last_seq).contains(&l.seq));
-        let (Some(first), Some(last)) = (inside.first(), inside.last()) else {
-            anyhow::bail!("no subtitle lines in {first_seq}..={last_seq}");
-        };
-        let (start, span) = (first.start_ms, last.end_ms - first.start_ms);
-        let weight = |t: &(&str, &str)| t.0.chars().count().max(1) as i64;
-        let total: i64 = texts.iter().map(weight).sum();
-        let mut out = outside;
-        let mut before = 0;
-        for text in texts {
-            let from = start + span * before / total;
-            before += weight(text);
-            out.push(SubtitleLine {
-                seq: first.seq,
-                start_ms: from,
-                end_ms: start + span * before / total,
-                original: text.0.to_string(),
-                translated: text.1.to_string(),
-            });
-        }
-        // Stable: the new lines stay in their order at the first seq.
-        out.sort_by_key(|l| l.seq);
-        write_lines(&tx, id, &out)?;
-        rebuild_texts(&tx, id)?;
-        tx.commit()?;
-        Ok(())
+        self.write(|db| {
+            let tx = db.transaction()?;
+            require_session(&tx, id)?;
+            let lines = read_lines(&tx, id)?;
+            if lines.len() != expected_len {
+                anyhow::bail!(
+                    "subtitle record {id} has {} lines, not {expected_len}",
+                    lines.len()
+                );
+            }
+            let (inside, outside): (Vec<_>, Vec<_>) = lines
+                .into_iter()
+                .partition(|l| (first_seq..=last_seq).contains(&l.seq));
+            let (Some(first), Some(last)) = (inside.first(), inside.last()) else {
+                anyhow::bail!("no subtitle lines in {first_seq}..={last_seq}");
+            };
+            let (start, span) = (first.start_ms, last.end_ms - first.start_ms);
+            let weight = |t: &(&str, &str)| t.0.chars().count().max(1) as i64;
+            let total: i64 = texts.iter().map(weight).sum();
+            let mut out = outside;
+            let mut before = 0;
+            for text in texts {
+                let from = start + span * before / total;
+                before += weight(text);
+                out.push(SubtitleLine {
+                    seq: first.seq,
+                    start_ms: from,
+                    end_ms: start + span * before / total,
+                    original: text.0.to_string(),
+                    translated: text.1.to_string(),
+                });
+            }
+            // Stable: the new lines stay in their order at the first seq.
+            out.sort_by_key(|l| l.seq);
+            write_lines(&tx, id, &out)?;
+            rebuild_texts(&tx, id)?;
+            tx.commit()?;
+            Ok(())
+        })
     }
 
     /// Replace every line of the record, numbering them from 0 in the
@@ -561,19 +597,20 @@ impl Storage {
         revision: i64,
         lines: &[SubtitleLine],
     ) -> Result<i64> {
-        let mut db = self.db.lock();
-        let tx = db.transaction()?;
-        require_session(&tx, id)?;
-        if revision_of(&tx, id)? != revision {
-            anyhow::bail!(crate::tr!(
-                "storage:the_subtitle_record_changed_still_recording"
-            ));
-        }
-        write_lines(&tx, id, lines)?;
-        rebuild_texts(&tx, id)?;
-        let next = revision_of(&tx, id)?;
-        tx.commit()?;
-        Ok(next)
+        self.write(|db| {
+            let tx = db.transaction()?;
+            require_session(&tx, id)?;
+            if revision_of(&tx, id)? != revision {
+                anyhow::bail!(crate::tr!(
+                    "storage:the_subtitle_record_changed_still_recording"
+                ));
+            }
+            write_lines(&tx, id, lines)?;
+            rebuild_texts(&tx, id)?;
+            let next = revision_of(&tx, id)?;
+            tx.commit()?;
+            Ok(next)
+        })
     }
 
     /// The subtitle record of a history row, `None` when it has none.
@@ -593,10 +630,11 @@ impl Storage {
 
     /// Drop every history row. Returns the number of rows removed.
     pub fn clear_all(&self) -> Result<usize> {
-        let db = self.db.lock();
-        let n = db.execute("DELETE FROM history", [])?;
-        Self::purge_subtitle_orphans(&db)?;
-        Ok(n)
+        self.write(|db| {
+            let n = db.execute("DELETE FROM history", [])?;
+            Self::purge_subtitle_orphans(db)?;
+            Ok(n)
+        })
     }
 }
 
@@ -743,6 +781,34 @@ fn now_seconds() -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Arc;
+
+    #[test]
+    fn every_write_tells_the_listener_and_reads_do_not() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let s = Storage::open_in_memory().unwrap();
+        let count = Arc::new(AtomicUsize::new(0));
+        let c = count.clone();
+        s.set_on_change(move || {
+            c.fetch_add(1, Ordering::SeqCst);
+        });
+        let id = s
+            .append("text", Some("a"), Some("b"), None, false, None)
+            .unwrap();
+        assert_eq!(count.load(Ordering::SeqCst), 1);
+        s.recent(10).unwrap();
+        s.search("a", 10).unwrap();
+        s.entry(id).unwrap();
+        assert_eq!(count.load(Ordering::SeqCst), 1);
+        let rec = s.begin_subtitle_record("mic", "en", "ja").unwrap();
+        s.append_subtitle_line(rec, 0, 10, "hi", "やあ").unwrap();
+        let (_, _) = s.delete_keeping_record(id).unwrap();
+        s.clear_all().unwrap();
+        assert_eq!(count.load(Ordering::SeqCst), 5);
+        // A failed write changes nothing and stays silent.
+        assert!(s.append_subtitle_line(9999, 0, 1, "x", "y").is_err());
+        assert_eq!(count.load(Ordering::SeqCst), 5);
+    }
 
     #[test]
     fn round_trip_append_then_recent() {

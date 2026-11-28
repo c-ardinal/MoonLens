@@ -1,0 +1,1 @@
+- License links in model descriptions, the license consent dialog and extension update links now open in the default browser (clicking them did nothing before).

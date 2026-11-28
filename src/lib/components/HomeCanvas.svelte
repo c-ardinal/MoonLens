@@ -77,10 +77,11 @@
     if (!top || top.w !== w || top.h !== h || top.ss !== ss || low?.w !== w) {
       top = new Pix(canvas, w, h, ss);
       low = new Pix(under, w, h);
-      for (const c of [canvas, under]) {
-        c.style.width = `${w * dot}px`;
-        c.style.height = `${h * dot}px`;
-      }
+    }
+    // 表示寸法はドット寸法の変化時も更新（論理寸法が同一のまま倍率のみ変化する場合を含む）
+    for (const c of [canvas, under]) {
+      c.style.width = `${w * dot}px`;
+      c.style.height = `${h * dot}px`;
     }
     top.textScale = textScale.zoom;
   }

@@ -108,3 +108,30 @@ fn enabled_flag_is_per_plugin_and_persists_across_rescan() {
         .collect();
     assert_eq!(enabled, vec!["a".to_string()]);
 }
+
+#[test]
+fn unavailable_registry_loads_nothing_even_when_settings_enable_a_plugin() {
+    let tmp = tempfile::tempdir().unwrap();
+    let plugins_dir = tmp.path().join("plugins");
+    fs::create_dir_all(&plugins_dir).unwrap();
+    write_plugin(&plugins_dir, "on", "sidecar");
+
+    let settings = Arc::new(SettingsStore::load_from(tmp.path().join("config.toml")).unwrap());
+    // An earlier session turned the plugin on.
+    {
+        let enabler = PluginRegistry::load_from(plugins_dir.clone(), settings.clone()).unwrap();
+        enabler.set_enabled("on", true).unwrap();
+    }
+    assert_eq!(settings.snapshot().plugins.enabled.get("on"), Some(&true));
+
+    let registry = PluginRegistry::unavailable(plugins_dir, settings.clone());
+    assert!(!registry.is_available());
+    assert!(registry.list().is_empty());
+    assert!(registry.manifests().is_empty());
+    assert!(registry.providers().is_empty());
+    registry.rescan().unwrap();
+    assert!(registry.list().is_empty());
+    assert!(registry.set_enabled("on", true).is_err());
+    // The saved choice stays for when plugins come back.
+    assert_eq!(settings.snapshot().plugins.enabled.get("on"), Some(&true));
+}

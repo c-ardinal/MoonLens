@@ -11,6 +11,7 @@
     onSettingsChanged
   } from '$lib/ipc';
   import { applyAppearance } from '$lib/appearance';
+  import { applyWindowText } from '$lib/window-text.svelte';
   import { applyLocale } from '$lib/i18n';
   import '$lib/i18n/reactive.svelte';
   import { applyPixelSkin } from '$lib/pixel/skin';
@@ -21,6 +22,7 @@
   import CommandPalette from '$lib/components/CommandPalette.svelte';
   import Toaster from '$lib/components/Toaster.svelte';
   import ContextMenu from '$lib/components/ContextMenu.svelte';
+  import { watchFileDrop } from '$lib/file-drop.svelte';
 
   let { children } = $props();
   const unlisteners: (() => void)[] = [];
@@ -50,10 +52,15 @@
   });
 
   onMount(async () => {
+    // ファイルのドロップ：メインウィンドウの全画面で受付、ファイル翻訳で処理
+    watchFileDrop(() => page.url.pathname !== '/file/' && goto('/file/'))
+      .then((stop) => unlisteners.push(stop))
+      .catch(() => {});
     try {
       const apply = (s: unknown) => {
         applyAppearance(s);
         applyLocale(s);
+        applyWindowText(s);
       };
       apply(await getSettings());
       unlisteners.push(await onSettingsChanged(apply));

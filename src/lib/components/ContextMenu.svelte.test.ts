@@ -73,3 +73,36 @@ describe('<ContextMenu>', () => {
     expect(await fireEvent.dragStart(host.querySelector('input')!)).toBe(true);
   });
 });
+
+describe('<ContextMenu> with offered items', () => {
+  it('shows the offered items with a separator, runs one and closes', async () => {
+    const { offerContextItems } = await import('$lib/context-menu');
+    const { host } = mount('<button>履歴</button>');
+    const button = host.querySelector('button')!;
+    const removed = vi.fn();
+    button.addEventListener('contextmenu', () =>
+      offerContextItems([
+        { id: 'copy', label: '原文コピー', run: vi.fn() },
+        { id: 'none', label: '訳文コピー', enabled: false, run: vi.fn() },
+        { id: 'delete', label: '削除', danger: true, separator: true, run: removed }
+      ])
+    );
+    await fireEvent.contextMenu(button);
+    expect(labels()).toEqual(['原文コピー', '訳文コピー(無効)', '削除']);
+    expect(document.querySelectorAll('[role="separator"]').length).toBe(1);
+    await fireEvent.click(document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')[2]);
+    expect(removed).toHaveBeenCalledOnce();
+    expect(labels()).toEqual([]);
+  });
+
+  it('uses offered items only once', async () => {
+    const { offerContextItems } = await import('$lib/context-menu');
+    const { host } = mount('<button>履歴</button><p>文</p>');
+    offerContextItems([{ id: 'x', label: '削除', run: vi.fn() }]);
+    await fireEvent.contextMenu(host.querySelector('button')!);
+    expect(labels()).toEqual(['削除']);
+    await fireEvent.keyDown(window, { key: 'Escape' });
+    await fireEvent.contextMenu(host.querySelector('p')!);
+    expect(labels()).toEqual([]);
+  });
+});

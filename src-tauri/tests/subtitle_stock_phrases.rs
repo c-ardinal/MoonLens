@@ -20,7 +20,7 @@ use moonlens_lib::{
     },
     settings::{schema::Settings, SettingsStore},
     storage::Storage,
-    subtitle::{run_loop, Mode, SubtitleEvent},
+    subtitle::{run_loop, Mode, SubtitleEvent, WindowTarget},
 };
 use tokio::sync::mpsc;
 
@@ -193,7 +193,16 @@ async fn subtitles_with(
         tokio::spawn(async move {
             let emit = move |ev: SubtitleEvent| events.lock().unwrap().push(ev);
             let stop = Arc::new(tokio::sync::Notify::new());
-            run_loop(&emit, settings, pipeline, rx, stop, Mode::default()).await
+            run_loop(
+                &emit,
+                settings,
+                pipeline,
+                rx,
+                stop,
+                Mode::default(),
+                WindowTarget::default(),
+            )
+            .await
         })
     };
     // Audible, so the silence gate lets it through.

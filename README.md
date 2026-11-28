@@ -130,6 +130,8 @@ sticky_session_ms = 30000
 
 ## プラグイン
 
+> **無効化中**：動作評価の完了まで、アプリ側の入口と読込を停止（`src-tauri/src/plugins/mod.rs` の `PLUGINS_ENABLED`、`src/lib/extensions.ts` の `EXTENSIONS_ENABLED`）。
+
 ### 2 形態
 
 1. **WebAssembly Component プラグイン**: `wasmtime` サンドボックス内で動作。

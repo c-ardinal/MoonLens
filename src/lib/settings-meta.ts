@@ -9,9 +9,11 @@
  */
 
 import { compactAppGlossaries } from './app-glossary';
+import { EXTENSIONS_ENABLED } from './extensions';
 import { compactGlossary } from './glossary';
 import { LANGUAGES, SOURCE_LANGUAGES } from './lens-overlay';
 import { LOCALES, t } from './i18n';
+import { FONT_FAMILIES } from './window-text';
 
 export type Option = { value: string; label: string };
 
@@ -31,6 +33,8 @@ export type Field =
       slider?: boolean;
       /** Shown instead of the number when the value is 0 (e.g. 無期限). */
       zeroLabel?: string;
+      /** A 0–1 value shown as a percentage. */
+      percent?: boolean;
     }
   | { kind: 'color'; path: string; label: string; help?: string }
   | { kind: 'hotkey'; path: string; label: string; help?: string }
@@ -116,7 +120,7 @@ const HOTKEY_FIELDS: Extract<Field, { kind: 'hotkey' }>[] = [
       { kind: 'hotkey', path: 'hotkeys.open_history', label: 'settings:open_history' }
     ];
 
-export const SECTIONS: Section[] = [
+const ALL_SECTIONS: Section[] = [
   {
     id: 'translation',
     title: 'settings:general',
@@ -209,7 +213,7 @@ export const SECTIONS: Section[] = [
   },
   {
     id: 'subtitle',
-    title: 'common:audio_translation',
+    title: 'settings:general',
     description: 'common:subtitles_for_system_audio_translated_live',
     fields: [
       {
@@ -224,7 +228,14 @@ export const SECTIONS: Section[] = [
         label: 'settings:conversation_partner_language',
         help: 'settings:face_to_face_conversation_translates_both_ways',
         options: SOURCE_LANGUAGE_OPTIONS
-      },
+      }
+    ]
+  },
+  {
+    id: 'subtitle-display',
+    title: 'settings:subtitle_display',
+    description: 'settings:subtitle_display_description',
+    fields: [
       {
         kind: 'toggle',
         path: 'subtitle.show_original',
@@ -240,7 +251,14 @@ export const SECTIONS: Section[] = [
         step: 1,
         unit: 'px',
         slider: true
-      },
+      }
+    ]
+  },
+  {
+    id: 'subtitle-recognition',
+    title: 'settings:speech_recognition',
+    description: 'settings:speech_recognition_description',
+    fields: [
       {
         kind: 'number',
         path: 'subtitle.chunk_seconds',
@@ -265,18 +283,6 @@ export const SECTIONS: Section[] = [
       },
       {
         kind: 'toggle',
-        path: 'subtitle.realtime_correction',
-        label: 'settings:real_time_correction',
-        help: 'settings:when_a_sentence_is_fully_recognized'
-      },
-      {
-        kind: 'toggle',
-        path: 'subtitle.batch_correction',
-        label: 'settings:batch_correction',
-        help: 'settings:retranslates_uncorrected_sentences_in_one'
-      },
-      {
-        kind: 'toggle',
         path: 'subtitle.block_stock_phrases',
         label: 'settings:block_stock_misrecognitions',
         help: 'settings:removes_stock_phrases_that_speech'
@@ -287,7 +293,33 @@ export const SECTIONS: Section[] = [
         label: 'settings:blocked_phrases_additions',
         help: 'settings:additions_to_the_bundled_list_blocks_on',
         placeholder: 'settings:e_g_thank_you'
+      }
+    ]
+  },
+  {
+    id: 'subtitle-correction',
+    title: 'settings:translation_correction',
+    description: 'settings:translation_correction_description',
+    fields: [
+      {
+        kind: 'toggle',
+        path: 'subtitle.realtime_correction',
+        label: 'settings:real_time_correction',
+        help: 'settings:when_a_sentence_is_fully_recognized'
       },
+      {
+        kind: 'toggle',
+        path: 'subtitle.batch_correction',
+        label: 'settings:batch_correction',
+        help: 'settings:retranslates_uncorrected_sentences_in_one'
+      }
+    ]
+  },
+  {
+    id: 'subtitle-file',
+    title: 'settings:subtitle_burn',
+    description: 'settings:subtitle_burn_description',
+    fields: [
       {
         kind: 'ffmpeg',
         path: 'subtitle.ffmpeg_path',
@@ -329,6 +361,39 @@ export const SECTIONS: Section[] = [
         path: 'overlay.show_in_screenshots',
         label: 'settings:show_in_captures',
         help: 'settings:show_translation_windows_in_screenshots_and'
+      }
+    ]
+  },
+  {
+    id: 'window-text',
+    title: 'settings:translation_display',
+    description: 'settings:translation_display_description',
+    fields: [
+      {
+        kind: 'select',
+        path: 'overlay.font_family',
+        label: 'settings:typeface',
+        options: FONT_FAMILIES.map((f) => ({ value: f.value, label: f.label }))
+      },
+      {
+        kind: 'select',
+        path: 'overlay.font_weight',
+        label: 'settings:font_weight',
+        options: [
+          { value: 'source', label: 'settings:font_weight_source' },
+          { value: 'normal', label: 'settings:font_weight_normal' },
+          { value: 'bold', label: 'settings:font_weight_bold' }
+        ]
+      },
+      {
+        kind: 'number',
+        path: 'overlay.opacity',
+        label: 'settings:opacity',
+        min: 0.3,
+        max: 1,
+        step: 0.05,
+        percent: true,
+        slider: true
       }
     ]
   },
@@ -558,16 +623,29 @@ export const SECTIONS: Section[] = [
   }
 ];
 
-export const GROUPS: Group[] = [
-  { id: 'translation', title: 'common:translation', sections: ['translation', 'glossary', 'layout-sets', 'pin', 'speech'] },
-  // `#group`：英語表示は帯幅内の短縮名（Audio）
-  { id: 'subtitle', title: 'settings:audio_group', sections: ['subtitle'] },
+const ALL_GROUPS: Group[] = [
+  { id: 'translation', title: 'common:translation', sections: ['translation', 'glossary', 'layout-sets', 'pin', 'window-text'] },
+  {
+    id: 'subtitle',
+    title: 'settings:audio_group',
+    sections: ['subtitle', 'subtitle-display', 'subtitle-recognition', 'subtitle-correction', 'subtitle-file', 'speech']
+  },
   { id: 'models', title: 'common:models', sections: ['models', 'model-assist', 'model-ocr', 'model-asr'] },
   { id: 'output', title: 'settings:history_copy', sections: ['history', 'clipboard'] },
   { id: 'hotkeys', title: 'settings:shortcuts', sections: ['hotkeys', 'triggers'] },
   { id: 'plugins', title: 'settings:extensions', sections: ['plugins'] },
   { id: 'system', title: 'settings:system', sections: ['appearance', 'performance', 'startup', 'data', 'advanced'] }
 ];
+
+/** 無効中の機能の小分類・大分類を除外（EXTENSIONS_ENABLED）。 */
+const HIDDEN_SECTIONS = new Set(EXTENSIONS_ENABLED ? [] : ['plugins']);
+
+export const SECTIONS: Section[] = ALL_SECTIONS.filter((s) => !HIDDEN_SECTIONS.has(s.id));
+
+export const GROUPS: Group[] = ALL_GROUPS.map((g) => ({
+  ...g,
+  sections: g.sections.filter((id) => !HIDDEN_SECTIONS.has(id))
+})).filter((g) => g.sections.length > 0);
 
 /** 小分類の所属する大分類。 */
 export function groupOf(sectionId: string): Group | undefined {

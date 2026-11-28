@@ -15,7 +15,7 @@ const failures = [];
 const expect = (ok, what) => { console.log(`${ok ? 'OK  ' : 'NG  '}${what}`); if (!ok) failures.push(what); };
 
 const NAME = 'keynote.webm';
-const status = (over) => ({ phase: 'running', name: NAME, duration_ms: 12_000, done_ms: 0, ready_ms: 0, cues: 0, error: null, ...over });
+const status = (over) => ({ phase: 'running', name: NAME, duration_ms: 12_000, done_ms: 0, ready_ms: 0, cues: 0, error: null, file: 1, queued: [], finished: [], ...over });
 const CUES = [
   { start_ms: 500, end_ms: 2500, original: 'Good evening, everyone.', translated: '皆さん、こんばんは。' },
   { start_ms: 3000, end_ms: 5200, original: 'Tonight we open the new hall.', translated: '今夜、新しいホールを開館します。' },

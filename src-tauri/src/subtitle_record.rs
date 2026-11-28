@@ -74,12 +74,20 @@ impl Recorder {
         self
     }
 
-    /// Source and target language of the record. A conversation goes
+    /// Source and target language of the record: those the chunk was
+    /// translated with (`chunk`), else the settings. A conversation goes
     /// both ways; its record names the direction the user reads: from
     /// the other person's language into their own.
-    fn languages(&self, s: &crate::settings::Settings) -> (String, String) {
+    fn languages(
+        &self,
+        s: &crate::settings::Settings,
+        chunk: Option<&(String, String)>,
+    ) -> (String, String) {
         if let Some(fixed) = &self.fixed {
             return fixed.clone();
+        }
+        if let Some(languages) = chunk {
+            return languages.clone();
         }
         if self.conversation {
             let pair = crate::conversation::Pair::from_settings(&s.subtitle);
@@ -107,8 +115,16 @@ impl Recorder {
                 translated,
                 at_ms,
                 duration_ms,
+                record,
                 ..
-            } => self.record_chunk(*id, original, translated, *at_ms, *duration_ms),
+            } => self.record_chunk(
+                *id,
+                original,
+                translated,
+                *at_ms,
+                *duration_ms,
+                record.as_ref(),
+            ),
             SubtitleEvent::Revised(revision) => self.record_revision(revision),
             SubtitleEvent::Stopped
             | SubtitleEvent::Status { .. }
@@ -174,6 +190,7 @@ impl Recorder {
         translated: &str,
         at_ms: u64,
         duration_ms: u64,
+        record: Option<&(String, String)>,
     ) {
         // Checked for every line, like every other history write:
         // turning history off stops the run in progress from saving too.
@@ -184,12 +201,12 @@ impl Recorder {
         let mut st = self.state.lock();
         // One record holds one language pair (a later re-translation
         // uses it for every line): a change starts the next record.
-        let languages = self.languages(&settings);
+        let languages = self.languages(&settings, record);
         if st.id.is_some() && st.languages != languages {
             st.id = None;
             st.line_ids.clear();
         }
-        let Some(id) = st.id.or_else(|| self.begin(&mut st, &settings)) else {
+        let Some(id) = st.id.or_else(|| self.begin(&mut st, &settings, languages)) else {
             return;
         };
         let end = i64::try_from(at_ms).unwrap_or(i64::MAX);
@@ -214,8 +231,12 @@ impl Recorder {
 
     /// Create the record, then apply the retention settings like every
     /// other history write.
-    fn begin(&self, st: &mut State, s: &crate::settings::Settings) -> Option<i64> {
-        let languages = self.languages(s);
+    fn begin(
+        &self,
+        st: &mut State,
+        s: &crate::settings::Settings,
+        languages: (String, String),
+    ) -> Option<i64> {
         let id = match self.storage.begin_subtitle_record_of(
             &st.source,
             &languages.0,
@@ -394,6 +415,7 @@ mod tests {
             duration_ms,
             speaker: None,
             language: "ja".into(),
+            record: None,
         }
     }
 
@@ -946,5 +968,27 @@ mod tests {
         assert_eq!(new.target_language, "ko");
         assert_eq!(new.lines[0].original, "Bye.");
         assert_eq!(new.lines[0].start_ms, 2_000);
+    }
+
+    #[test]
+    fn the_record_takes_the_languages_the_chunk_was_translated_with() {
+        let f = fixture();
+        let chunk = |id, original: &str, translated: &str, at, pair: (&str, &str)| {
+            let mut ev = numbered(id, original, translated, at, 2_000);
+            if let SubtitleEvent::Chunk { record, .. } = &mut ev {
+                *record = Some((pair.0.into(), pair.1.into()));
+            }
+            ev
+        };
+        // Settings say ja: the window chose ko, then fr.
+        f.recorder
+            .observe(&chunk(1, "Hello.", "안녕하세요.", 2_000, ("en", "ko")));
+        f.recorder
+            .observe(&chunk(2, "Bye.", "Au revoir.", 4_000, ("en", "fr")));
+
+        let rows = f.storage.recent(10).unwrap();
+        let record = |id| f.storage.subtitle_record(id).unwrap().unwrap();
+        let targets: Vec<_> = rows.iter().map(|r| record(r.id).target_language).collect();
+        assert_eq!(targets, ["fr", "ko"]);
     }
 }

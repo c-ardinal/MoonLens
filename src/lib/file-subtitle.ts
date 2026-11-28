@@ -19,6 +19,20 @@ export interface FileSubtitleStatus {
   /** 生成済みの字幕数。 */
   cues: number;
   error: string | null;
+  /** 処理対象の通番。変化時は別ファイル（字幕は 0 件から）。 */
+  file: number;
+  /** 順番待ちのファイル名（処理順）。 */
+  queued: string[];
+  /** 今回の一括処理で終了済みのファイル（開始不可のファイルを含む、古い順）。 */
+  finished: FileSubtitleFinished[];
+}
+
+/** 一括処理で終了済みのファイル（`file_subtitle::Finished`）。 */
+export interface FileSubtitleFinished {
+  name: string;
+  phase: 'done' | 'cancelled' | 'failed';
+  cues: number;
+  error: string | null;
 }
 
 /** 開始済みのジョブ（生成中・完了・中止・失敗）。 */
@@ -47,8 +61,15 @@ export const IDLE: FileSubtitleStatus = {
   done_ms: 0,
   ready_ms: 0,
   cues: 0,
-  error: null
+  error: null,
+  file: 0,
+  queued: [],
+  finished: []
 };
+
+/** 一括処理（複数ファイル）の一覧の表示要否。 */
+export const isBatch = (status: FileSubtitleStatus): boolean =>
+  status.queued.length > 0 || status.finished.length > (status.phase === 'running' ? 0 : 1);
 
 /** 進行率（0〜1）。再生時間不明の場合は null、完了時は 1。 */
 export function progressRatio(status: FileSubtitleStatus): number | null {
