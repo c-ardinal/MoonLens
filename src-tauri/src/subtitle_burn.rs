@@ -23,6 +23,8 @@ use crate::subtitle_record::ExportContent;
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Probe {
     pub duration_ms: Option<u64>,
+    /// Time the file's clock starts at (`start:`); ffmpeg shifts it to 0.
+    pub start_ms: u64,
     pub width: u32,
     pub height: u32,
     /// Bitrate of the video stream, else of the whole file.
@@ -42,6 +44,12 @@ pub fn parse_probe(banner: &str) -> Option<Probe> {
         }
         if let Some(rest) = line.strip_prefix("Duration: ") {
             probe.duration_ms = rest.split(',').next().and_then(parse_clock);
+            probe.start_ms = rest
+                .split("start: ")
+                .nth(1)
+                .and_then(|v| v.split(',').next()?.trim().parse::<f64>().ok())
+                .filter(|v| *v > 0.0)
+                .map_or(0, |v| (v * 1000.0).round() as u64);
             file_kbps = rest
                 .split("bitrate: ")
                 .nth(1)
@@ -570,10 +578,22 @@ pub fn burn(
     let work = std::env::temp_dir().join(format!("moonlens-burn-{}", std::process::id()));
     std::fs::create_dir_all(work.join("fonts"))?;
     let _cleanup = RemoveOnDrop(work.clone());
+    // Subtitle times keep the file's own clock (the audio decoder fills
+    // silence from its start); ffmpeg filters on a clock starting at 0.
+    let shifted: Vec<SubtitleLine> = job
+        .lines
+        .iter()
+        .filter(|l| l.end_ms > probe.start_ms as i64)
+        .map(|l| SubtitleLine {
+            start_ms: (l.start_ms - probe.start_ms as i64).max(0),
+            end_ms: l.end_ms - probe.start_ms as i64,
+            ..l.clone()
+        })
+        .collect();
     std::fs::write(
         work.join("subs.ass"),
         render_ass(
-            job.lines,
+            &shifted,
             job.content,
             probe.width,
             probe.height,
@@ -763,12 +783,20 @@ mod tests {
             parse_probe(banner),
             Some(Probe {
                 duration_ms: Some(3_723_450),
+                start_ms: 0,
                 width: 3840,
                 height: 2160,
                 video_kbps: Some(8500),
                 has_audio: true,
             })
         );
+    }
+
+    #[test]
+    fn probe_reads_a_late_start() {
+        let banner = "  Duration: 00:01:00.00, start: 10.000000, bitrate: 2000 kb/s\n  \
+            Stream #0:0: Video: h264 (High), yuv420p(progressive), 1280x720, 30 fps\n";
+        assert_eq!(parse_probe(banner).unwrap().start_ms, 10_000);
     }
 
     #[test]
@@ -1035,6 +1063,58 @@ mod tests {
         assert!(gray(130) > 200, "bottom {}", gray(130));
         assert_eq!(check_ffmpeg(&ffmpeg), FfmpegCheck::Ok);
         assert_eq!(check_ffmpeg(&input), FfmpegCheck::NotFfmpeg);
+
+        // A file whose clock starts late gets its subtitles on time.
+        let late = dir.join("late.mkv");
+        let made = command(&ffmpeg)
+            .args([
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+            ])
+            .arg("color=c=black:s=320x180:d=2:r=10")
+            .args(["-c:v", "mpeg4", "-output_ts_offset", "10"])
+            .arg(&late)
+            .status()
+            .is_ok_and(|s| s.success());
+        assert!(made);
+        assert_eq!(
+            probe(&ffmpeg, &late, &AtomicBool::new(false))
+                .unwrap()
+                .start_ms,
+            10_000
+        );
+        let late_out = dir.join("late-out.mkv");
+        burn(
+            &Job {
+                ffmpeg: &ffmpeg,
+                input: &late,
+                output: &late_out,
+                lines: &[line(10_000, 12_000, "Hello", "ＷＷＷＷＷＷ")],
+                content: ExportContent::Translated,
+                language: "ja",
+                encoder: Some(report.encoder),
+            },
+            |_| {},
+            &AtomicBool::new(false),
+        )
+        .unwrap();
+        let raw = command(&ffmpeg)
+            .args(["-hide_banner", "-loglevel", "error", "-ss", "0.5", "-i"])
+            .arg(&late_out)
+            .args(["-frames:v", "1", "-vf", "crop=320:40:0:130,format=gray"])
+            .args(["-f", "rawvideo", "-"])
+            .output()
+            .unwrap()
+            .stdout;
+        assert!(
+            raw.iter().copied().max().unwrap_or(0) > 200,
+            "late cue not drawn"
+        );
 
         // An odd-sized frame is padded to even for 4:2:0 encoders.
         let odd = dir.join("odd.mp4");
