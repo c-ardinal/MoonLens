@@ -1,0 +1,1 @@
+- A WASM plugin call that times out is now stopped instead of running on in the background and blocking the plugin's later calls; sidecar plugin processes end when the plugin is unloaded.
