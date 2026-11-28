@@ -46,12 +46,34 @@ pub struct PluginRegistry {
     settings: Arc<SettingsStore>,
     plugins_dir: PathBuf,
     plugins: RwLock<Vec<Loaded>>,
+    /// False while [`super::PLUGINS_ENABLED`] is off: the registry stays
+    /// empty and refuses to enable anything.
+    available: bool,
 }
 
 impl PluginRegistry {
     pub fn load(app: &AppHandle, settings: Arc<SettingsStore>) -> Result<Self> {
         let plugins_dir = app.path().app_data_dir()?.join("plugins");
+        if !super::PLUGINS_ENABLED {
+            return Ok(Self::unavailable(plugins_dir, settings));
+        }
         Self::load_from(plugins_dir, settings)
+    }
+
+    /// Registry for a build with plugins switched off: no directory scan,
+    /// no plugin instantiated, whatever the settings say.
+    pub fn unavailable(plugins_dir: PathBuf, settings: Arc<SettingsStore>) -> Self {
+        Self {
+            settings,
+            plugins_dir,
+            plugins: RwLock::new(Vec::new()),
+            available: false,
+        }
+    }
+
+    /// Whether plugins can be listed, installed and enabled.
+    pub fn is_available(&self) -> bool {
+        self.available
     }
 
     /// Tauri-free constructor: caller supplies the plugins directory.
@@ -62,12 +84,16 @@ impl PluginRegistry {
             settings: settings.clone(),
             plugins_dir,
             plugins: RwLock::new(Vec::new()),
+            available: true,
         };
         me.rescan()?;
         Ok(me)
     }
 
     pub fn rescan(&self) -> Result<()> {
+        if !self.available {
+            return Ok(());
+        }
         let mut loaded = Vec::new();
         for entry in std::fs::read_dir(&self.plugins_dir)? {
             let entry = entry?;
@@ -116,6 +142,9 @@ impl PluginRegistry {
     }
 
     pub fn set_enabled(&self, id: &str, enabled: bool) -> Result<()> {
+        if !self.available {
+            anyhow::bail!("plugins are not available in this build");
+        }
         let snapshot = self.settings.snapshot();
         if enabled && snapshot.plugins.require_signature {
             // Look up the plugin manifest + path up front so we can

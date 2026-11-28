@@ -395,12 +395,18 @@ fn tray_menu(app: &AppHandle) -> Result<Menu<tauri::Wry>> {
     let history = item("history", tr!("common:history"))?;
     let sep = tauri::menu::PredefinedMenuItem::separator(app)?;
     let quit = item("quit", tr!("app:quit"))?;
-    Ok(Menu::with_items(
-        app,
-        &[
-            &open, &capture, &pause, &subtitle, &plugins, &history, &sep, &quit,
-        ],
-    )?)
+    // Extensions entry: hidden while the plugin subsystem is off.
+    let mut items: Vec<&dyn tauri::menu::IsMenuItem<tauri::Wry>> =
+        vec![&open, &capture, &pause, &subtitle];
+    if crate::plugins::PLUGINS_ENABLED {
+        items.push(&plugins);
+    }
+    items.extend([
+        &history as &dyn tauri::menu::IsMenuItem<tauri::Wry>,
+        &sep,
+        &quit,
+    ]);
+    Ok(Menu::with_items(app, &items)?)
 }
 
 /// Re-word the tray menu and the audio translation windows' titles after
