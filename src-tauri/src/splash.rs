@@ -9,7 +9,7 @@
 //! picture is composed in memory ([`Canvas`]) and copied in one go.
 
 use std::cell::RefCell;
-use std::sync::atomic::{AtomicIsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
@@ -32,6 +32,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 /// The splash window while it is open, else 0.
 static WINDOW: AtomicIsize = AtomicIsize::new(0);
+/// [`close`] was called: a splash created after it closes at once.
+static CLOSED: AtomicBool = AtomicBool::new(false);
 
 const STEP_MS: u32 = 70;
 const TIMER_ID: usize = 1;
@@ -67,8 +69,10 @@ pub fn show() {
         .ok();
 }
 
-/// Close the splash. Does nothing when it is not open.
+/// Close the splash, also one whose thread has not made its window
+/// yet (it then closes as soon as it has).
 pub fn close() {
+    CLOSED.store(true, Ordering::SeqCst);
     let hwnd = WINDOW.swap(0, Ordering::SeqCst);
     if hwnd != 0 {
         // SAFETY: posting to a window of this process; a window already
@@ -78,6 +82,9 @@ pub fn close() {
 }
 
 fn run() {
+    if CLOSED.load(Ordering::SeqCst) {
+        return;
+    }
     let class_name = w!("MoonLensSplash");
     // SAFETY: plain Win32 window creation with static strings; the
     // window procedure below touches only its own window and this
@@ -135,6 +142,15 @@ fn run() {
         return;
     };
     WINDOW.store(hwnd.0 as isize, Ordering::SeqCst);
+    // A close that came while the window was being made saw no window:
+    // close it here. (Store before load, as `close` does the reverse,
+    // so one of the two sees the other.)
+    if CLOSED.load(Ordering::SeqCst) && WINDOW.swap(0, Ordering::SeqCst) != 0 {
+        // SAFETY: the window was just created on this thread.
+        let _ = unsafe { DestroyWindow(hwnd) };
+        release();
+        return;
+    }
     // SAFETY: the window was just created on this thread.
     unsafe {
         let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
@@ -376,10 +392,7 @@ impl Canvas {
             for (j, row) in LOGO.iter().enumerate() {
                 for (i, b) in row.bytes().enumerate() {
                     if b == b'#' {
-                        let (x, y) = (
-                            left + i as i32 * LOGO_DOT,
-                            LOGO_TOP + j as i32 * LOGO_DOT,
-                        );
+                        let (x, y) = (left + i as i32 * LOGO_DOT, LOGO_TOP + j as i32 * LOGO_DOT);
                         self.rect(x + offset, y + offset, LOGO_DOT, LOGO_DOT, c);
                     }
                 }
@@ -421,7 +434,9 @@ mod tests {
     #[test]
     fn logo_rows_are_one_width_of_dots() {
         let width = LOGO[0].len();
-        assert!(LOGO.iter().all(|r| r.len() == width && r.bytes().all(|b| b == b'#' || b == b'.')));
+        assert!(LOGO
+            .iter()
+            .all(|r| r.len() == width && r.bytes().all(|b| b == b'#' || b == b'.')));
         // It fits the window with its shadow.
         assert!((width as i32 + 1) * LOGO_DOT <= WIDTH - 2 * BORDER);
         assert!(LOGO_TOP + (LOGO.len() as i32 + 1) * LOGO_DOT < BAR_TOP);

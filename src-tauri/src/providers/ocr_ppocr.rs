@@ -868,9 +868,9 @@ pub mod engine {
         match backend {
             Backend::Rten => Ok(Box::new(RtenNetworks::load(dir, generation)?)),
             #[cfg(feature = "ocr-onnx")]
-            Backend::DirectMl | Backend::OnnxCpu => {
-                Ok(Box::new(OnnxNetworks::load(dir, generation, backend, false)?))
-            }
+            Backend::DirectMl | Backend::OnnxCpu => Ok(Box::new(OnnxNetworks::load(
+                dir, generation, backend, false,
+            )?)),
             other => Err(anyhow!("{} is not part of this build", other.name())),
         }
     }
