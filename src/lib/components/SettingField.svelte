@@ -31,6 +31,7 @@
 
   function fmt(n: number) {
     if (field.kind !== 'number') return String(n);
+    if (field.percent) return `${Math.round(Number(n) * 100)}%`;
     const decimals = String(field.step).split('.')[1]?.length ?? 0;
     return Number(n).toFixed(decimals);
   }
