@@ -13,6 +13,7 @@ const ipc = vi.hoisted(() => ({
 vi.mock('$lib/ipc', () => ipc);
 
 import DataLocations from './DataLocations.svelte';
+import { modelsDir } from '$lib/models-dir.svelte';
 
 const info = {
   version: '0.1.0 (abc)',
@@ -66,6 +67,18 @@ describe('<DataLocations>', () => {
     const { findByLabelText } = render(DataLocations);
     await fireEvent.click(await findByLabelText('保存先を変更'));
     await waitFor(() => expect(ipc.changeModelsDir).toHaveBeenCalledWith('/n', false));
+  });
+
+  it('asks the model panels to reload after a change', async () => {
+    ipc.dataLocations.mockResolvedValue(info);
+    ipc.listOrphanLlmFiles.mockResolvedValue([]);
+    ipc.pickModelsDir.mockResolvedValue('/n');
+    ipc.checkModelsDir.mockResolvedValue({ path: '/n', move_bytes: 0, has_models: false, problem: null, move_problem: null });
+    ipc.changeModelsDir.mockResolvedValue(0);
+    const before = modelsDir.version;
+    const { findByLabelText } = render(DataLocations);
+    await fireEvent.click(await findByLabelText('保存先を変更'));
+    await waitFor(() => expect(modelsDir.version).toBe(before + 1));
   });
 
   it('offers only switching when the models cannot be moved there', async () => {
