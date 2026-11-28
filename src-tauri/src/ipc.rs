@@ -2372,11 +2372,11 @@ pub async fn change_models_dir(
     let from = ocr_ocrs::default_models_dir().ok_or("no data dir")?;
     let to = models_dir_target(&path)?;
     md::check_target(&from, &to).map_err(models_dir_problem)?;
-    let mut made = Vec::new();
+    let (mut made, mut moved) = (Vec::new(), Vec::new());
     if move_models {
         let (f, t) = (from.clone(), to.clone());
         let emitter = app.clone();
-        made = tokio::task::spawn_blocking(move || -> Result<Vec<PathBuf>, String> {
+        (made, moved) = tokio::task::spawn_blocking(move || -> Result<_, String> {
             let plan = md::plan(&f, &t).map_err(models_dir_problem)?;
             let free = crate::providers::model_store::free_space(&t);
             md::check_space(
@@ -2397,11 +2397,12 @@ pub async fn change_models_dir(
                 }
             })
             .map_err(|e| tr!("models-dir:move_failed", e = e))?;
-            md::write_marker(&f, &t).map_err(|e| {
+            let moved = plan.moved();
+            md::write_marker(&f, &t, &moved).map_err(|e| {
                 md::discard(&made);
                 tr!("models-dir:move_failed", e = e)
             })?;
-            Ok(made)
+            Ok((made, moved))
         })
         .await
         .map_err(|e| e.to_string())??;
@@ -2437,14 +2438,11 @@ pub async fn change_models_dir(
     crate::providers::ocr_ppocr::unload_idle(zero);
     ocr_ocrs::unload_idle(zero);
     tokio::task::spawn_blocking(move || {
-        let left = md::remove_originals(&from, &to);
-        md::finish_pending(&to);
-        let pending = to.join(md::MOVED_FROM_MARKER).exists();
-        if pending {
-            left
-        } else {
-            0
+        let left = md::remove_originals(&from, &to, &moved);
+        if left == 0 {
+            let _ = std::fs::remove_file(to.join(md::MOVED_FROM_MARKER));
         }
+        left
     })
     .await
     .map_err(|e| e.to_string())

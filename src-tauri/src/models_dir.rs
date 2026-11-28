@@ -73,6 +73,13 @@ impl Plan {
     pub fn is_empty(&self) -> bool {
         self.copy.is_empty() && self.present.is_empty()
     }
+    /// Every file the new folder holds a verified copy of once [`copy`]
+    /// succeeded: only these originals may be deleted.
+    pub fn moved(&self) -> Vec<PathBuf> {
+        let mut out: Vec<PathBuf> = self.copy.iter().map(|(r, _)| r.clone()).collect();
+        out.extend(self.present.iter().cloned());
+        out
+    }
 }
 
 /// Why a folder cannot take the models.
@@ -152,14 +159,71 @@ pub fn plan(from: &Path, to: &Path) -> Result<Plan, Problem> {
         return Err(Problem::LinkedFolder(link));
     }
     found.sort();
+    let source = normalize(from);
     for (rel, size) in found {
-        match std::fs::metadata(to.join(&rel)) {
-            Ok(md) if md.is_file() && md.len() == size => plan.present.push(rel),
+        let dst = to.join(&rel);
+        // A link in the destination back into the source would make the
+        // "copy" the original itself.
+        if resolves_into(&dst, &source) {
+            return Err(Problem::Nested);
+        }
+        match std::fs::metadata(&dst) {
+            Ok(md) if md.is_file() && md.len() == size && same_content(&from.join(&rel), &dst) => {
+                plan.present.push(rel)
+            }
             Ok(_) => return Err(Problem::Conflict(rel)),
             Err(_) => plan.copy.push((rel, size)),
         }
     }
     Ok(plan)
+}
+
+/// Whether `path` (or, while it does not exist, its nearest existing
+/// parent) lies inside `root` once links are followed.
+fn resolves_into(path: &Path, root: &Path) -> bool {
+    let mut p = path;
+    loop {
+        if p.exists() {
+            return dunce_canonical(p).is_ok_and(|c| c.starts_with(root));
+        }
+        match p.parent() {
+            Some(parent) => p = parent,
+            None => return false,
+        }
+    }
+}
+
+/// Byte-for-byte equality of two files.
+fn same_content(a: &Path, b: &Path) -> bool {
+    let (Ok(mut fa), Ok(mut fb)) = (std::fs::File::open(a), std::fs::File::open(b)) else {
+        return false;
+    };
+    let (mut ba, mut bb) = (vec![0u8; 1 << 20], vec![0u8; 1 << 20]);
+    loop {
+        let Ok(n) = read_full(&mut fa, &mut ba) else {
+            return false;
+        };
+        let Ok(m) = read_full(&mut fb, &mut bb) else {
+            return false;
+        };
+        if n != m || ba[..n] != bb[..m] {
+            return false;
+        }
+        if n == 0 {
+            return true;
+        }
+    }
+}
+
+fn read_full(f: &mut std::fs::File, buf: &mut [u8]) -> std::io::Result<usize> {
+    let mut n = 0;
+    while n < buf.len() {
+        match f.read(&mut buf[n..])? {
+            0 => break,
+            k => n += k,
+        }
+    }
+    Ok(n)
 }
 
 /// Fail when the volume of `to` cannot take `plan` (leaving `margin`).
@@ -216,6 +280,7 @@ fn walk(root: &Path, rel: &Path, out: &mut Vec<(PathBuf, u64)>, links: &mut Vec<
     }
 }
 
+#[cfg(test)]
 fn files(root: &Path) -> Vec<(PathBuf, u64)> {
     let mut out = Vec::new();
     walk(root, Path::new(""), &mut out, &mut Vec::new());
@@ -317,24 +382,32 @@ fn copy_file(src: &Path, dst: &Path, step: &mut dyn FnMut(u64)) -> std::io::Resu
     output.sync_all()
 }
 
-/// Record in `to` that its models came from `from`.
-pub fn write_marker(from: &Path, to: &Path) -> std::io::Result<()> {
-    std::fs::write(
-        to.join(MOVED_FROM_MARKER),
-        from.to_string_lossy().as_bytes(),
-    )
+/// Record in `to` that `moved` came from `from` (one path per line).
+pub fn write_marker(from: &Path, to: &Path, moved: &[PathBuf]) -> std::io::Result<()> {
+    let mut text = from.to_string_lossy().into_owned();
+    for rel in moved {
+        text.push('\n');
+        text.push_str(&rel.to_string_lossy());
+    }
+    std::fs::write(to.join(MOVED_FROM_MARKER), text)
 }
 
-/// Delete the originals under `from` that `to` holds a same-size copy of,
-/// then the folders left empty. Returns how many originals remain
-/// undeleted (in use, or no copy).
-pub fn remove_originals(from: &Path, to: &Path) -> usize {
+/// Delete the originals `moved` under `from` that `to` still holds a
+/// same-size copy of (outside `from`), then the folders left empty.
+/// Other files are never touched. Returns how many originals remain
+/// (in use).
+pub fn remove_originals(from: &Path, to: &Path, moved: &[PathBuf]) -> usize {
+    let source = normalize(from);
     let mut left = 0;
-    for (rel, size) in files(from) {
-        let copied = std::fs::metadata(to.join(&rel))
-            .map(|m| m.is_file() && m.len() == size)
-            .unwrap_or(false);
-        if !copied || std::fs::remove_file(from.join(&rel)).is_err() {
+    for rel in moved {
+        let original = from.join(rel);
+        let Ok(md) = std::fs::metadata(&original) else {
+            continue;
+        };
+        let copy = to.join(rel);
+        let copied = !resolves_into(&copy, &source)
+            && std::fs::metadata(&copy).is_ok_and(|m| m.is_file() && m.len() == md.len());
+        if !copied || std::fs::remove_file(&original).is_err() {
             left += 1;
         }
     }
@@ -355,30 +428,28 @@ fn remove_empty_dirs(dir: &Path) {
 }
 
 /// At start: finish a move into `root` whose originals could not all be
-/// deleted then. The marker stays while originals with a copy remain.
+/// deleted then. The marker stays while some of them remain.
 pub fn finish_pending(root: &Path) {
     let marker = root.join(MOVED_FROM_MARKER);
-    let Ok(from) = std::fs::read_to_string(&marker) else {
+    let Ok(text) = std::fs::read_to_string(&marker) else {
         return;
     };
-    let from = PathBuf::from(from.trim());
+    let mut lines = text.lines();
+    let from = PathBuf::from(lines.next().unwrap_or("").trim());
+    let moved: Vec<PathBuf> = lines.filter(|l| !l.is_empty()).map(PathBuf::from).collect();
     if from.as_os_str().is_empty() || check_target(&from, root).is_err() {
         let _ = std::fs::remove_file(&marker);
         return;
     }
-    if from.is_dir() {
-        remove_originals(&from, root);
-    }
-    // Only originals without a copy (not ours to delete) may remain.
-    let pending = files(&from).iter().any(|(rel, size)| {
-        std::fs::metadata(root.join(rel))
-            .map(|m| m.len() == *size)
-            .unwrap_or(false)
-    });
-    if !pending {
+    let left = if from.is_dir() {
+        remove_originals(&from, root, &moved)
+    } else {
+        0
+    };
+    if left == 0 {
         let _ = std::fs::remove_file(&marker);
     } else {
-        tracing::warn!("some moved models in {} are still in use", from.display());
+        tracing::warn!("{left} moved models in {} are still in use", from.display());
     }
 }
 
@@ -426,7 +497,7 @@ mod tests {
         .unwrap();
         assert_eq!(*seen.lock().unwrap(), 14);
         assert_eq!(std::fs::read(to.join("llm/m.gguf")).unwrap(), b"model");
-        assert_eq!(remove_originals(&from, &to), 0);
+        assert_eq!(remove_originals(&from, &to, &plan.moved()), 0);
         assert!(!from.exists());
         assert_eq!(std::fs::read(to.join("whisper/w.bin")).unwrap(), b"speech");
     }
@@ -449,6 +520,13 @@ mod tests {
             Err(Problem::Conflict(PathBuf::from("x.bin")))
         );
         assert_eq!(std::fs::read(to.join("x.bin")).unwrap(), b"b");
+
+        // Same name and length, other bytes: not a copy either.
+        put(&to, "x.bin", b"bbbb");
+        assert_eq!(
+            plan(&from, &to),
+            Err(Problem::Conflict(PathBuf::from("x.bin")))
+        );
     }
 
     #[test]
@@ -467,13 +545,17 @@ mod tests {
     }
 
     #[test]
-    fn originals_without_a_copy_are_never_deleted() {
+    fn only_moved_originals_with_a_copy_are_deleted() {
         let t = tempfile::tempdir().unwrap();
         let (from, to) = (t.path().join("old"), t.path().join("new"));
         put(&from, "a.bin", b"a");
         put(&from, "late.bin", b"written after the copy");
+        put(&from, "gone.bin", b"copy deleted since");
         put(&to, "a.bin", b"a");
-        assert_eq!(remove_originals(&from, &to), 1);
+        put(&to, "late.bin", b"written after the copy");
+        let moved = [PathBuf::from("a.bin"), PathBuf::from("gone.bin")];
+        assert_eq!(remove_originals(&from, &to, &moved), 1);
+        assert!(from.join("gone.bin").exists());
         assert!(from.join("late.bin").exists());
         assert!(!from.join("a.bin").exists());
     }
@@ -503,7 +585,7 @@ mod tests {
         put(&from, "lib.dll", b"runtime");
         put(&from, "user-file.txt", b"not ours");
         put(&to, "lib.dll", b"runtime");
-        write_marker(&from, &to).unwrap();
+        write_marker(&from, &to, &[PathBuf::from("lib.dll")]).unwrap();
         finish_pending(&to);
         assert!(!from.join("lib.dll").exists());
         assert!(from.join("user-file.txt").exists());
@@ -546,7 +628,7 @@ mod tests {
         assert_eq!(p.copy, vec![(PathBuf::from("llm/m.gguf"), 5)]);
         copy(&p, &from, &to, &noop).unwrap();
         assert_eq!(std::fs::read(to.join("llm/m.gguf")).unwrap(), b"model");
-        assert_eq!(remove_originals(&from, &to), 0);
+        assert_eq!(remove_originals(&from, &to, &p.moved()), 0);
         // Only the link went; the file it pointed to stays.
         assert!(elsewhere.join("m.gguf").exists());
 
@@ -573,5 +655,22 @@ mod tests {
         );
         assert_eq!(cfg["models_dir"], "/elsewhere");
         assert!(!rebase_paths(&mut cfg, from, to));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn destination_links_into_the_source_stop_the_move() {
+        let t = tempfile::tempdir().unwrap();
+        let (from, to) = (t.path().join("old"), t.path().join("new"));
+        put(&from, "llm/m.gguf", b"model");
+        std::fs::create_dir_all(&to).unwrap();
+        std::os::unix::fs::symlink(from.join("llm"), to.join("llm")).unwrap();
+        assert_eq!(plan(&from, &to), Err(Problem::Nested));
+        // Even with a stale record, the original stays.
+        assert_eq!(
+            remove_originals(&from, &to, &[PathBuf::from("llm/m.gguf")]),
+            1
+        );
+        assert!(from.join("llm/m.gguf").exists());
     }
 }
