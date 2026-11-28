@@ -202,6 +202,10 @@ export const ocrScriptFile = (id: string) => `ppocrv5-rec-${id}.onnx`;
 export const onSettingsChanged = (handler: (s: Settings) => void): Promise<UnlistenFn> =>
   listen<Settings>('moonlens://settings-changed', (e) => handler(e.payload));
 
+/** 履歴の追加・変更・削除（全ウィンドウ・全経路）。 */
+export const onHistoryChanged = (handler: () => void): Promise<UnlistenFn> =>
+  listen('moonlens://history-changed', () => handler());
+
 /** A GGUF model the built-in translation engine can run. */
 export interface LlmModel {
   id: string;

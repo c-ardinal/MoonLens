@@ -242,6 +242,13 @@ pub fn build() -> Result<()> {
             });
             let storage = Arc::new(Storage::open_or_recover(&handle)?);
             {
+                // The history page reloads its list on this event.
+                let emit_handle = handle.clone();
+                storage.set_on_change(move || {
+                    let _ = tauri::Emitter::emit(&emit_handle, "moonlens://history-changed", ());
+                });
+            }
+            {
                 // History written before the retention settings changed.
                 let st = settings.snapshot();
                 if let Err(e) =

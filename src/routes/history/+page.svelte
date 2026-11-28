@@ -12,14 +12,17 @@
   import { t } from '$lib/i18n';
   import PixelTitle from '$lib/components/PixelTitle.svelte';
   import SubtitleRecordDetail from '$lib/components/SubtitleRecordDetail.svelte';
+  import MenuButton from '$lib/components/MenuButton.svelte';
   import { onDestroy, onMount, untrack } from 'svelte';
   import { replay, type Effect } from '$lib/pixel/transition';
-  import { Search, Trash2, RefreshCw, Cloud, Cpu, Copy } from 'lucide-svelte';
+  import { Search, Cloud, Cpu, Copy, EllipsisVertical } from 'lucide-svelte';
+  import { offerContextItems, type ContextItem } from '$lib/context-menu';
   import { close as closeToast, copyText, notify, notifyError, undoable } from '$lib/toast.svelte';
   import { errorText } from '$lib/errors';
   import {
     HISTORY_FILTERS,
     applyFilter,
+    bothText,
     countByFilter,
     dateLabel,
     kindLabel,
@@ -28,7 +31,9 @@
   } from '$lib/history';
   import {
     getSettings,
+    getSubtitleRecord,
     listHistory,
+    onHistoryChanged,
     deleteHistoryEntry,
     restoreHistoryEntry,
     clearHistory,
@@ -50,13 +55,44 @@
   const counts = $derived(countByFilter(entries));
   const current = $derived(visible.find((e) => e.id === nextSelection(visible, selectedId)) ?? null);
 
-  function copy(which: 'source' | 'result') {
-    const text = which === 'source' ? current?.source_text : current?.result_text;
-    if (text) void copyText(text, which === 'source' ? t('common:source') : resultLabel(current!));
+  type CopyWhich = 'source' | 'result' | 'both';
+
+  async function copy(entry: HistoryEntry, which: CopyWhich) {
+    if (which === 'source') {
+      if (entry.source_text) void copyText(entry.source_text, t('common:source'));
+    } else if (which === 'result') {
+      if (entry.result_text) void copyText(entry.result_text, resultLabel(entry));
+    } else {
+      // 字幕記録：行単位で原文・訳文を交互に配置
+      const lines = entry.kind === 'subtitle' ? (await getSubtitleRecord(entry.id).catch(() => null))?.lines : undefined;
+      void copyText(bothText(entry, lines), t('history:both_texts'));
+    }
   }
 
   /** 結果欄の名称（QR は翻訳なし）。 */
   const resultLabel = (e: HistoryEntry) => (e.kind === 'qr' ? t('history:content') : t('common:translated_text'));
+  const resultCopyLabel = (e: HistoryEntry) => (e.kind === 'qr' ? t('history:copy_content') : t('history:copy_translated_text'));
+
+  /** コピー操作（右クリックメニュー・詳細の操作列で共通）。 */
+  function copyActions(e: HistoryEntry) {
+    return [
+      { which: 'source' as const, label: t('history:copy_source_text'), short: t('common:source'), enabled: !!e.source_text },
+      { which: 'result' as const, label: resultCopyLabel(e), short: resultLabel(e), enabled: !!e.result_text },
+      { which: 'both' as const, label: t('history:copy_both'), short: t('history:both_texts'), enabled: !!e.source_text && !!e.result_text }
+    ];
+  }
+
+  function onItemMenu(e: HistoryEntry) {
+    selectedId = e.id;
+    const items: ContextItem[] = copyActions(e).map((a) => ({
+      id: a.which,
+      label: a.label,
+      enabled: a.enabled,
+      run: () => copy(e, a.which)
+    }));
+    items.push({ id: 'delete', label: t('common:delete'), danger: true, separator: true, run: () => remove(e) });
+    offerContextItems(items);
+  }
 
   async function refresh(query = q) {
     loading = true;
@@ -80,8 +116,16 @@
       .then((s) => (keepHistory = s?.storage?.keep_history ?? true))
       .catch(() => {});
   });
+  // 他ウィンドウでの翻訳・音声翻訳の記録中の行追加等：一覧へ自動反映（連続発生時は集約）
+  let changeTimer: ReturnType<typeof setTimeout> | undefined;
+  const stopListening = onHistoryChanged(() => {
+    if (changeTimer) clearTimeout(changeTimer);
+    changeTimer = setTimeout(() => refresh(), 300);
+  }).catch(() => undefined);
   onDestroy(() => {
     if (refreshTimer) clearTimeout(refreshTimer);
+    if (changeTimer) clearTimeout(changeTimer);
+    void stopListening.then((un) => un?.());
   });
 
   function onQueryInput(value: string) {
@@ -175,23 +219,21 @@
           class="w-full rounded-ml-sm sm:w-72 border border-border bg-surface-elevated py-1.5 pl-7 pr-3 text-sm"
         />
       </div>
-      <button
-        class="inline-flex items-center gap-1 rounded-ml-sm border border-border bg-surface px-3 py-1.5 text-sm text-ink-muted transition hover:border-accent/60 hover:text-ink"
-        onclick={() => refresh()}
-        title={t('history:reload')}
-        aria-label={t('history:reload')}
-      >
-        <RefreshCw class="h-4 w-4" />
-      </button>
-      {#if entries.length > 0}
-        <button
-          class="inline-flex shrink-0 items-center gap-1 rounded-ml-sm border border-border bg-surface px-3 py-1.5 text-sm text-red-500 transition hover:border-red-500/60"
-          onclick={() => (confirmClear = true)}
-        >
-          <Trash2 class="h-4 w-4" />
-          {t('common:clear_all')}
-        </button>
-      {/if}
+      <MenuButton
+        icon={EllipsisVertical}
+        iconClass="h-4 w-4"
+        buttonClass="inline-flex items-center rounded-ml-sm border border-border bg-surface px-3 py-1.5 text-sm text-ink-muted transition hover:border-accent/60 hover:text-ink"
+        title={t('history:more_actions')}
+        items={[
+          {
+            id: 'clear',
+            label: t('common:clear_all'),
+            danger: true,
+            enabled: entries.length > 0,
+            run: () => (confirmClear = true)
+          }
+        ]}
+      />
     </div>
   </header>
 
@@ -255,6 +297,13 @@
                 : 'border-border bg-surface-elevated hover:border-accent/40'}"
               aria-current={current?.id === e.id ? 'true' : undefined}
               onclick={() => (selectedId = e.id)}
+              oncontextmenu={() => onItemMenu(e)}
+              onkeydown={(ev) => {
+                if (ev.key === 'Delete') {
+                  ev.preventDefault();
+                  void remove(e);
+                }
+              }}
             >
               <span class="flex items-center gap-2 text-xs text-ink-faint">
                 <span class="rounded-full bg-surface-muted px-2 py-0.5">{kindLabel(e.kind)}</span>
@@ -272,31 +321,25 @@
         {#snippet plain()}
           {#if current.source_text}
             <div>
-              <div class="mb-1 flex items-center justify-between">
-                <h2 class="text-xs font-medium text-ink-muted">{t('common:source')}</h2>
-                <button class="sbtn icon neutral" title={t('history:copy_source')} aria-label={t('history:copy_source')} onclick={() => copy('source')}>
-                  <Copy class="h-3.5 w-3.5" />
-                </button>
-              </div>
+              <h2 class="mb-1 text-xs font-medium text-ink-muted">{t('common:source')}</h2>
               <p class="font-mono text-xs leading-relaxed break-words whitespace-pre-wrap text-ink-muted">{current.source_text}</p>
             </div>
           {/if}
           {#if current.result_text}
             <div>
-              <div class="mb-1 flex items-center justify-between">
-                <h2 class="text-xs font-medium text-ink-muted">{resultLabel(current)}</h2>
-                <button
-                  class="sbtn icon neutral"
-                  title={t('history:copy_label', { label: resultLabel(current) })}
-                  aria-label={t('history:copy_label', { label: resultLabel(current) })}
-                  onclick={() => copy('result')}
-                >
-                  <Copy class="h-3.5 w-3.5" />
-                </button>
-              </div>
+              <h2 class="mb-1 text-xs font-medium text-ink-muted">{resultLabel(current)}</h2>
               <p class="text-sm leading-relaxed break-words whitespace-pre-wrap">{current.result_text}</p>
             </div>
           {/if}
+        {/snippet}
+
+        <!-- 全種別共通の操作：コピー（音声の記録は再翻訳・出力を追加） -->
+        {#snippet copies()}
+          {#each copyActions(current!) as a (a.which)}
+            <button class="sbtn" title={a.label} aria-label={a.label} disabled={!a.enabled} onclick={() => copy(current!, a.which)}>
+              <Copy class="h-3.5 w-3.5" />{a.short}
+            </button>
+          {/each}
         {/snippet}
 
         <section
@@ -305,7 +348,7 @@
           use:replay={{ key: current.id, effect: 'open' }}
         >
           {#if current.kind === 'subtitle'}
-            <SubtitleRecordDetail entry={current} {plain} onchanged={() => refresh()} onremove={() => remove(current!)} />
+            <SubtitleRecordDetail entry={current} {plain} {copies} onchanged={() => refresh()} />
           {:else}
             <div class="flex flex-wrap items-center gap-2 border-b border-border px-4 py-3 text-xs text-ink-faint">
               <span class="rounded-full bg-surface-muted px-2 py-0.5">{kindLabel(current.kind)}</span>
@@ -324,15 +367,8 @@
             <div class="scrollbar-minimal flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-4">
               {@render plain()}
             </div>
-            <div class="flex justify-end border-t border-border px-4 py-2">
-              <button
-                class="sbtn icon"
-                title={t('common:delete_this_item')}
-                aria-label={t('common:delete_this_item')}
-                onclick={() => current && remove(current)}
-              >
-                <Trash2 class="h-3.5 w-3.5" />
-              </button>
+            <div class="flex flex-wrap items-center gap-2 border-t border-border px-4 py-2">
+              {@render copies()}
             </div>
           {/if}
         </section>

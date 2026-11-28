@@ -171,7 +171,7 @@ export const pasteImage = (pg) => pg.evaluate(async () => {
  * メインウィンドウの全状態を巡回し、各状態で visit(page, 状態名) を実行。
  * 状態：ホーム・パレット・テキスト翻訳（結果・通知・右クリックメニュー）・
  * ファイル翻訳（空・画像の結果・字幕の生成中・完了・失敗）・
- * 履歴（音声翻訳の記録・通知・確認）・初期設定（許諾確認を含む）・設定の全分類（許諾確認を含む）。
+ * 履歴（音声翻訳の記録・出力メニュー・右クリックメニュー・通知・他の操作・確認）・初期設定（許諾確認を含む）・設定の全分類（許諾確認を含む）。
  */
 export async function walkMain(browser, url, { textSize = 'medium', width = 1280, height = 800, scale = 1, lang = 'ja' } = {}, visit) {
   const l = label(lang);
@@ -198,8 +198,12 @@ export async function walkMain(browser, url, { textSize = 'medium', width = 1280
   await pg.close();
   pg = await open('/history/'); await visit(pg, 'history');
   await reach('history-subtitle', async () => { await pg.locator('li button').filter({ hasText: l('common:audio_translation') }).first().click({ timeout: 2000 }); await pg.getByText(l('subtitle-record-detail:audio_source').split('{')[0]).first().waitFor({ timeout: 2000 }); await wait(pg, 300); }); await visit(pg, 'history-subtitle');
-  await reach('history-toast', async () => { await pg.getByRole('button', { name: l('common:delete_this_item') }).first().click({ timeout: 2000 }); await pg.locator('.toast').first().waitFor({ timeout: 2000 }); }); await visit(pg, 'history-toast');
-  await reach('history-confirm', async () => { await pg.getByText(l('common:clear_all')).click({ timeout: 2000 }); await pg.getByRole('dialog').waitFor({ timeout: 2000 }); }); await visit(pg, 'history-confirm');
+  await reach('history-export', async () => { await pg.getByRole('button', { name: l('subtitle-record-detail:export') }).click({ timeout: 2000 }); await pg.getByRole('menu').waitFor({ timeout: 2000 }); }); await visit(pg, 'history-export');
+  await pg.keyboard.press('Escape'); await wait(pg, 200);
+  await reach('history-item-menu', async () => { await pg.locator('li button').filter({ hasText: l('common:audio_translation') }).first().click({ button: 'right', timeout: 2000 }); await pg.locator('.ctx-menu').waitFor({ timeout: 2000 }); }); await visit(pg, 'history-item-menu');
+  await reach('history-toast', async () => { await pg.locator('.ctx-menu').getByRole('menuitem', { name: l('common:delete') }).click({ timeout: 2000 }); await pg.locator('.toast').first().waitFor({ timeout: 2000 }); }); await visit(pg, 'history-toast');
+  await reach('history-more', async () => { await pg.getByRole('button', { name: l('history:more_actions') }).click({ timeout: 2000 }); await pg.getByRole('menuitem', { name: l('common:clear_all') }).waitFor({ timeout: 2000 }); }); await visit(pg, 'history-more');
+  await reach('history-confirm', async () => { await pg.getByRole('menuitem', { name: l('common:clear_all') }).click({ timeout: 2000 }); await pg.getByRole('dialog').waitFor({ timeout: 2000 }); }); await visit(pg, 'history-confirm');
   await pg.close();
   pg = await open('/setup/'); await visit(pg, 'setup'); await pg.close();
   // 初期設定：許諾確認（取得対象に同意が必要なモデルを含む場合のみ表示される手順）

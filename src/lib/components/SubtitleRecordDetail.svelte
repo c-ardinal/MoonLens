@@ -1,13 +1,14 @@
 <script lang="ts">
   import { t } from '$lib/i18n';
   /**
-   * 履歴詳細の音声翻訳（記録）：行一覧・再翻訳・書出し。
+   * 履歴詳細の音声翻訳（記録）：行一覧・再翻訳・出力。
    * 履歴詳細の枠内へ配置（見出し・本文・操作列の 3 部）。記録なしの履歴は `plain`（原文・訳文）を表示。
    */
   import type { Snippet } from 'svelte';
   import { onDestroy } from 'svelte';
-  import { Captions, Copy, Cpu, Cloud, FileText, Languages, Trash2 } from 'lucide-svelte';
-  import { copyText, notify, notifyError, undoable } from '$lib/toast.svelte';
+  import { Cpu, Cloud, Download, Languages } from 'lucide-svelte';
+  import MenuButton from '$lib/components/MenuButton.svelte';
+  import { notify, notifyError, undoable } from '$lib/toast.svelte';
   import { errorText } from '$lib/errors';
   import { dateLabel, kindLabel } from '$lib/history';
   import { extractText } from '$lib/result';
@@ -26,21 +27,21 @@
   let {
     entry,
     plain,
-    onchanged,
-    onremove
+    copies,
+    onchanged
   }: {
     entry: HistoryEntry;
     /** 記録なしの履歴の本文（原文・訳文）。 */
     plain: Snippet;
+    /** 全種別共通のコピー操作（操作列の先頭）。 */
+    copies: Snippet;
     /** 記録の変更後：一覧の再読込。 */
     onchanged: () => void;
-    onremove: () => void;
   } = $props();
 
   /** undefined：読込中、null：記録なし。 */
   let record = $state<SubtitleRecord | null | undefined>(undefined);
   let progress = $state<{ done: number; total: number } | null>(null);
-  let content = $state<SubtitleExportContent>('translated');
   let ctl: AbortController | null = null;
 
   /** 1 時間以上の記録は時刻欄を拡幅（H:MM:SS）。 */
@@ -49,8 +50,21 @@
   const CONTENT_LABELS: [SubtitleExportContent, string][] = [
     ['translated', 'common:translated_text'],
     ['original', 'common:source'],
-    ['both', 'subtitle-record-detail:both']
+    ['both', 'history:both_texts']
   ];
+  const FORMATS: SubtitleExportFormat[] = ['srt', 'txt'];
+  const formatLabel = (format: SubtitleExportFormat) => (format === 'srt' ? 'SRT' : t('common:text'));
+  /** 出力メニュー：形式単位の見出しと内容（訳文・原文・両文）。 */
+  const exportItems = $derived(
+    FORMATS.flatMap((format, i) => [
+      { heading: formatLabel(format), separator: i > 0 },
+      ...CONTENT_LABELS.map(([content, name]) => ({
+        id: `${format}-${content}`,
+        label: t(name),
+        run: () => save(format, content)
+      }))
+    ])
+  );
 
   function cancel() {
     ctl?.abort();
@@ -129,22 +143,14 @@
     }
   }
 
-  async function save(format: SubtitleExportFormat) {
-    const label = format === 'srt' ? 'SRT' : t('common:text');
+  async function save(format: SubtitleExportFormat, content: SubtitleExportContent) {
+    const label = formatLabel(format);
     try {
       const path = await exportSubtitleRecord(entry.id, format, content);
       if (path) notify(t('subtitle-record-detail:label_exported_file', { label, file: path.split(/[\\/]/).pop() ?? '' }));
     } catch (e) {
       notifyError(t('subtitle-record-detail:label_export_failed_error', { label, error: errorText(e) }));
     }
-  }
-
-  function copyTranslation() {
-    const text = record?.lines
-      .map((l) => l.translated)
-      .filter(Boolean)
-      .join('\n');
-    if (text) void copyText(text, 'common:translated_text');
   }
 </script>
 
@@ -192,6 +198,7 @@
 {/if}
 
 <div class="flex flex-wrap items-center gap-2 border-t border-border px-4 py-2">
+  {@render copies()}
   {#if record}
     {#if progress}
       <span class="text-sm tabular-nums text-ink-muted" role="status">{t('subtitle-record-detail:retranslating_done_total', { done: progress.done, total: progress.total })}</span>
@@ -201,32 +208,6 @@
         <Languages class="h-3.5 w-3.5" />
       </button>
     {/if}
-    <button class="sbtn icon neutral" title={t('subtitle-record-detail:export_srt')} aria-label={t('subtitle-record-detail:export_srt')} onclick={() => save('srt')}>
-      <Captions class="h-3.5 w-3.5" />
-    </button>
-    <button class="sbtn icon neutral" title={t('subtitle-record-detail:export_text')} aria-label={t('subtitle-record-detail:export_text')} onclick={() => save('txt')}>
-      <FileText class="h-3.5 w-3.5" />
-    </button>
-    <select
-      class="rounded-ml-sm border border-border bg-surface px-2 py-1.5 text-sm text-ink"
-      title={t('subtitle-record-detail:export_content')}
-      aria-label={t('subtitle-record-detail:export_content')}
-      bind:value={content}
-    >
-      {#each CONTENT_LABELS as [value, label] (value)}
-        <option {value}>{t(label)}</option>
-      {/each}
-    </select>
-    <button class="sbtn icon neutral" title={t('common:copy_translation')} aria-label={t('common:copy_translation')} onclick={copyTranslation}>
-      <Copy class="h-3.5 w-3.5" />
-    </button>
+    <MenuButton icon={Download} title={t('subtitle-record-detail:export')} items={exportItems} up />
   {/if}
-  <button
-    class="sbtn icon ml-auto"
-    title={t('common:delete_this_item')}
-    aria-label={t('common:delete_this_item')}
-    onclick={onremove}
-  >
-    <Trash2 class="h-3.5 w-3.5" />
-  </button>
 </div>
