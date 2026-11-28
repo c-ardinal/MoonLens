@@ -5,12 +5,15 @@
 export interface ContextItem {
   id: string;
   label: string;
-  run: () => unknown;
+  /** 子項目付き（`children`）の項目は省略可（子メニューを展開）。 */
+  run?: () => unknown;
   enabled?: boolean;
   /** 削除等の破壊的操作（警告色）。 */
   danger?: boolean;
   /** 直前へ区切線。 */
   separator?: boolean;
+  /** 子メニュー（右側へ展開、1 階層のみ）。 */
+  children?: ContextItem[];
 }
 
 let offered: ContextItem[] | null = null;

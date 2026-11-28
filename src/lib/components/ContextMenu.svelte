@@ -10,6 +10,12 @@
   let pos = $state({ x: 0, y: 0 });
   let active = $state(-1);
   let menu = $state<HTMLDivElement | null>(null);
+  /** 子メニュー：展開中の親項目の位置（-1：なし）と、子メニュー内の選択位置。 */
+  let sub = $state(-1);
+  let subActive = $state(-1);
+  let subMenu = $state<HTMLDivElement | null>(null);
+  let subPos = $state({ x: 0, y: 0 });
+  const children = $derived(sub >= 0 ? (items[sub]?.children ?? []) : []);
   /** 要素固有の項目を表示中。 */
   let custom = $state(false);
 
@@ -18,6 +24,7 @@
   function close() {
     items = [];
     active = -1;
+    closeSub();
   }
 
   async function onContextMenu(e: MouseEvent) {
@@ -58,37 +65,70 @@
 
   const enabled = (item: ContextItem) => item.enabled !== false;
 
-  async function run(item: ContextItem) {
+  async function run(item: ContextItem, i = -1) {
     if (!enabled(item)) return;
+    if (item.children) return openSub(i, true);
     close();
-    await item.run();
+    await item.run?.();
+  }
+
+  function closeSub() {
+    sub = -1;
+    subActive = -1;
+  }
+
+  /** 親項目の右側へ子メニューを展開（右端の超過時は左側）。`focus`：先頭の子項目を選択（キー操作）。 */
+  async function openSub(i: number, focus: boolean) {
+    if (i < 0 || !items[i]?.children?.length) return closeSub();
+    if (sub !== i) subActive = -1;
+    sub = i;
+    if (focus) subActive = next(items[i].children!, -1, 1);
+    await tick();
+    const row = menu?.querySelectorAll<HTMLElement>('[role="menuitem"]')[i]?.getBoundingClientRect();
+    const r = subMenu?.getBoundingClientRect();
+    if (!row || !r) return;
+    const right = row.right + 4;
+    subPos = {
+      x: right + r.width <= window.innerWidth ? right : Math.max(0, row.left - 4 - r.width),
+      y: Math.max(0, Math.min(row.top - 4, window.innerHeight - r.height))
+    };
+  }
+
+  /** `from` の次の有効項目（無ければ `from`）。 */
+  function next(list: ContextItem[], from: number, dir: 1 | -1): number {
+    const n = list.length;
+    for (let k = 1; k <= n; k++) {
+      const at = (from + dir * k + n * 2) % n;
+      if (enabled(list[at])) return at;
+    }
+    return from;
   }
 
   function step(dir: 1 | -1) {
-    const n = items.length;
-    for (let i = 1; i <= n; i++) {
-      const next = (active + dir * i + n * 2) % n;
-      if (enabled(items[next])) {
-        active = next;
-        return;
-      }
-    }
+    if (subActive >= 0) subActive = next(children, subActive, dir);
+    else active = active < 0 ? next(items, -1, 1) : next(items, active, dir);
   }
 
   // フォーカスは編集欄に維持（選択範囲の保持）。キー操作はウィンドウ側で先取。
   function onKeyDown(e: KeyboardEvent) {
     if (!open) return;
-    if (e.key === 'Escape') close();
+    const inSub = subActive >= 0;
+    if (e.key === 'Escape') inSub ? closeSub() : close();
     else if (e.key === 'ArrowDown') step(1);
-    else if (e.key === 'ArrowUp') step(active < 0 ? 1 : -1);
-    else if (e.key === 'Enter' && active >= 0) run(items[active]);
-    else return close();
+    else if (e.key === 'ArrowUp') step(-1);
+    else if (e.key === 'ArrowLeft' && inSub) closeSub();
+    else if (e.key === 'ArrowRight' && !inSub && active >= 0) openSub(active, true);
+    else if (e.key === 'Enter' && inSub) run(children[subActive]);
+    else if (e.key === 'Enter' && active >= 0) run(items[active], active);
+    else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+      /* 子メニューのない位置：無操作 */
+    } else return close();
     e.preventDefault();
     e.stopPropagation();
   }
 
   function onPointerDown(e: PointerEvent) {
-    if (open && !menu?.contains(e.target as Node)) close();
+    if (open && !menu?.contains(e.target as Node) && !subMenu?.contains(e.target as Node)) close();
   }
 </script>
 
@@ -123,13 +163,48 @@
         class:active={i === active}
         class:danger={item.danger}
         disabled={!enabled(item)}
-        onmouseenter={() => (active = enabled(item) ? i : -1)}
-        onclick={() => run(item)}
+        class:parent={!!item.children}
+        aria-haspopup={item.children ? 'menu' : undefined}
+        aria-expanded={item.children ? sub === i : undefined}
+        onmouseenter={() => {
+          active = enabled(item) ? i : -1;
+          if (enabled(item) && item.children) openSub(i, false);
+          else closeSub();
+        }}
+        onclick={() => run(item, i)}
       >
         {item.label}
       </button>
     {/each}
   </div>
+  {#if children.length}
+    <div
+      bind:this={subMenu}
+      class="ctx-menu"
+      role="menu"
+      tabindex="-1"
+      aria-label={items[sub]?.label}
+      style:left="{subPos.x}px"
+      style:top="{subPos.y}px"
+      onmousedown={(e) => e.preventDefault()}
+    >
+      {#each children as child, j (child.id)}
+        {#if child.separator}<div class="sep" role="separator"></div>{/if}
+        <button
+          type="button"
+          role="menuitem"
+          tabindex="-1"
+          class:active={j === subActive}
+          class:danger={child.danger}
+          disabled={!enabled(child)}
+          onmouseenter={() => (subActive = enabled(child) ? j : -1)}
+          onclick={() => run(child)}
+        >
+          {child.label}
+        </button>
+      {/each}
+    </div>
+  {/if}
 {/if}
 
 <style>
@@ -165,6 +240,19 @@
   }
   button.active {
     background: var(--ml-accent-soft);
+  }
+  /* 子メニュー付きの項目：右端へ展開の印（三角） */
+  button.parent {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+  }
+  button.parent::after {
+    content: '';
+    margin-left: auto;
+    border-left: 4px solid currentColor;
+    border-top: 4px solid transparent;
+    border-bottom: 4px solid transparent;
   }
   button.danger:not(:disabled) {
     color: var(--ml-px-red, #ef4444);
