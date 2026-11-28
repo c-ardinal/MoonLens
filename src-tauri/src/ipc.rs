@@ -2431,6 +2431,10 @@ pub async fn change_models_dir(
             md::rebase_paths(cfg, &from, &to);
         }
     }
+    if !move_models {
+        // A record found there is not from this move: never act on it.
+        let _ = std::fs::remove_file(to.join(md::MOVED_FROM_MARKER));
+    }
     if let Err(e) = state.settings.save(next) {
         if move_models {
             // The originals stay in use: drop the copies again.

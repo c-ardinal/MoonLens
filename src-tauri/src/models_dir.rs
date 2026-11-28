@@ -400,7 +400,14 @@ pub fn remove_originals(from: &Path, to: &Path, moved: &[PathBuf]) -> usize {
     let source = normalize(from);
     let mut left = 0;
     for rel in moved {
+        // Only plain relative paths: a record never reaches outside `from`.
+        if !rel.components().all(|c| matches!(c, Component::Normal(_))) {
+            continue;
+        }
         let original = from.join(rel);
+        if !original.parent().is_some_and(|p| resolves_into(p, &source)) {
+            continue;
+        }
         let Ok(md) = std::fs::metadata(&original) else {
             continue;
         };
@@ -691,5 +698,18 @@ mod tests {
             1
         );
         assert!(from.join("llm/m.gguf").exists());
+    }
+
+    #[test]
+    fn records_never_reach_outside_the_old_folder() {
+        let t = tempfile::tempdir().unwrap();
+        let (from, to) = (t.path().join("old"), t.path().join("new"));
+        put(&t.path().join("other"), "keep.txt", b"unrelated");
+        std::fs::create_dir_all(&from).unwrap();
+        std::fs::create_dir_all(&to).unwrap();
+        let outside = t.path().join("other/keep.txt");
+        let records = [outside.clone(), PathBuf::from("../other/keep.txt")];
+        remove_originals(&from, &to, &records);
+        assert!(outside.exists());
     }
 }
