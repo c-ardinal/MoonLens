@@ -16,6 +16,7 @@
   import { errorText } from '$lib/errors';
   import { notify } from '$lib/toast.svelte';
   import SettingRow from './SettingRow.svelte';
+  import { externalLink } from '$lib/external-link';
 
   type PluginUpdate = {
     plugin_id: string;
@@ -152,8 +153,8 @@
               <a
                 class="sbtn icon"
                 href={u.download_url}
-                target="_blank"
                 rel="noreferrer"
+                use:externalLink
                 title={t('plugins:download_update')}
                 aria-label={t('plugins:name_download_update', { name: p.name })}
               >

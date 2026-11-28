@@ -36,12 +36,20 @@ const LEGACY_RECOGNITION_FILE: &str = "text-recognition.rten";
 /// folders after it; README's removal steps list exactly those folders.
 pub const APP_IDENTIFIER: &str = "io.moonlens.app";
 
-/// Where every model lives: `<local app data>/io.moonlens.app/models`
-/// (`%LOCALAPPDATA%` on Windows, so multi-GB files never roam with the
-/// profile). Up to v0.1.0 models went to `<data dir>/moonlens/models`,
-/// outside the app's folders, so uninstalling left them behind; the first
-/// call moves such a folder over.
+/// Where every model lives: the folder the user chose
+/// (`storage.models_dir`, see [`crate::models_dir`]) or
+/// [`builtin_models_dir`].
 pub fn default_models_dir() -> Option<PathBuf> {
+    crate::models_dir::custom().or_else(builtin_models_dir)
+}
+
+/// The folder used when the user chose none:
+/// `<local app data>/io.moonlens.app/models` (`%LOCALAPPDATA%` on
+/// Windows, so multi-GB files never roam with the profile). Up to v0.1.0
+/// models went to `<data dir>/moonlens/models`, outside the app's
+/// folders, so uninstalling left them behind; the first call moves such
+/// a folder over.
+pub fn builtin_models_dir() -> Option<PathBuf> {
     static DIR: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
     DIR.get_or_init(|| {
         let new = local_data_base()?.join(APP_IDENTIFIER).join("models");

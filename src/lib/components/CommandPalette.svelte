@@ -1,5 +1,6 @@
 <script lang="ts">
   import { t } from '$lib/i18n';
+  import { EXTENSIONS_ENABLED } from '$lib/extensions';
   import { onMount } from 'svelte';
   import { goto } from '$app/navigation';
   import {
@@ -131,7 +132,8 @@
     { id: 'file', label: t('common:file_translation'), icon: FileIcon, run: go('/file/') },
     { id: 'settings', label: t('common:settings'), icon: SettingsIcon, run: go('/settings/') },
     { id: 'history', label: t('common:history'), hint: hint('open_history'), icon: History, run: go('/history/') },
-    { id: 'plugins', label: t('command-palette:manage_extensions'), icon: Puzzle, run: go('/settings/#section-plugins') },
+    // 拡張機能：無効化中は項目自体を非表示（EXTENSIONS_ENABLED）
+    ...(!EXTENSIONS_ENABLED ? [] : [{ id: 'plugins', label: t('command-palette:manage_extensions'), icon: Puzzle, run: go('/settings/#section-plugins') }]),
     { id: 'quit', label: t('command-palette:quit_moonlens'), icon: Power, run: () => quitApp() }
   ]);
 

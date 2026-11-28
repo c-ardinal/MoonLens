@@ -758,6 +758,7 @@ impl FileSubtitleService {
                                 duration_ms: cue.end_ms - cue.start_ms,
                                 speaker: None,
                                 language: inner.target_language.clone(),
+                                record: None,
                             });
                             Some(cue)
                         }

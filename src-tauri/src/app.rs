@@ -71,6 +71,7 @@ macro_rules! all_commands {
             ipc::close_subtitle_window,
             ipc::set_subtitle_source,
             ipc::subtitle_session,
+            ipc::set_subtitle_language,
             ipc::set_subtitle_mouse,
             ipc::list_audio_apps,
             ipc::get_onboarding_status,
@@ -147,6 +148,9 @@ macro_rules! all_commands {
             ipc::hide_main,
             ipc::quit_app,
             ipc::data_locations,
+            ipc::pick_models_dir,
+            ipc::check_models_dir,
+            ipc::change_models_dir,
             ipc::list_orphan_llm_files,
             ipc::delete_orphan_llm_file,
         ]
@@ -200,6 +204,13 @@ pub fn build() -> Result<()> {
             let settings = Arc::new(SettingsStore::load_or_default(&handle)?);
             crate::apply_log_level(settings.snapshot().privacy.log_level);
             crate::i18n::apply(&settings.snapshot().appearance.ui_language);
+            crate::models_dir::apply(&settings.snapshot().storage.models_dir);
+            // Originals a move could not delete while they were loaded.
+            std::thread::spawn(|| {
+                if let Some(dir) = crate::providers::ocr_ocrs::default_models_dir() {
+                    crate::models_dir::finish_pending(&dir);
+                }
+            });
             let settings_watcher = Watcher::spawn(settings.clone())?;
             // Wire disk reloads to the parts of the app that need to
             // react (providers + hotkeys). `subscribe` returns a fresh
@@ -214,6 +225,7 @@ pub fn build() -> Result<()> {
             tauri::async_runtime::spawn(async move {
                 while let Ok(snapshot) = reload_rx.recv().await {
                     crate::apply_log_level(snapshot.privacy.log_level);
+                    crate::models_dir::apply(&snapshot.storage.models_dir);
                     if crate::i18n::apply(&snapshot.appearance.ui_language) {
                         retitle(&reload_handle);
                     }
@@ -241,6 +253,13 @@ pub fn build() -> Result<()> {
                 }
             });
             let storage = Arc::new(Storage::open_or_recover(&handle)?);
+            {
+                // The history page reloads its list on this event.
+                let emit_handle = handle.clone();
+                storage.set_on_change(move || {
+                    let _ = tauri::Emitter::emit(&emit_handle, "moonlens://history-changed", ());
+                });
+            }
             {
                 // History written before the retention settings changed.
                 let st = settings.snapshot();
@@ -391,12 +410,18 @@ fn tray_menu(app: &AppHandle) -> Result<Menu<tauri::Wry>> {
     let history = item("history", tr!("common:history"))?;
     let sep = tauri::menu::PredefinedMenuItem::separator(app)?;
     let quit = item("quit", tr!("app:quit"))?;
-    Ok(Menu::with_items(
-        app,
-        &[
-            &open, &capture, &pause, &subtitle, &plugins, &history, &sep, &quit,
-        ],
-    )?)
+    // Extensions entry: hidden while the plugin subsystem is off.
+    let mut items: Vec<&dyn tauri::menu::IsMenuItem<tauri::Wry>> =
+        vec![&open, &capture, &pause, &subtitle];
+    if crate::plugins::PLUGINS_ENABLED {
+        items.push(&plugins);
+    }
+    items.extend([
+        &history as &dyn tauri::menu::IsMenuItem<tauri::Wry>,
+        &sep,
+        &quit,
+    ]);
+    Ok(Menu::with_items(app, &items)?)
 }
 
 /// Re-word the tray menu and the audio translation windows' titles after

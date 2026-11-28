@@ -75,6 +75,58 @@ pub fn cancel(id: &str) -> bool {
     }
 }
 
+/// Downloads in flight and whether the models folder is being moved
+/// (see [`crate::models_dir`]): neither starts while the other runs.
+#[derive(Default)]
+struct StoreUse {
+    downloads: usize,
+    moving: bool,
+}
+
+fn store_use() -> &'static Mutex<StoreUse> {
+    static USE: OnceLock<Mutex<StoreUse>> = OnceLock::new();
+    USE.get_or_init(|| Mutex::new(StoreUse::default()))
+}
+
+/// Held while a download writes into the models folder.
+pub struct DownloadGuard(());
+
+impl Drop for DownloadGuard {
+    fn drop(&mut self) {
+        store_use().lock().downloads -= 1;
+    }
+}
+
+/// Start writing into the models folder; `None` while it is being moved.
+pub fn begin_download() -> Option<DownloadGuard> {
+    let mut u = store_use().lock();
+    if u.moving {
+        return None;
+    }
+    u.downloads += 1;
+    Some(DownloadGuard(()))
+}
+
+/// Held while the models folder is being moved.
+pub struct MoveGuard(());
+
+impl Drop for MoveGuard {
+    fn drop(&mut self) {
+        store_use().lock().moving = false;
+    }
+}
+
+/// Start moving the models folder; `None` while a download runs or
+/// another move is under way.
+pub fn begin_move() -> Option<MoveGuard> {
+    let mut u = store_use().lock();
+    if u.moving || u.downloads > 0 {
+        return None;
+    }
+    u.moving = true;
+    Some(MoveGuard(()))
+}
+
 /// Headroom left free after a download, so the disk is never filled to
 /// the last byte.
 pub const FREE_SPACE_MARGIN: u64 = 512 << 20;
@@ -128,6 +180,9 @@ pub async fn install(
     if is_installed(dir, m) {
         return Ok(target);
     }
+    let Some(_writing) = begin_download() else {
+        anyhow::bail!("{}", crate::tr!("models-dir:moving"));
+    };
     std::fs::create_dir_all(dir)?;
 
     let cancel_flag = Arc::new(AtomicBool::new(false));
@@ -265,6 +320,18 @@ mod tests {
         size: 4096,
         sha256: "00",
     };
+
+    #[test]
+    fn downloads_and_moves_exclude_each_other() {
+        let d = begin_download().unwrap();
+        assert!(begin_move().is_none());
+        drop(d);
+        let m = begin_move().unwrap();
+        assert!(begin_download().is_none());
+        assert!(begin_move().is_none());
+        drop(m);
+        assert!(begin_download().is_some());
+    }
 
     #[test]
     fn installed_requires_exact_size() {
