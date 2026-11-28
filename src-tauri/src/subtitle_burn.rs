@@ -540,10 +540,16 @@ pub fn burn(
     // ffmpeg runs in the work folder: relative paths would point there.
     let input = std::path::absolute(job.input)?;
     let output = std::path::absolute(job.output)?;
+    // A bare name is looked up on the PATH; any other relative path is
+    // taken from here, before the work folder applies.
+    let ffmpeg = match job.ffmpeg.parent() {
+        Some(dir) if !dir.as_os_str().is_empty() => std::path::absolute(job.ffmpeg)?,
+        _ => job.ffmpeg.to_path_buf(),
+    };
     if same_file(&input, &output) {
         return Err(BurnError::SameAsSource);
     }
-    let mut probe = probe(job.ffmpeg, &input, cancel)?;
+    let mut probe = probe(&ffmpeg, &input, cancel)?;
     // 4:2:0 encoders (x264 and others) need even sizes: an odd frame gets
     // one black row or column, and every later step uses the padded size.
     let odd = probe.width % 2 == 1 || probe.height % 2 == 1;
@@ -551,7 +557,7 @@ pub fn burn(
     probe.height += probe.height % 2;
     let encoder = match job.encoder {
         Some(e) => e,
-        None => match pick_encoder(job.ffmpeg, probe.width, probe.height, cancel) {
+        None => match pick_encoder(&ffmpeg, probe.width, probe.height, cancel) {
             _ if cancel.load(Ordering::Relaxed) => return Err(BurnError::Cancelled),
             Some(e) => e,
             None => return Err(BurnError::NoEncoder),
@@ -594,7 +600,7 @@ pub fn burn(
     // of the user's, and only it is removed on failure.
     let partial = Staging::reserve(&output)?;
 
-    let mut cmd = command(job.ffmpeg);
+    let mut cmd = command(&ffmpeg);
     cmd.current_dir(&work)
         .args(["-hide_banner", "-nostats", "-loglevel", "error", "-y"])
         .args(["-progress", "pipe:1", "-stats_period", "0.5"])
@@ -1065,6 +1071,33 @@ mod tests {
         assert_eq!((report.width, report.height), (322, 182));
         let p = probe(&ffmpeg, &odd, &AtomicBool::new(false)).unwrap();
         assert_eq!((p.width, p.height), (322, 182));
+
+        // A relative ffmpeg path is taken from the current folder, not
+        // from the work folder ffmpeg runs in.
+        #[cfg(unix)]
+        {
+            let link_dir = Path::new("target").join(format!("ff-rel-{}", std::process::id()));
+            std::fs::create_dir_all(&link_dir).unwrap();
+            let link = link_dir.join("ffmpeg");
+            let _ = std::fs::remove_file(&link);
+            std::os::unix::fs::symlink(std::fs::canonicalize(&ffmpeg).unwrap(), &link).unwrap();
+            assert!(link.is_relative());
+            let relative = burn(
+                &Job {
+                    ffmpeg: &link,
+                    input: &input,
+                    output: &dir.join("relative.mp4"),
+                    lines: &lines,
+                    content: ExportContent::Translated,
+                    language: "ja",
+                    encoder: Some(report.encoder),
+                },
+                |_| {},
+                &AtomicBool::new(false),
+            );
+            std::fs::remove_dir_all(&link_dir).unwrap();
+            assert!(relative.is_ok(), "{:?}", relative.err());
+        }
 
         // A quarter-turned video is laid out on its upright frame.
         let turned = dir.join("turned.mp4");
