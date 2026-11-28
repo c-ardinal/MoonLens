@@ -2297,6 +2297,7 @@ fn models_dir_problem(p: crate::models_dir::Problem) -> String {
         Problem::Nested => tr!("models-dir:nested"),
         Problem::NotAbsolute => tr!("models-dir:not_absolute"),
         Problem::Conflict(rel) => tr!("models-dir:conflict", name = rel.display()),
+        Problem::LinkedFolder(rel) => tr!("models-dir:linked_folder", name = rel.display()),
         Problem::NoSpace { need, free } => {
             tr!("models-dir:no_space", need = gb(need), free = gb(free))
         }
@@ -2411,6 +2412,12 @@ pub async fn change_models_dir(
     } else {
         to.display().to_string()
     };
+    if move_models {
+        // Models picked by path from the old folder move along.
+        for cfg in next.providers.configs.values_mut() {
+            md::rebase_paths(cfg, &from, &to);
+        }
+    }
     if let Err(e) = state.settings.save(next) {
         if move_models {
             // The originals stay in use: drop the copies again.

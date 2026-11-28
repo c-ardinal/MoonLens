@@ -490,6 +490,7 @@
   "model-choice:this_model_is_in_use_choose_a": "This model is in use. Choose a replacement before deleting.",
   "models-dir:busy": "A model download or move is running. Try again when it finishes",
   "models-dir:conflict": "A different file with this name is already there: {name}",
+  "models-dir:linked_folder": "A linked folder cannot be moved: {name}",
   "models-dir:move_failed": "Move failed: {e}",
   "models-dir:moving": "Models are being moved. Try again when it finishes",
   "models-dir:nested": "Choose a folder outside the current one",

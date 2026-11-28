@@ -490,6 +490,7 @@
   "model-choice:this_model_is_in_use_choose_a": "使用中モデル。削除前に代替モデル選択",
   "models-dir:busy": "モデルの取得・移動中。完了後に再実行",
   "models-dir:conflict": "変更先に同名の別ファイルが存在：{name}",
+  "models-dir:linked_folder": "リンク先のフォルダーは移動不可：{name}",
   "models-dir:move_failed": "移動失敗：{e}",
   "models-dir:moving": "モデルの保存先を移動中。完了後に再実行",
   "models-dir:nested": "現在の保存先の内側・上位のフォルダーは指定不可",

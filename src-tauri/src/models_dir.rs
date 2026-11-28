@@ -85,6 +85,8 @@ pub enum Problem {
     NotAbsolute,
     /// The destination holds another file under this name.
     Conflict(PathBuf),
+    /// A linked folder: its files live elsewhere and are not moved.
+    LinkedFolder(PathBuf),
     NoSpace {
         need: u64,
         free: u64,
@@ -144,10 +146,13 @@ fn dunce_canonical(p: &Path) -> std::io::Result<PathBuf> {
 /// Every file under `from` and what moving it to `to` takes.
 pub fn plan(from: &Path, to: &Path) -> Result<Plan, Problem> {
     let mut plan = Plan::default();
-    let mut files = Vec::new();
-    walk(from, Path::new(""), &mut files);
-    files.sort();
-    for (rel, size) in files {
+    let (mut found, mut links) = (Vec::new(), Vec::new());
+    walk(from, Path::new(""), &mut found, &mut links);
+    if let Some(link) = links.into_iter().next() {
+        return Err(Problem::LinkedFolder(link));
+    }
+    found.sort();
+    for (rel, size) in found {
         match std::fs::metadata(to.join(&rel)) {
             Ok(md) if md.is_file() && md.len() == size => plan.present.push(rel),
             Ok(_) => return Err(Problem::Conflict(rel)),
@@ -168,28 +173,74 @@ pub fn check_space(plan: &Plan, free: Option<u64>, margin: u64) -> Result<(), Pr
     }
 }
 
-fn walk(root: &Path, rel: &Path, out: &mut Vec<(PathBuf, u64)>) {
+/// Every file under `root` with its size. A linked file counts as the
+/// file it points to (its content is copied; deleting the original only
+/// drops the link). A linked folder is not entered: its files belong to
+/// another place, so it goes to `links` instead.
+fn walk(root: &Path, rel: &Path, out: &mut Vec<(PathBuf, u64)>, links: &mut Vec<PathBuf>) {
     let Ok(rd) = std::fs::read_dir(root.join(rel)) else {
         return;
     };
     for e in rd.filter_map(|e| e.ok()) {
         let name = e.file_name();
         let r = rel.join(&name);
-        match e.file_type() {
-            Ok(t) if t.is_dir() => walk(root, &r, out),
-            Ok(t) if t.is_file() => {
-                let n = name.to_string_lossy();
-                // Leftovers of an earlier move, never models.
-                if (rel.as_os_str().is_empty() && n == MOVED_FROM_MARKER)
-                    || n.ends_with(COPY_SUFFIX)
-                {
+        let Ok(t) = e.file_type() else { continue };
+        if t.is_dir() {
+            walk(root, &r, out, links);
+            continue;
+        }
+        let md = if t.is_symlink() {
+            match std::fs::metadata(e.path()) {
+                Ok(md) if md.is_dir() => {
+                    links.push(r);
                     continue;
                 }
-                out.push((r, e.metadata().map(|m| m.len()).unwrap_or(0)));
+                Ok(md) => md,
+                Err(_) => continue,
             }
-            _ => {}
+        } else {
+            match e.metadata() {
+                Ok(md) => md,
+                Err(_) => continue,
+            }
+        };
+        if !md.is_file() {
+            continue;
+        }
+        let n = name.to_string_lossy();
+        // Leftovers of an earlier move, never models.
+        if (rel.as_os_str().is_empty() && n == MOVED_FROM_MARKER) || n.ends_with(COPY_SUFFIX) {
+            continue;
+        }
+        out.push((r, md.len()));
+    }
+}
+
+fn files(root: &Path) -> Vec<(PathBuf, u64)> {
+    let mut out = Vec::new();
+    walk(root, Path::new(""), &mut out, &mut Vec::new());
+    out
+}
+
+/// Point the provider paths (`model_path`, `models_dir`) of `config`
+/// that lie inside `from` at the same place inside `to`. True when one
+/// changed.
+pub fn rebase_paths(config: &mut serde_json::Value, from: &Path, to: &Path) -> bool {
+    let Some(obj) = config.as_object_mut() else {
+        return false;
+    };
+    let mut changed = false;
+    for key in ["model_path", "models_dir"] {
+        let Some(serde_json::Value::String(p)) = obj.get_mut(key) else {
+            continue;
+        };
+        let path = PathBuf::from(p.as_str());
+        if let Ok(rel) = path.strip_prefix(from) {
+            *p = to.join(rel).to_string_lossy().into_owned();
+            changed = true;
         }
     }
+    changed
 }
 
 /// `progress(copied_bytes, total_bytes)`.
@@ -278,10 +329,8 @@ pub fn write_marker(from: &Path, to: &Path) -> std::io::Result<()> {
 /// then the folders left empty. Returns how many originals remain
 /// undeleted (in use, or no copy).
 pub fn remove_originals(from: &Path, to: &Path) -> usize {
-    let mut files = Vec::new();
-    walk(from, Path::new(""), &mut files);
     let mut left = 0;
-    for (rel, size) in files {
+    for (rel, size) in files(from) {
         let copied = std::fs::metadata(to.join(&rel))
             .map(|m| m.is_file() && m.len() == size)
             .unwrap_or(false);
@@ -321,9 +370,7 @@ pub fn finish_pending(root: &Path) {
         remove_originals(&from, root);
     }
     // Only originals without a copy (not ours to delete) may remain.
-    let mut files = Vec::new();
-    walk(&from, Path::new(""), &mut files);
-    let pending = files.iter().any(|(rel, size)| {
+    let pending = files(&from).iter().any(|(rel, size)| {
         std::fs::metadata(root.join(rel))
             .map(|m| m.len() == *size)
             .unwrap_or(false)
@@ -414,8 +461,7 @@ mod tests {
         // A file that vanished after planning makes the copy fail.
         p.copy.push((PathBuf::from("gone.bin"), 1));
         assert!(copy(&p, &from, &to, &noop).is_err());
-        let mut left = Vec::new();
-        walk(&to, Path::new(""), &mut left);
+        let left = files(&to);
         assert!(left.is_empty(), "{left:?}");
         assert!(from.join("a.bin").exists() && from.join("b.bin").exists());
     }
@@ -482,5 +528,50 @@ mod tests {
         assert_eq!(parse("models"), None);
         let abs = std::env::temp_dir().join("m");
         assert_eq!(parse(&abs.to_string_lossy()), Some(abs));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn linked_files_are_copied_and_linked_folders_stop_the_move() {
+        let t = tempfile::tempdir().unwrap();
+        let (from, to, elsewhere) = (
+            t.path().join("old"),
+            t.path().join("new"),
+            t.path().join("x"),
+        );
+        put(&elsewhere, "m.gguf", b"model");
+        std::fs::create_dir_all(from.join("llm")).unwrap();
+        std::os::unix::fs::symlink(elsewhere.join("m.gguf"), from.join("llm/m.gguf")).unwrap();
+        let p = plan(&from, &to).unwrap();
+        assert_eq!(p.copy, vec![(PathBuf::from("llm/m.gguf"), 5)]);
+        copy(&p, &from, &to, &noop).unwrap();
+        assert_eq!(std::fs::read(to.join("llm/m.gguf")).unwrap(), b"model");
+        assert_eq!(remove_originals(&from, &to), 0);
+        // Only the link went; the file it pointed to stays.
+        assert!(elsewhere.join("m.gguf").exists());
+
+        std::fs::create_dir_all(&from).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, from.join("whisper")).unwrap();
+        assert_eq!(
+            plan(&from, &to),
+            Err(Problem::LinkedFolder(PathBuf::from("whisper")))
+        );
+    }
+
+    #[test]
+    fn provider_paths_inside_the_old_folder_follow_the_move() {
+        let (from, to) = (Path::new("/old"), Path::new("/new"));
+        let mut cfg = serde_json::json!({
+            "model_path": "/old/llm/custom.gguf",
+            "models_dir": "/elsewhere",
+            "model": "plamo"
+        });
+        assert!(rebase_paths(&mut cfg, from, to));
+        assert_eq!(
+            cfg["model_path"],
+            Path::new("/new/llm/custom.gguf").to_string_lossy().as_ref()
+        );
+        assert_eq!(cfg["models_dir"], "/elsewhere");
+        assert!(!rebase_paths(&mut cfg, from, to));
     }
 }
