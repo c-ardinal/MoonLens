@@ -735,7 +735,7 @@ pub fn names(sets: &LayoutSets) -> Vec<(String, String)> {
 
 /// Run a set command from the tray menu. The main window is not shown
 /// on success (restored windows and the updated menu are the answer);
-/// a failure becomes a notice there.
+/// a failure becomes a notice on the home screen (notices show there only).
 pub fn from_tray(app: &AppHandle, restore: Option<String>) {
     const NOTICE: &str = "layout_tray";
     let app = app.clone();
@@ -750,7 +750,7 @@ pub fn from_tray(app: &AppHandle, restore: Option<String>) {
             Err(coded) => {
                 let message = coded.split_once('|').map_or(coded.as_str(), |(_, m)| m);
                 crate::notices::push(NOTICE, message.to_string(), None);
-                crate::app::show_main_window(&app);
+                crate::app::route_main(&app, "/");
             }
         }
     });
