@@ -23,6 +23,10 @@ pub struct Recorder {
     conversation: bool,
     /// Languages of a run that does not follow the settings.
     fixed: Option<(String, String)>,
+    /// Lines come from loops that run side by side (a video call: one
+    /// per person) and finish in any order: each keeps the time it was
+    /// heard at, and may overlap the line before.
+    concurrent: bool,
     state: Mutex<State>,
 }
 
@@ -57,6 +61,7 @@ impl Recorder {
             settings,
             conversation: false,
             fixed: None,
+            concurrent: false,
             state: Mutex::new(State::default()),
         }
     }
@@ -64,6 +69,13 @@ impl Recorder {
     /// The run is a face-to-face conversation.
     pub fn conversation(mut self, conversation: bool) -> Self {
         self.conversation = conversation;
+        self
+    }
+
+    /// The lines come from loops that run side by side (see
+    /// [`Recorder::concurrent`]'s field).
+    pub fn concurrent(mut self, concurrent: bool) -> Self {
+        self.concurrent = concurrent;
         self
     }
 
@@ -218,9 +230,12 @@ impl Recorder {
             return;
         };
         let end = i64::try_from(at_ms).unwrap_or(i64::MAX);
-        let start = end
-            .saturating_sub(i64::try_from(duration_ms).unwrap_or(i64::MAX))
-            .max(st.last_end_ms);
+        let heard = end.saturating_sub(i64::try_from(duration_ms).unwrap_or(i64::MAX));
+        let start = if self.concurrent {
+            heard
+        } else {
+            heard.max(st.last_end_ms)
+        };
         let end = end.max(start.saturating_add(1));
         match self
             .storage
@@ -859,6 +874,22 @@ mod tests {
         );
         let row = f.storage.recent(1).unwrap().remove(0);
         assert_eq!(row.result_text.as_deref(), Some("店に行った。\n帰宅した。"));
+    }
+
+    #[test]
+    fn concurrent_lines_keep_the_time_they_were_heard_at() {
+        let f = fixture();
+        let recorder = Recorder::new(f.storage.clone(), f.settings.clone()).concurrent(true);
+        recorder.observe(&SubtitleEvent::Started {
+            device: "call".into(),
+            source: AudioSource::Call { pid: 1 },
+        });
+        // The other person's reply was translated first.
+        recorder.observe(&numbered(2, "Yes.", "はい。", 5_000, 1_000));
+        recorder.observe(&numbered(1, "駅は？", "Station?", 2_000, 2_000));
+        let lines = only_record(&f.storage).lines;
+        let times: Vec<_> = lines.iter().map(|l| (l.start_ms, l.end_ms)).collect();
+        assert_eq!(times, [(4_000, 5_000), (0, 2_000)]);
     }
 
     #[test]

@@ -701,7 +701,8 @@ impl SubtitleService {
             .unwrap_or_default();
         let target_in = target.clone();
         let recorder = Recorder::new(self.storage.clone(), self.settings.clone())
-            .conversation(source.is_conversation());
+            .conversation(source.is_conversation())
+            .concurrent(matches!(source, AudioSource::Call { .. }));
         let id = label.to_string();
         let started = SubtitleEvent::Started {
             device: device.clone(),
