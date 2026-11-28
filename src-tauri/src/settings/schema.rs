@@ -440,6 +440,10 @@ pub struct StorageSettings {
     pub max_entries: u32,
     pub encrypt_at_rest: bool,
     pub save_capture_images: bool,
+    /// Folder of the downloaded models (absolute path). Empty: the
+    /// built-in folder under the app's local data. Changed from the
+    /// settings screen, which moves the models along (`crate::models_dir`).
+    pub models_dir: String,
 }
 
 impl Default for StorageSettings {
@@ -451,6 +455,7 @@ impl Default for StorageSettings {
             max_entries: 10_000,
             encrypt_at_rest: false,
             save_capture_images: true,
+            models_dir: String::new(),
         }
     }
 }

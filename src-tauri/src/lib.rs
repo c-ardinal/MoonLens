@@ -33,6 +33,7 @@ pub mod lens_text;
 pub mod macos_permissions;
 pub mod media_audio;
 pub mod model_idle;
+pub mod models_dir;
 pub mod notices;
 pub mod overlay;
 pub mod pipeline;

@@ -110,6 +110,9 @@ retention_days = 90
 max_entries = 10000
 encrypt_at_rest = false
 save_capture_images = true
+# Folder of the downloaded models (absolute path). "" = the built-in
+# folder. Change it from Settings to move the models along.
+models_dir = ""
 
 [performance]
 streaming_debounce_ms = 50

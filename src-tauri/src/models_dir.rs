@@ -1,0 +1,486 @@
+//! The folder models are kept in, and moving them to another one.
+//!
+//! `storage.models_dir` names the folder (empty: the built-in one, see
+//! [`crate::providers::ocr_ocrs::builtin_models_dir`]). Every catalog
+//! resolves its folder through [`crate::providers::ocr_ocrs::default_models_dir`],
+//! which reads [`custom`], so a change applies to the next download or
+//! model load without a restart.
+//!
+//! A move never loses a model: every file is copied (to a temporary name,
+//! flushed, renamed into place) before the setting switches, and an
+//! original is deleted only once a copy of the same size sits in the new
+//! folder. Files that cannot be deleted yet (still loaded, e.g. the ONNX
+//! Runtime library) stay listed in a marker file in the new folder;
+//! [`finish_pending`] deletes them at the next start.
+//! Files already in the destination are never overwritten: an identical
+//! one (same size) is kept and counts as moved, a different one stops the
+//! move before anything is copied.
+
+use std::io::{Read, Write};
+use std::path::{Component, Path, PathBuf};
+
+use parking_lot::RwLock;
+
+/// Lists, in the new folder, the folder a move came from; removed once
+/// every moved original is gone.
+pub const MOVED_FROM_MARKER: &str = ".moonlens-moved-from";
+/// Suffix of a file being copied; renamed away once complete.
+const COPY_SUFFIX: &str = ".moonlens-copy";
+
+static CUSTOM: RwLock<Option<PathBuf>> = RwLock::new(None);
+
+/// The folder the user chose, if any.
+pub fn custom() -> Option<PathBuf> {
+    CUSTOM.read().clone()
+}
+
+/// Apply `storage.models_dir`. Returns true when the folder changed.
+/// A relative path is ignored (the built-in folder is used): it would
+/// depend on the working directory.
+pub fn apply(setting: &str) -> bool {
+    let next = parse(setting);
+    if !setting.trim().is_empty() && next.is_none() {
+        tracing::warn!("storage.models_dir is not an absolute path, ignored: {setting}");
+    }
+    let mut cur = CUSTOM.write();
+    if *cur == next {
+        return false;
+    }
+    *cur = next;
+    true
+}
+
+fn parse(setting: &str) -> Option<PathBuf> {
+    let s = setting.trim();
+    (!s.is_empty())
+        .then(|| PathBuf::from(s))
+        .filter(|p| p.is_absolute())
+}
+
+/// What a move from `from` to `to` would do.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Plan {
+    /// Files to copy (relative paths) and their sizes.
+    pub copy: Vec<(PathBuf, u64)>,
+    /// Files the destination already holds with the same size.
+    pub present: Vec<PathBuf>,
+}
+
+impl Plan {
+    pub fn bytes(&self) -> u64 {
+        self.copy.iter().map(|(_, n)| n).sum()
+    }
+    pub fn is_empty(&self) -> bool {
+        self.copy.is_empty() && self.present.is_empty()
+    }
+}
+
+/// Why a folder cannot take the models.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Problem {
+    /// The folder in use now.
+    Same,
+    /// Inside the folder in use, or containing it.
+    Nested,
+    NotAbsolute,
+    /// The destination holds another file under this name.
+    Conflict(PathBuf),
+    NoSpace {
+        need: u64,
+        free: u64,
+    },
+}
+
+/// Whether `to` can become the models folder instead of `from`.
+pub fn check_target(from: &Path, to: &Path) -> Result<(), Problem> {
+    if !to.is_absolute() {
+        return Err(Problem::NotAbsolute);
+    }
+    let (f, t) = (normalize(from), normalize(to));
+    if f == t {
+        return Err(Problem::Same);
+    }
+    if t.starts_with(&f) || f.starts_with(&t) {
+        return Err(Problem::Nested);
+    }
+    Ok(())
+}
+
+/// Path with `.` / `..` folded and, where the folder exists, links
+/// resolved, so two spellings of one folder compare equal.
+fn normalize(p: &Path) -> PathBuf {
+    if let Ok(c) = dunce_canonical(p) {
+        return c;
+    }
+    let mut out = PathBuf::new();
+    for c in p.components() {
+        match c {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                out.pop();
+            }
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// `canonicalize` without Windows' `\\?\` prefix (which would make an
+/// existing and a not yet existing folder never compare equal).
+fn dunce_canonical(p: &Path) -> std::io::Result<PathBuf> {
+    let c = std::fs::canonicalize(p)?;
+    #[cfg(windows)]
+    {
+        let s = c.to_string_lossy();
+        if let Some(rest) = s.strip_prefix(r"\\?\") {
+            if !rest.starts_with("UNC\\") {
+                return Ok(PathBuf::from(rest));
+            }
+        }
+    }
+    Ok(c)
+}
+
+/// Every file under `from` and what moving it to `to` takes.
+pub fn plan(from: &Path, to: &Path) -> Result<Plan, Problem> {
+    let mut plan = Plan::default();
+    let mut files = Vec::new();
+    walk(from, Path::new(""), &mut files);
+    files.sort();
+    for (rel, size) in files {
+        match std::fs::metadata(to.join(&rel)) {
+            Ok(md) if md.is_file() && md.len() == size => plan.present.push(rel),
+            Ok(_) => return Err(Problem::Conflict(rel)),
+            Err(_) => plan.copy.push((rel, size)),
+        }
+    }
+    Ok(plan)
+}
+
+/// Fail when the volume of `to` cannot take `plan` (leaving `margin`).
+pub fn check_space(plan: &Plan, free: Option<u64>, margin: u64) -> Result<(), Problem> {
+    let need = plan.bytes();
+    match free {
+        Some(free) if need > 0 && need.saturating_add(margin) > free => {
+            Err(Problem::NoSpace { need, free })
+        }
+        _ => Ok(()),
+    }
+}
+
+fn walk(root: &Path, rel: &Path, out: &mut Vec<(PathBuf, u64)>) {
+    let Ok(rd) = std::fs::read_dir(root.join(rel)) else {
+        return;
+    };
+    for e in rd.filter_map(|e| e.ok()) {
+        let name = e.file_name();
+        let r = rel.join(&name);
+        match e.file_type() {
+            Ok(t) if t.is_dir() => walk(root, &r, out),
+            Ok(t) if t.is_file() => {
+                let n = name.to_string_lossy();
+                // Leftovers of an earlier move, never models.
+                if (rel.as_os_str().is_empty() && n == MOVED_FROM_MARKER)
+                    || n.ends_with(COPY_SUFFIX)
+                {
+                    continue;
+                }
+                out.push((r, e.metadata().map(|m| m.len()).unwrap_or(0)));
+            }
+            _ => {}
+        }
+    }
+}
+
+/// `progress(copied_bytes, total_bytes)`.
+pub type Progress<'a> = &'a (dyn Fn(u64, u64) + Sync);
+
+/// Copy the files of `plan` from `from` into `to`; returns the files
+/// made. On failure the copies made so far are removed again and `from`
+/// is untouched.
+pub fn copy(
+    plan: &Plan,
+    from: &Path,
+    to: &Path,
+    progress: Progress,
+) -> std::io::Result<Vec<PathBuf>> {
+    let total = plan.bytes();
+    let mut done = 0u64;
+    let mut made: Vec<PathBuf> = Vec::new();
+    let result = (|| {
+        std::fs::create_dir_all(to)?;
+        for (rel, _) in &plan.copy {
+            let dst = to.join(rel);
+            if let Some(parent) = dst.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            let tmp = with_suffix(&dst);
+            copy_file(&from.join(rel), &tmp, &mut |n| {
+                done += n;
+                progress(done, total);
+            })
+            .inspect_err(|_| {
+                let _ = std::fs::remove_file(&tmp);
+            })?;
+            std::fs::rename(&tmp, &dst).inspect_err(|_| {
+                let _ = std::fs::remove_file(&tmp);
+            })?;
+            made.push(dst);
+        }
+        Ok(())
+    })();
+    match result {
+        Ok(()) => Ok(made),
+        Err(e) => {
+            discard(&made);
+            Err(e)
+        }
+    }
+}
+
+/// Delete the files a [`copy`] made (the switch did not happen).
+pub fn discard(made: &[PathBuf]) {
+    for p in made {
+        let _ = std::fs::remove_file(p);
+    }
+}
+
+fn with_suffix(p: &Path) -> PathBuf {
+    let mut s = p.as_os_str().to_owned();
+    s.push(COPY_SUFFIX);
+    PathBuf::from(s)
+}
+
+fn copy_file(src: &Path, dst: &Path, step: &mut dyn FnMut(u64)) -> std::io::Result<()> {
+    let mut input = std::fs::File::open(src)?;
+    let mut output = std::fs::File::create(dst)?;
+    let mut buf = vec![0u8; 4 << 20];
+    loop {
+        let n = input.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        output.write_all(&buf[..n])?;
+        step(n as u64);
+    }
+    output.sync_all()
+}
+
+/// Record in `to` that its models came from `from`.
+pub fn write_marker(from: &Path, to: &Path) -> std::io::Result<()> {
+    std::fs::write(
+        to.join(MOVED_FROM_MARKER),
+        from.to_string_lossy().as_bytes(),
+    )
+}
+
+/// Delete the originals under `from` that `to` holds a same-size copy of,
+/// then the folders left empty. Returns how many originals remain
+/// undeleted (in use, or no copy).
+pub fn remove_originals(from: &Path, to: &Path) -> usize {
+    let mut files = Vec::new();
+    walk(from, Path::new(""), &mut files);
+    let mut left = 0;
+    for (rel, size) in files {
+        let copied = std::fs::metadata(to.join(&rel))
+            .map(|m| m.is_file() && m.len() == size)
+            .unwrap_or(false);
+        if !copied || std::fs::remove_file(from.join(&rel)).is_err() {
+            left += 1;
+        }
+    }
+    let _ = std::fs::remove_file(from.join(MOVED_FROM_MARKER));
+    remove_empty_dirs(from);
+    left
+}
+
+fn remove_empty_dirs(dir: &Path) {
+    if let Ok(rd) = std::fs::read_dir(dir) {
+        for e in rd.filter_map(|e| e.ok()) {
+            if e.file_type().map(|t| t.is_dir()).unwrap_or(false) {
+                remove_empty_dirs(&e.path());
+            }
+        }
+    }
+    let _ = std::fs::remove_dir(dir);
+}
+
+/// At start: finish a move into `root` whose originals could not all be
+/// deleted then. The marker stays while originals with a copy remain.
+pub fn finish_pending(root: &Path) {
+    let marker = root.join(MOVED_FROM_MARKER);
+    let Ok(from) = std::fs::read_to_string(&marker) else {
+        return;
+    };
+    let from = PathBuf::from(from.trim());
+    if from.as_os_str().is_empty() || check_target(&from, root).is_err() {
+        let _ = std::fs::remove_file(&marker);
+        return;
+    }
+    if from.is_dir() {
+        remove_originals(&from, root);
+    }
+    // Only originals without a copy (not ours to delete) may remain.
+    let mut files = Vec::new();
+    walk(&from, Path::new(""), &mut files);
+    let pending = files.iter().any(|(rel, size)| {
+        std::fs::metadata(root.join(rel))
+            .map(|m| m.len() == *size)
+            .unwrap_or(false)
+    });
+    if !pending {
+        let _ = std::fs::remove_file(&marker);
+    } else {
+        tracing::warn!("some moved models in {} are still in use", from.display());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn put(root: &Path, rel: &str, bytes: &[u8]) {
+        let p = root.join(rel);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, bytes).unwrap();
+    }
+
+    fn noop(_: u64, _: u64) {}
+
+    #[test]
+    fn same_nested_and_relative_targets_are_refused() {
+        let t = tempfile::tempdir().unwrap();
+        let a = t.path().join("a");
+        std::fs::create_dir_all(&a).unwrap();
+        assert_eq!(check_target(&a, &a.join(".")), Err(Problem::Same));
+        assert_eq!(check_target(&a, &a.join("sub")), Err(Problem::Nested));
+        assert_eq!(check_target(&a, t.path()), Err(Problem::Nested));
+        assert_eq!(
+            check_target(&a, Path::new("rel")),
+            Err(Problem::NotAbsolute)
+        );
+        assert_eq!(check_target(&a, &t.path().join("b")), Ok(()));
+    }
+
+    #[test]
+    fn move_copies_everything_then_deletes_originals() {
+        let t = tempfile::tempdir().unwrap();
+        let (from, to) = (t.path().join("old"), t.path().join("new"));
+        put(&from, "llm/m.gguf", b"model");
+        put(&from, "whisper/w.bin", b"speech");
+        put(&from, "det.onnx", b"ocr");
+        let plan = plan(&from, &to).unwrap();
+        assert_eq!(plan.bytes(), 14);
+        let seen = std::sync::Mutex::new(0);
+        copy(&plan, &from, &to, &|d, total| {
+            assert_eq!(total, 14);
+            *seen.lock().unwrap() = d;
+        })
+        .unwrap();
+        assert_eq!(*seen.lock().unwrap(), 14);
+        assert_eq!(std::fs::read(to.join("llm/m.gguf")).unwrap(), b"model");
+        assert_eq!(remove_originals(&from, &to), 0);
+        assert!(!from.exists());
+        assert_eq!(std::fs::read(to.join("whisper/w.bin")).unwrap(), b"speech");
+    }
+
+    #[test]
+    fn identical_files_in_target_are_kept_and_different_ones_stop_the_move() {
+        let t = tempfile::tempdir().unwrap();
+        let (from, to) = (t.path().join("old"), t.path().join("new"));
+        put(&from, "llm/m.gguf", b"model");
+        put(&to, "llm/m.gguf", b"model");
+        put(&to, "other.txt", b"kept");
+        let p = plan(&from, &to).unwrap();
+        assert!(p.copy.is_empty());
+        assert_eq!(p.present, vec![PathBuf::from("llm/m.gguf")]);
+
+        put(&from, "x.bin", b"aaaa");
+        put(&to, "x.bin", b"b");
+        assert_eq!(
+            plan(&from, &to),
+            Err(Problem::Conflict(PathBuf::from("x.bin")))
+        );
+        assert_eq!(std::fs::read(to.join("x.bin")).unwrap(), b"b");
+    }
+
+    #[test]
+    fn a_failed_copy_leaves_no_partial_files() {
+        let t = tempfile::tempdir().unwrap();
+        let (from, to) = (t.path().join("old"), t.path().join("new"));
+        put(&from, "a.bin", b"a");
+        put(&from, "b.bin", b"b");
+        let mut p = plan(&from, &to).unwrap();
+        // A file that vanished after planning makes the copy fail.
+        p.copy.push((PathBuf::from("gone.bin"), 1));
+        assert!(copy(&p, &from, &to, &noop).is_err());
+        let mut left = Vec::new();
+        walk(&to, Path::new(""), &mut left);
+        assert!(left.is_empty(), "{left:?}");
+        assert!(from.join("a.bin").exists() && from.join("b.bin").exists());
+    }
+
+    #[test]
+    fn originals_without_a_copy_are_never_deleted() {
+        let t = tempfile::tempdir().unwrap();
+        let (from, to) = (t.path().join("old"), t.path().join("new"));
+        put(&from, "a.bin", b"a");
+        put(&from, "late.bin", b"written after the copy");
+        put(&to, "a.bin", b"a");
+        assert_eq!(remove_originals(&from, &to), 1);
+        assert!(from.join("late.bin").exists());
+        assert!(!from.join("a.bin").exists());
+    }
+
+    #[test]
+    fn space_check_counts_only_files_to_copy() {
+        let p = Plan {
+            copy: vec![(PathBuf::from("a"), 100)],
+            present: vec![],
+        };
+        assert_eq!(check_space(&p, Some(150), 10), Ok(()));
+        assert_eq!(
+            check_space(&p, Some(105), 10),
+            Err(Problem::NoSpace {
+                need: 100,
+                free: 105
+            })
+        );
+        assert_eq!(check_space(&p, None, 10), Ok(()));
+        assert_eq!(check_space(&Plan::default(), Some(0), 10), Ok(()));
+    }
+
+    #[test]
+    fn pending_originals_are_deleted_at_start() {
+        let t = tempfile::tempdir().unwrap();
+        let (from, to) = (t.path().join("old"), t.path().join("new"));
+        put(&from, "lib.dll", b"runtime");
+        put(&from, "user-file.txt", b"not ours");
+        put(&to, "lib.dll", b"runtime");
+        write_marker(&from, &to).unwrap();
+        finish_pending(&to);
+        assert!(!from.join("lib.dll").exists());
+        assert!(from.join("user-file.txt").exists());
+        assert!(!to.join(MOVED_FROM_MARKER).exists());
+    }
+
+    #[test]
+    fn marker_and_copy_leftovers_are_not_moved() {
+        let t = tempfile::tempdir().unwrap();
+        let (from, to) = (t.path().join("old"), t.path().join("new"));
+        put(&from, MOVED_FROM_MARKER, b"/elsewhere");
+        put(&from, "m.gguf.moonlens-copy", b"half");
+        put(&from, "m.gguf", b"m");
+        let p = plan(&from, &to).unwrap();
+        assert_eq!(p.copy, vec![(PathBuf::from("m.gguf"), 1)]);
+    }
+
+    #[test]
+    fn apply_ignores_relative_paths() {
+        assert_eq!(parse(""), None);
+        assert_eq!(parse("  "), None);
+        assert_eq!(parse("models"), None);
+        let abs = std::env::temp_dir().join("m");
+        assert_eq!(parse(&abs.to_string_lossy()), Some(abs));
+    }
+}
