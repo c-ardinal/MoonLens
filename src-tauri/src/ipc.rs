@@ -2298,6 +2298,7 @@ fn models_dir_problem(p: crate::models_dir::Problem) -> String {
         Problem::NotAbsolute => tr!("models-dir:not_absolute"),
         Problem::Conflict(rel) => tr!("models-dir:conflict", name = rel.display()),
         Problem::LinkedFolder(rel) => tr!("models-dir:linked_folder", name = rel.display()),
+        Problem::Unreadable(rel) => tr!("models-dir:unreadable", name = rel.display()),
         Problem::NoSpace { need, free } => {
             tr!("models-dir:no_space", need = gb(need), free = gb(free))
         }
