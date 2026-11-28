@@ -245,11 +245,11 @@
   button.parent {
     display: flex;
     align-items: center;
+    justify-content: space-between;
     gap: 16px;
   }
   button.parent::after {
     content: '';
-    margin-left: auto;
     border-left: 4px solid currentColor;
     border-top: 4px solid transparent;
     border-bottom: 4px solid transparent;
