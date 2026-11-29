@@ -5,7 +5,7 @@
   import FileSubtitle from '$lib/components/FileSubtitle.svelte';
   import { onDestroy, onMount, untrack } from 'svelte';
   import { goto } from '$app/navigation';
-  import { Captions, ChevronLeft, ChevronRight, Clapperboard, FolderOpen, ImageIcon } from 'lucide-svelte';
+  import { Captions, ChevronLeft, ChevronRight, Clapperboard, FileText, FolderOpen, ImageIcon } from 'lucide-svelte';
   import {
     cancelFileSubtitle,
     fileSubtitleCues,
@@ -14,13 +14,18 @@
     onFileSubtitle,
     pickInputFiles,
     readImageFile,
-    startFileSubtitle
+    readPdfFile,
+    startFileSubtitle,
+    translateDocumentPage,
+    type CaptureFlowResult
   } from '$lib/ipc';
   import { IDLE, PHASE_LABELS, applyUpdate, isJob, type FileSubtitleCue, type FileSubtitleStatus } from '$lib/file-subtitle';
   import { MAX_IMAGE_BYTES, baseName, firstImageFile } from '$lib/image-translate';
   import { fileKind, initialView, type FileView } from '$lib/file-open';
   import { parseError, type UiError } from '$lib/errors';
   import { fileDrop, takeDropped } from '$lib/file-drop.svelte';
+  import { openPdf, type PdfDocument } from '$lib/pdf-document';
+  import { contextTail } from '$lib/pdf-lines';
 
   /** 表示中の画面。ファイルの種別で確定（画像：画像翻訳、動画・音声：字幕生成）。 */
   let view = $state<FileView>('idle');
@@ -34,9 +39,19 @@
   let media = $state<string | null>(null);
   let error = $state<UiError | null>(null);
   const dragging = $derived(fileDrop.dragging);
-  /** 表示対象の画像の一覧（ファイル選択・ドロップ）と表示中の番号。ペースト画像は一覧外。 */
-  let images = $state<string[]>([]);
-  let imageAt = $state(0);
+  /**
+   * 表示対象の一覧（ファイル選択・ドロップ）と表示中の番号。画像は 1 件、PDF はページ単位
+   * （`page`：1 始まり）。ペースト画像は一覧外。
+   */
+  type Sheet = { path: string; page: number | null; pages: number };
+  let sheets = $state<Sheet[]>([]);
+  let sheetAt = $state(0);
+  const sheet = $derived(sheets[sheetAt] ?? null);
+  /** 開いた PDF 文書（ファイルの選択・ドロップで入替）。 */
+  let docs = new Map<string, PdfDocument>();
+  /** PDF のページの翻訳結果（キー：パス・ページ・訳文言語）。再表示時の再翻訳を回避。 */
+  let pageResults = new Map<string, CaptureFlowResult>();
+  const pageKey = (path: string, page: number, target: string) => `${target}|${page}|${path}`;
   /** 画面の初期化（ジョブの状態の取得）の完了。ドロップの処理は完了後。 */
   let ready = $state(false);
   let opened = 0;
@@ -53,28 +68,55 @@
     return true;
   }
 
-  /** 一覧の画像を表示。失敗時は表示中の画面を維持し、理由を通知。表示の可否を返却。 */
-  async function showImageAt(index: number): Promise<boolean> {
-    const path = images[index];
-    if (!path) return false;
+  /** PDF のページを表示（描画・テキスト層の取得、翻訳は表示側）。 */
+  async function showPdfPage(doc: PdfDocument, path: string, page: number) {
+    const rendered = await doc.page(page);
+    const name = doc.pages > 1 ? t('file:pdf_page_name', { name: baseName(path), page }) : baseName(path);
+    image = {
+      id: ++opened,
+      bytes: rendered.png,
+      name,
+      // 前ページの翻訳済みの末尾を文脈へ付与
+      translate: (bytes, run, target) =>
+        translateDocumentPage(
+          bytes,
+          {
+            lines: rendered.lines,
+            earlier: contextTail(pageResults.get(pageKey(path, page - 1, target))?.blocks ?? [])
+          },
+          run,
+          target
+        ),
+      cached: (target) => pageResults.get(pageKey(path, page, target)) ?? null,
+      ondone: (result, target) => pageResults.set(pageKey(path, page, target), result)
+    };
+    view = 'image';
+  }
+
+  /** 一覧の項目を表示。失敗時は表示中の画面を維持し、理由を通知。表示の可否を返却。 */
+  async function showSheetAt(index: number): Promise<boolean> {
+    const item = sheets[index];
+    if (!item) return false;
     error = null;
     try {
-      if (!showImage(new Uint8Array(await readImageFile(path)), baseName(path))) return false;
-      imageAt = index;
+      const doc = item.page == null ? null : docs.get(item.path);
+      if (doc && item.page != null) await showPdfPage(doc, item.path, item.page);
+      else if (!showImage(new Uint8Array(await readImageFile(item.path)), baseName(item.path))) return false;
+      sheetAt = index;
       return true;
     } catch (e) {
-      error = parseError(e);
+      error = item.page == null ? parseError(e) : pdfError(e);
       return false;
     }
   }
 
   /**
-   * 前後の画像へ移動。読込不可の画像は理由を通知し、次の画像を表示（残りの画像への到達を維持）。
+   * 前後の項目へ移動。読込不可の項目は理由を通知し、次の項目を表示（残りの項目への到達を維持）。
    */
-  async function stepImage(dir: 1 | -1) {
+  async function stepSheet(dir: 1 | -1, from = sheetAt) {
     let skipped: UiError | null = null;
-    for (let i = imageAt + dir; i >= 0 && i < images.length; i += dir) {
-      if (await showImageAt(i)) {
+    for (let i = from + dir; i >= 0 && i < sheets.length; i += dir) {
+      if (await showSheetAt(i)) {
         error = skipped;
         return;
       }
@@ -82,14 +124,57 @@
     }
   }
 
+  /** 番号（1 始まり）の項目へ移動。範囲外は端の項目。 */
+  async function jumpTo(n: number) {
+    if (!Number.isFinite(n) || sheets.length === 0) return;
+    const index = Math.min(sheets.length - 1, Math.max(0, Math.round(n) - 1));
+    if (index !== sheetAt) await showSheetAt(index);
+  }
+
+  /** PDF の読込・描画の失敗の通知。 */
+  function pdfError(e: unknown): UiError {
+    const name = (e as { name?: string } | null)?.name;
+    if (name === 'PasswordException') return { code: 'error', message: t('file:pdf_is_password_protected'), fix: null };
+    // 本体側の失敗（読込不可・容量超過）は本体側の理由、以外（文書の解析・描画）は読込不可
+    return e instanceof Error ? { code: 'error', message: t('file:could_not_read_the_pdf'), fix: null } : parseError(e);
+  }
+
+  /** 開いた PDF 文書の破棄。 */
+  function closeDocs() {
+    for (const doc of docs.values()) doc.close().catch(() => {});
+    docs = new Map();
+    pageResults = new Map();
+  }
+
+  /** 画像・PDF の一覧を作成（PDF はページへ展開）。読込不可の PDF は理由を通知し除外。 */
+  async function buildSheets(paths: string[]): Promise<Sheet[]> {
+    closeDocs();
+    const out: Sheet[] = [];
+    for (const path of paths) {
+      if (fileKind(path) === 'image') {
+        out.push({ path, page: null, pages: 1 });
+        continue;
+      }
+      try {
+        const doc = await openPdf(new Uint8Array(await readPdfFile(path)));
+        if (docs.has(path)) await docs.get(path)!.close();
+        docs.set(path, doc);
+        for (let page = 1; page <= doc.pages; page++) out.push({ path, page, pages: doc.pages });
+      } catch (e) {
+        error ??= pdfError(e);
+      }
+    }
+    return out;
+  }
+
   /**
-   * ファイルを開始：種別で処理を振分け（画像：一覧で順次表示、動画・音声：字幕生成を順次実行）。
+   * ファイルを開始：種別で処理を振分け（画像・PDF：一覧で順次表示、動画・音声：字幕生成を順次実行）。
    * 失敗時は表示中の画面を維持し、理由を通知。
    */
   async function open(paths: string[]) {
     if (paths.length === 0) return;
     error = null;
-    const imagePaths = paths.filter((p) => fileKind(p) === 'image');
+    const sheetPaths = paths.filter((p) => fileKind(p) !== 'media');
     const mediaPaths = paths.filter((p) => fileKind(p) === 'media');
     if (mediaPaths.length > 0) {
       try {
@@ -101,18 +186,20 @@
           cues = [];
           await loadMedia();
         }
-        if (imagePaths.length === 0) view = 'media';
+        if (sheetPaths.length === 0) view = 'media';
       } catch (e) {
         error = parseError(e);
       }
     }
-    if (imagePaths.length > 0) {
+    if (sheetPaths.length > 0) {
       const failure = error;
-      images = imagePaths;
-      imageAt = -1;
-      await stepImage(1);
-      // 字幕生成側の失敗を画像の表示後も通知
-      error ??= failure;
+      error = null;
+      const built = await buildSheets(sheetPaths);
+      const skipped = error;
+      sheets = built;
+      await stepSheet(1, -1);
+      // 字幕生成側・PDF の読込の失敗を表示後も通知
+      error ??= skipped ?? failure;
     }
   }
 
@@ -164,7 +251,8 @@
     if (!file) return;
     e.preventDefault();
     error = null;
-    images = [];
+    sheets = [];
+    closeDocs();
     showImage(new Uint8Array(await file.arrayBuffer()), file.name || t('image:pasted_image'));
   }
 
@@ -207,31 +295,47 @@
     if (paths) untrack(() => open(paths));
   });
 
-  onDestroy(() => unlisteners.forEach((u) => u()));
+  onDestroy(() => {
+    unlisteners.forEach((u) => u());
+    closeDocs();
+  });
 </script>
 
 {#if view === 'image' && image}
   <ImageTranslate {image} notice={error} {dragging} onpick={pick}>
     {#snippet extra()}
-      {#if images.length > 1}
-        <!-- 複数の画像：前後の画像へ切替 -->
+      {#if sheets.length > 1}
+        <!-- 複数の画像・ページ：前後の項目へ切替、番号の入力で移動 -->
+        {@const pdf = sheet?.page != null}
         <span class="inline-flex items-center gap-1" data-part="image-pager">
           <button
             class="sbtn icon neutral"
-            title={t('file:previous_image')}
-            aria-label={t('file:previous_image')}
-            disabled={imageAt === 0}
-            onclick={() => stepImage(-1)}
+            title={pdf ? t('file:previous_page') : t('file:previous_image')}
+            aria-label={pdf ? t('file:previous_page') : t('file:previous_image')}
+            disabled={sheetAt === 0}
+            onclick={() => stepSheet(-1)}
           >
             <ChevronLeft class="h-3.5 w-3.5" />
           </button>
-          <span class="text-sm tabular-nums text-ink-muted">{imageAt + 1} / {images.length}</span>
+          <input
+            class="pager-at rounded-ml-sm border border-border bg-surface px-1 py-0.5 text-right text-sm tabular-nums"
+            type="number"
+            min="1"
+            max={sheets.length}
+            value={sheetAt + 1}
+            aria-label={t('file:go_to_number')}
+            onchange={(e) => {
+              const el = e.currentTarget as HTMLInputElement;
+              jumpTo(el.valueAsNumber).then(() => (el.value = String(sheetAt + 1)));
+            }}
+          />
+          <span class="text-sm tabular-nums text-ink-muted">/ {sheets.length}</span>
           <button
             class="sbtn icon neutral"
-            title={t('file:next_image')}
-            aria-label={t('file:next_image')}
-            disabled={imageAt >= images.length - 1}
-            onclick={() => stepImage(1)}
+            title={pdf ? t('file:next_page') : t('file:next_image')}
+            aria-label={pdf ? t('file:next_page') : t('file:next_image')}
+            disabled={sheetAt >= sheets.length - 1}
+            onclick={() => stepSheet(1)}
           >
             <ChevronRight class="h-3.5 w-3.5" />
           </button>
@@ -288,6 +392,11 @@
           <span class="block font-medium">{t('file:kind_image')}</span>
           <span class="block text-ink-muted">{t('file:kind_image_hint')}</span>
         </span>
+        <FileText class="h-6 w-6 text-ink-faint" />
+        <span>
+          <span class="block font-medium">{t('file:kind_pdf')}</span>
+          <span class="block text-ink-muted">{t('file:kind_pdf_hint')}</span>
+        </span>
         <Clapperboard class="h-6 w-6 text-ink-faint" />
         <span>
           <span class="block font-medium">{t('file:kind_media')}</span>
@@ -306,5 +415,16 @@
     align-items: center;
     gap: var(--ml-sp-3) var(--ml-sp-3);
     max-width: 100%;
+  }
+  /* 番号の入力：4 桁分、増減ボタンなし */
+  .pager-at {
+    width: calc(4ch + var(--ml-sp-3));
+    appearance: textfield;
+    -moz-appearance: textfield;
+  }
+  .pager-at::-webkit-inner-spin-button,
+  .pager-at::-webkit-outer-spin-button {
+    appearance: none;
+    margin: 0;
   }
 </style>

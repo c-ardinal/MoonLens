@@ -320,6 +320,28 @@ export async function translateImage(
   if (targetLanguage) headers.target = targetLanguage;
   return (await invoke('translate_image', bytes, { headers })) as CaptureFlowResult;
 }
+/**
+ * ファイル翻訳の PDF の 1 ページを翻訳。本文：付帯情報（JSON：テキスト層の行・前ページの文脈）の
+ * 長さ（u32 LE）・付帯情報・描画画像。通知は `translateImage` と同一。
+ */
+export async function translateDocumentPage(
+  png: Uint8Array,
+  meta: { lines: { text: string; bbox: [number, number, number, number] }[]; earlier: [string, string][] },
+  run: number,
+  targetLanguage?: string
+): Promise<CaptureFlowResult> {
+  if (!hasTauri()) throw new Error('Tauri not available: translate_document_page');
+  const json = new TextEncoder().encode(JSON.stringify(meta));
+  const body = new Uint8Array(4 + json.length + png.length);
+  new DataView(body.buffer).setUint32(0, json.length, true);
+  body.set(json, 4);
+  body.set(png, 4 + json.length);
+  const headers: Record<string, string> = { run: String(run) };
+  if (targetLanguage) headers.target = targetLanguage;
+  return (await invoke('translate_document_page', body, { headers })) as CaptureFlowResult;
+}
+/** ファイル翻訳の PDF ファイルの内容（画面側で解析・描画）。 */
+export const readPdfFile = (path: string) => safeInvoke<ArrayBuffer>('read_pdf_file', { path });
 /** Bytes of an image file dropped on the window (the webview only gets its path). */
 export const readImageFile = (path: string) => safeInvoke<ArrayBuffer>('read_image_file', { path });
 export const onImageAnalysis = (handler: (e: ImageRunEvent<CaptureFlowResult>) => void) =>

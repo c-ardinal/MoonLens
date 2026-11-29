@@ -7,8 +7,12 @@ describe('fileKind', () => {
     for (const name of ['menu.png', 'C:\\shots\\a.JPG', '/tmp/b.jpeg', 'c.webp']) expect(fileKind(name)).toBe('image');
   });
 
+  it('routes PDF files to page translation', () => {
+    for (const name of ['notes.pdf', 'C:\\docs\\Report.PDF', ' manual.pdf ']) expect(fileKind(name)).toBe('pdf');
+  });
+
   it('routes every other file to subtitle generation', () => {
-    for (const name of ['movie.mp4', 'talk.MKV', 'song.mp3', 'voice.wav', 'no-extension', 'notes.pdf', 'photo.png.mp4'])
+    for (const name of ['movie.mp4', 'talk.MKV', 'song.mp3', 'voice.wav', 'no-extension', 'notes.pdf.mp4', 'photo.png.mp4'])
       expect(fileKind(name)).toBe('media');
   });
 });

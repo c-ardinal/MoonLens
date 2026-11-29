@@ -732,12 +732,35 @@ impl Pipeline {
 
     /// [`Self::lay_out`]. `in_view_only`: drop paragraphs with no row
     /// in view (lines of one reading all are).
+    /// Blocks of a document page whose text is known without OCR (the
+    /// text layer of a PDF page): `lines` are positioned in `img` pixels
+    /// and kept as they are (no OCR clean-up), then laid out as an OCR
+    /// reading of `img` would be.
+    pub fn analyze_known_lines(
+        &self,
+        img: &image::DynamicImage,
+        lines: &[OcrLine],
+    ) -> CaptureFlowResult {
+        self.blocks_of_with(img, lines, None, false, false)
+    }
+
     fn blocks_of(
         &self,
         img: &image::DynamicImage,
         lines: &[OcrLine],
         visible: Option<Visible>,
         in_view_only: bool,
+    ) -> CaptureFlowResult {
+        self.blocks_of_with(img, lines, visible, in_view_only, true)
+    }
+
+    fn blocks_of_with(
+        &self,
+        img: &image::DynamicImage,
+        lines: &[OcrLine],
+        visible: Option<Visible>,
+        in_view_only: bool,
+        ocr_cleanup: bool,
     ) -> CaptureFlowResult {
         // Cheap heuristic classifier. A plugin-provided classifier can
         // override through the `intent_classifier` chain in future work.
@@ -754,9 +777,11 @@ impl Pipeline {
         // together (see `ocr_cleanup`).
         let rgba = img.to_rgba8();
         let mut lines = lines.to_vec();
-        ocr_cleanup::drop_uncertain_on_picture(&rgba, &mut lines);
-        for line in &mut lines {
-            ocr_cleanup::restore_word_gaps(&rgba, line);
+        if ocr_cleanup {
+            ocr_cleanup::drop_uncertain_on_picture(&rgba, &mut lines);
+            for line in &mut lines {
+                ocr_cleanup::restore_word_gaps(&rgba, line);
+            }
         }
         let mut text_blocks = layout::group_lines(&lines);
         let height = img.height() as f32;

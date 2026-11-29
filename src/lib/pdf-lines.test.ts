@@ -1,0 +1,119 @@
+import { describe, expect, it } from 'vitest';
+import { buildLines, contextTail, renderScale, usableLines, type TextPiece } from './pdf-lines';
+
+const piece = (text: string, x: number, y: number, width: number, extra: Partial<TextPiece> = {}): TextPiece => ({
+  text,
+  x,
+  y,
+  width,
+  size: 20,
+  angle: 0,
+  ...extra
+});
+
+describe('buildLines', () => {
+  it('joins pieces on one baseline and adds the space a gap stands for', () => {
+    const r = buildLines([piece('Hello', 10, 100, 50), piece('world', 70, 100, 50)]);
+    expect(r.lines).toHaveLength(1);
+    expect(r.lines[0].text).toBe('Hello world');
+    const [x, y, w, h] = r.lines[0].bbox;
+    expect(x).toBe(10);
+    expect(w).toBe(110);
+    expect(y).toBeCloseTo(100 - 20 * 0.88);
+    expect(h).toBeCloseTo(20 * (0.88 + 0.24));
+    expect(r.chars).toBe(10);
+  });
+
+  it('adds no space between Japanese pieces or touching pieces', () => {
+    expect(buildLines([piece('日本語の', 0, 50, 80), piece('文章', 86, 50, 40)]).lines[0].text).toBe('日本語の文章');
+    expect(buildLines([piece('Hel', 0, 50, 30), piece('lo', 30, 50, 20)]).lines[0].text).toBe('Hello');
+  });
+
+  it('starts a new line on a new baseline, an end of line or a far column', () => {
+    const r = buildLines([
+      piece('first', 0, 50, 50),
+      piece('second', 0, 80, 60),
+      piece('end', 70, 80, 30, { eol: true }),
+      piece('next', 110, 80, 40),
+      piece('column', 400, 80, 60)
+    ]);
+    expect(r.lines.map((l) => l.text)).toEqual(['first', 'second end', 'next', 'column']);
+  });
+
+  it('keeps superscripts and subscripts in their line', () => {
+    const r = buildLines([
+      piece('Mozilla', 0, 100, 70),
+      piece('*', 71, 92, 6, { size: 12 }),
+      piece('H', 90, 100, 15),
+      piece('2', 105, 104, 6, { size: 12 }),
+      piece('O', 111, 100, 15)
+    ]);
+    expect(r.lines.map((l) => l.text)).toEqual(['Mozilla* H2O']);
+  });
+
+  it('closes a line on an empty end-of-line piece', () => {
+    const r = buildLines([piece('a', 0, 50, 10), piece('', 0, 0, 0, { eol: true }), piece('b', 12, 50, 10)]);
+    expect(r.lines.map((l) => l.text)).toEqual(['a', 'b']);
+  });
+
+  it('counts vertical and rotated text apart and skips broken pieces', () => {
+    const r = buildLines([
+      piece('縦書き', 0, 0, 60, { vertical: true }),
+      piece('rotated', 0, 0, 60, { angle: Math.PI / 2 }),
+      piece('nan', NaN, 0, 10),
+      piece('zero', 0, 0, 10, { size: 0 }),
+      piece('ok', 0, 40, 20)
+    ]);
+    expect(r.lines.map((l) => l.text)).toEqual(['ok']);
+    expect(r.otherChars).toBe(3 + 7);
+  });
+
+  it('counts unreadable characters', () => {
+    expect(buildLines([piece('ab�', 0, 40, 50)]).badChars).toBe(3);
+  });
+});
+
+describe('usableLines', () => {
+  it('keeps a readable horizontal text layer', () => {
+    const page = buildLines([piece('Readable text', 0, 40, 120)]);
+    expect(usableLines(page)).toEqual(page.lines);
+  });
+
+  it('falls back to OCR for no text, garbled text or mostly vertical text', () => {
+    expect(usableLines(buildLines([]))).toEqual([]);
+    expect(usableLines(buildLines([piece('abc', 0, 40, 50)]))).toEqual([]);
+    expect(
+      usableLines(buildLines([piece('縦書きの本文です', 0, 0, 60, { vertical: true }), piece('p. 1', 0, 40, 30)]))
+    ).toEqual([]);
+  });
+});
+
+describe('renderScale', () => {
+  it('fits the longest side and stays within bounds', () => {
+    expect(renderScale(595, 842)).toBeCloseTo(2000 / 842);
+    expect(renderScale(100, 100)).toBe(4);
+    expect(renderScale(10000, 5000)).toBe(0.5);
+    expect(renderScale(0, 0)).toBe(1);
+  });
+});
+
+describe('contextTail', () => {
+  it('takes translated blocks from the end, oldest first, within the limit', () => {
+    const blocks = [
+      { source: 'a'.repeat(50), translation: 'A' },
+      { source: 'same', translation: 'same', same_language: true },
+      { source: 'b'.repeat(50), translation: 'B' },
+      { source: 'pending', translation: null },
+      { source: 'c'.repeat(50), translation: 'C' }
+    ];
+    expect(contextTail(blocks, 120)).toEqual([
+      ['b'.repeat(50), 'B'],
+      ['c'.repeat(50), 'C']
+    ]);
+    expect(contextTail(blocks).map((p) => p[1])).toEqual(['A', 'B', 'C']);
+  });
+
+  it('keeps at least the last block even when it is long', () => {
+    expect(contextTail([{ source: 'x'.repeat(5000), translation: 'X' }], 100)).toHaveLength(1);
+  });
+});

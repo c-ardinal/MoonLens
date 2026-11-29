@@ -83,6 +83,19 @@ for (const [path, info] of Object.entries(lock.packages)) {
   npmGroups.set(key, g);
 }
 
+// pdfjs-dist の画像の復号器・色変換（wasm、static/pdfjs/ へ同梱：vite.config.ts）。
+// スクリプトの実行環境（QuickJS）は同梱対象外。
+const pdfWasm = join(root, 'node_modules/pdfjs-dist/wasm');
+if (existsSync(pdfWasm)) {
+  for (const file of readdirSync(pdfWasm).filter((f) => /^LICENSE_/.test(f) && !/QUICKJS/.test(f))) {
+    const text = readFileSync(join(pdfWasm, file), 'utf8');
+    const key = text.trim();
+    const g = npmGroups.get(key) ?? { name: file.replace(/^LICENSE_/, ''), text, crates: new Set() };
+    g.crates.add(`pdfjs-dist wasm (${file.replace(/^LICENSE_/, '').toLowerCase()})`);
+    npmGroups.set(key, g);
+  }
+}
+
 // --- models -----------------------------------------------------------
 const models = [
   {
