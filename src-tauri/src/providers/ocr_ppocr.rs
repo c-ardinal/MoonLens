@@ -638,6 +638,12 @@ pub mod engine {
         /// One more recognition network (the model `file` in `dir`) on
         /// the same backend, called the way [`Networks::plan`] says.
         fn reader(&self, dir: &Path, file: &str) -> Result<Box<dyn Reader>>;
+        /// The standard recognition network once more, on the CPU, and
+        /// how many threads may call it: lines it reads one at a time
+        /// beside the main network (see [`PpOcr::read_lines`]).
+        fn cpu_helper(&self) -> Option<(&dyn Reader, usize)> {
+            None
+        }
     }
 
     struct RtenReader(rten::Model);
@@ -740,10 +746,11 @@ pub mod engine {
     struct OnnxNetworks {
         det: Detector,
         rec: OnnxReader,
-        /// Where recognition runs (detection may run elsewhere).
-        rec_device: Device,
+        device: Device,
         backend: Backend,
         plan: RecPlan,
+        /// On the GPU: the CPU reads lines too, with this many threads.
+        cpu: Option<(OnnxReader, usize)>,
     }
 
     #[cfg(feature = "ocr-onnx")]
@@ -759,23 +766,20 @@ pub mod engine {
         /// holds the model in memory once more.
         const SCRIPT_SESSIONS: usize = 2;
 
-        /// `rec_on_cpu`: on [`Backend::DirectMl`], detection on the GPU
-        /// and recognition on the CPU. DirectML pays per call, and
-        /// recognition makes a call per line width: on an RTX 4080 it
-        /// took 40–60 ms a line where the CPU takes a fraction of that.
+        /// `with_cpu`: on [`Backend::DirectMl`], the CPU reads lines
+        /// beside the GPU. The GPU's cost per line grows less with the
+        /// line's width than the CPU's, but it pays per call, and
+        /// recognition makes a call per line width: on an RTX 4080 the
+        /// GPU alone took 40–60 ms a line and the CPU alone (6 threads)
+        /// about 85 ms on wide lines. Together they share the lines.
         fn load(
             dir: &Path,
             generation: Generation,
             backend: Backend,
-            rec_on_cpu: bool,
+            with_cpu: bool,
         ) -> Result<Self> {
             let (det, rec) = generation.onnx_files();
-            let det_device = if backend == Backend::DirectMl {
-                Device::DirectMl
-            } else {
-                Device::Cpu
-            };
-            let (rec_device, plan) = if det_device == Device::DirectMl && !rec_on_cpu {
+            let (device, plan) = if backend == Backend::DirectMl {
                 (Device::DirectMl, Self::GPU_PLAN)
             } else {
                 // Line by line: a batch gains nothing on the CPU
@@ -783,12 +787,22 @@ pub mod engine {
                 let workers = cpu_rec_workers();
                 (Device::Cpu, RecPlan { workers, batch: 1 })
             };
+            let cpu = if with_cpu && device == Device::DirectMl {
+                let workers = cpu_rec_workers();
+                Some((
+                    OnnxReader(Recognizer::load(dir, rec, Device::Cpu, workers)?),
+                    workers,
+                ))
+            } else {
+                None
+            };
             Ok(Self {
-                det: Detector::load(dir, det, det_device)?,
-                rec: OnnxReader(Recognizer::load(dir, rec, rec_device, plan.workers)?),
-                rec_device,
+                det: Detector::load(dir, det, device)?,
+                rec: OnnxReader(Recognizer::load(dir, rec, device, plan.workers)?),
+                device,
                 backend,
                 plan,
+                cpu,
             })
         }
     }
@@ -800,10 +814,16 @@ pub mod engine {
         }
 
         fn label(&self) -> &'static str {
-            match (self.backend, self.rec_device) {
-                (Backend::DirectMl, Device::Cpu) => "directml + cpu recognition",
+            match (self.backend, &self.cpu) {
+                (Backend::DirectMl, Some(_)) => "directml + cpu",
                 (backend, _) => backend.name(),
             }
+        }
+
+        fn cpu_helper(&self) -> Option<(&dyn Reader, usize)> {
+            self.cpu
+                .as_ref()
+                .map(|(reader, workers)| (reader as &dyn Reader, *workers))
         }
 
         fn plan(&self) -> RecPlan {
@@ -823,7 +843,7 @@ pub mod engine {
             Ok(Box::new(OnnxReader(Recognizer::load(
                 dir,
                 file,
-                self.rec_device,
+                self.device,
                 sessions,
             )?)))
         }
@@ -876,7 +896,7 @@ pub mod engine {
     }
 
     /// The ways `backend` can run the networks, each measured against
-    /// the others: DirectML also with recognition on the CPU.
+    /// the others: DirectML also with the CPU reading lines beside it.
     fn arrangements(
         dir: &Path,
         generation: Generation,
@@ -1187,11 +1207,13 @@ pub mod engine {
     }
 
     /// A stand-in for a line of text: bars of varying width. Each
-    /// seed gives a line of its own padded width, as the lines of a
-    /// real reading mostly are: a backend that pays per call or per
-    /// input shape pays here what it pays in use.
+    /// seed gives a line of its own padded width, from a short label
+    /// to a line across a wide window (2,816 px at the network's
+    /// height), as the lines of a real reading are: a backend that
+    /// pays per call, per input shape or per pixel of width pays here
+    /// what it pays in use.
     fn bench_line(seed: u32) -> RgbImage {
-        RgbImage::from_fn(96 + 64 * seed, REC_HEIGHT, |x, y| {
+        RgbImage::from_fn(128 + 384 * seed, REC_HEIGHT, |x, y| {
             let on = (x / (3 + (x / 40 + seed) % 5)).is_multiple_of(2) && (8..40).contains(&y);
             image::Rgb(if on { [20, 20, 20] } else { [240, 240, 240] })
         })
@@ -1306,6 +1328,24 @@ pub mod engine {
                     gpu: false,
                 },
             )?;
+            engine.networks = Box::new(networks);
+            Ok(engine)
+        }
+
+        /// The GPU plan with the CPU reading beside it, both on the
+        /// CPU: the shared reading where no GPU is at hand.
+        #[cfg(all(test, feature = "ocr-onnx"))]
+        pub(super) fn load_cpu_shared(dir: &Path) -> Result<Self> {
+            let mut engine = Self::load_cpu_with_gpu_plan(dir)?;
+            let generation = Generation::on_disk(dir).ok_or_else(|| anyhow!("no models"))?;
+            let mut networks = OnnxNetworks::load(dir, generation, Backend::OnnxCpu, false)?;
+            networks.plan = OnnxNetworks::GPU_PLAN;
+            let (_, rec) = generation.onnx_files();
+            let workers = cpu_rec_workers();
+            networks.cpu = Some((
+                OnnxReader(Recognizer::load(dir, rec, Device::Cpu, workers)?),
+                workers,
+            ));
             engine.networks = Box::new(networks);
             Ok(engine)
         }
@@ -1671,6 +1711,13 @@ pub mod engine {
             script: Option<&ScriptReader>,
             images: &[&RgbImage],
         ) -> Result<Vec<(String, f32)>> {
+            let (reader, dict): (&dyn Reader, &[String]) = match script {
+                Some(s) => (s.reader.as_ref(), &s.dict),
+                None => (self.networks.as_ref(), &self.dict),
+            };
+            if let (None, Some((cpu, workers))) = (script, self.networks.cpu_helper()) {
+                return self.read_lines_shared(reader, cpu, workers, images);
+            }
             let plan = self.networks.plan();
             let width = |i: usize| {
                 let c = images[i];
@@ -1698,7 +1745,7 @@ pub mod engine {
                 let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 let Some(chunk) = chunks.get(i) else { break };
                 let lines: Vec<&RgbImage> = chunk.iter().map(|&c| images[c]).collect();
-                let r = self.recognize_batch(script, &lines, width(chunk[0]));
+                let r = self.recognize_batch(reader, dict, &lines, width(chunk[0]));
                 results.lock().push((i, r));
             };
             if workers.min(chunks.len()) <= 1 {
@@ -1719,11 +1766,88 @@ pub mod engine {
             Ok(texts)
         }
 
-        /// One call of the recognition network: `lines` side by side
-        /// in a batch `width` wide, each padded on the right.
+        /// [`Self::read_lines`] with the standard model on the GPU
+        /// (`gpu`, in batches of one width) and on the CPU (`cpu`, one
+        /// line per call on `workers` threads) at once. The lines are
+        /// sorted by width: the GPU takes batches from the wide end,
+        /// where its cost per line grows less than the CPU's, the CPU
+        /// single lines from the narrow end, until they meet. Each line
+        /// is read whole by one of them, with its own padding, so the
+        /// text is what either alone would read.
+        fn read_lines_shared(
+            &self,
+            gpu: &dyn Reader,
+            cpu: &dyn Reader,
+            workers: usize,
+            images: &[&RgbImage],
+        ) -> Result<Vec<(String, f32)>> {
+            let batch = self.networks.plan().batch.max(1);
+            let width = |i: usize| {
+                let c = images[i];
+                padded_width(post::rec_width(
+                    c.width(),
+                    c.height(),
+                    REC_HEIGHT,
+                    REC_MAX_WIDTH,
+                ))
+            };
+            let mut order: Vec<usize> = (0..images.len()).collect();
+            order.sort_by_key(|&i| width(i));
+            // Not yet taken: order[lo..hi].
+            let left = Mutex::new((0usize, order.len()));
+            let results: Mutex<Vec<(Vec<usize>, BatchResult)>> = Mutex::new(Vec::new());
+            let gpu_work = || loop {
+                let taken: Vec<usize> = {
+                    let mut g = left.lock();
+                    let (lo, hi) = *g;
+                    if lo >= hi {
+                        break;
+                    }
+                    let w = width(order[hi - 1]);
+                    let mut start = hi - 1;
+                    while start > lo && hi - start < batch && width(order[start - 1]) == w {
+                        start -= 1;
+                    }
+                    g.1 = start;
+                    order[start..hi].to_vec()
+                };
+                let lines: Vec<&RgbImage> = taken.iter().map(|&c| images[c]).collect();
+                let r = self.recognize_batch(gpu, &self.dict, &lines, width(taken[0]));
+                results.lock().push((taken, r));
+            };
+            let cpu_work = || loop {
+                let i = {
+                    let mut g = left.lock();
+                    if g.0 >= g.1 {
+                        break;
+                    }
+                    g.0 += 1;
+                    order[g.0 - 1]
+                };
+                let r = self.recognize_batch(cpu, &self.dict, &[images[i]], width(i));
+                results.lock().push((vec![i], r));
+            };
+            std::thread::scope(|scope| {
+                scope.spawn(gpu_work);
+                for _ in 0..workers.min(images.len().saturating_sub(1)) {
+                    scope.spawn(cpu_work);
+                }
+            });
+            let mut texts: Vec<(String, f32)> = vec![(String::new(), 0.0); images.len()];
+            for (lines, read) in results.into_inner() {
+                for (c, read) in lines.into_iter().zip(read?) {
+                    texts[c] = read;
+                }
+            }
+            Ok(texts)
+        }
+
+        /// One call of the recognition network `reader`: `lines` side
+        /// by side in a batch `width` wide, each padded on the right.
         fn recognize_batch(
             &self,
-            script: Option<&ScriptReader>,
+            reader: &dyn Reader,
+            dict: &[String],
             lines: &[&RgbImage],
             width: u32,
         ) -> Result<Vec<(String, f32)>> {
@@ -1742,10 +1866,6 @@ pub mod engine {
                     }
                 }
             }
-            let (reader, dict): (&dyn Reader, &[String]) = match script {
-                Some(s) => (s.reader.as_ref(), &s.dict),
-                None => (self.networks.as_ref(), &self.dict),
-            };
             let (data, steps, classes) = reader.rec(input, n, w)?;
             Ok((0..n)
                 .map(|i| {
@@ -2001,6 +2121,7 @@ mod tests {
                 "gpu plan on cpu",
                 PpOcr::load_cpu_with_gpu_plan(&dir).unwrap(),
             ),
+            ("shared on cpu", PpOcr::load_cpu_shared(&dir).unwrap()),
         ];
         // Where DirectML starts (any Windows with a Direct3D 12 adapter,
         // the software one included) it must read the same text too.
