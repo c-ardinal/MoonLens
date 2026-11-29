@@ -208,14 +208,18 @@ pub fn verify_and_unpack(
 }
 
 /// Download the runtime into `models_dir`. No-op when it is installed
-/// or the platform has no runtime build.
+/// or the platform has no runtime build. Installers (OCR, phrase links)
+/// share the runtime's files, so one runs at a time and the next finds
+/// them already present.
 pub async fn install(
     models_dir: &Path,
     progress: Option<&super::ocr_ocrs::ProgressCb>,
 ) -> anyhow::Result<()> {
+    static INSTALLING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
     let Some(runtime) = RUNTIME.as_ref() else {
         return Ok(());
     };
+    let _one = INSTALLING.lock().await;
     let dir = runtime_dir(models_dir);
     if !runtime.members.iter().all(|(_, f)| present(&dir.join(f))) {
         let client = reqwest::Client::new();
