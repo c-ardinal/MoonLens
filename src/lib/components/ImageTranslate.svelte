@@ -21,7 +21,7 @@
     getSettings,
     onImageAnalysis,
     onImageProgress,
-    onOverlay,
+    onTranslateChunk,
     translateImage,
     type LensBlock
   } from '$lib/ipc';
@@ -258,8 +258,8 @@
         })
       );
       unlisteners.push(
-        await onOverlay((ev) => {
-          if (ev.kind !== 'chunk' || !busy || phase !== 'translate' || streamBase.length === 0) return;
+        await onTranslateChunk((ev) => {
+          if (!busy || phase !== 'translate' || streamBase.length === 0) return;
           streamed += ev.delta;
           blocks = applyStreaming(streamBase, streamed, streamInto);
         })

@@ -1,0 +1,1 @@
+- Removed the unused floating result panel of the former region-capture flow (and its hidden window created at start-up). Window translation shows results in place.

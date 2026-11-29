@@ -1440,6 +1440,13 @@ pub mod history_kind {
     pub const FILE_SUBTITLE: &str = "file_subtitle";
 }
 
+/// One streamed piece of a translation (`moonlens://translate-chunk`).
+#[derive(Debug, Clone, Serialize)]
+pub struct TranslateChunk {
+    pub delta: String,
+    pub done: bool,
+}
+
 /// Output of [`Pipeline::run_capture_flow`]. The frontend renders `result`
 /// directly; `source_text` is shown above translations for context.
 #[derive(Debug, Clone, Serialize)]

@@ -127,18 +127,11 @@ export interface CaptureFlowResult {
   target_language?: string | null;
 }
 
-export type OverlayEvent =
-  | { kind: 'processing'; message: string }
-  | { kind: 'chunk'; delta: string; done: boolean }
-  | {
-      kind: 'result';
-      source_text: string | null;
-      intent: Intent | null;
-      result: TaskResult;
-      source_rect: CaptureFlowRect | null;
-    }
-  | { kind: 'error'; message: string }
-  | { kind: 'hidden' };
+/** 翻訳の逐次出力（ローカル LLM のトークン）。 */
+export interface TranslateChunk {
+  delta: string;
+  done: boolean;
+}
 
 export interface PluginDescriptor {
   id: string;
@@ -313,7 +306,6 @@ export const onAsrProgress = (handler: (p: LlmProgress) => void): Promise<Unlist
 export const showMain = () => safeInvoke<void>('show_main');
 /** メインウィンドウの画面構築完了の通知（起動時の表示切替）。 */
 export const mainWindowReady = () => safeInvoke<void>('main_window_ready');
-export const hideOverlay = () => safeInvoke<void>('hide_overlay');
 
 /** Events of one image translation run carry the caller's run id. */
 export type ImageRunEvent<T> = T & { run: number };
@@ -413,16 +405,8 @@ export const runExplain = (prompt: string, imagePng?: Uint8Array) =>
     args: { prompt, image_png: imagePng ? Array.from(imagePng) : null }
   });
 
-export const captureAndProcess = (region?: {
-  monitor_index: number;
-  x: number;
-  y: number;
-  w: number;
-  h: number;
-}) => safeInvoke<CaptureFlowResult>('capture_and_process', { args: region ?? null });
-
-export const onOverlay = (handler: (event: OverlayEvent) => void): Promise<UnlistenFn> =>
-  listen<OverlayEvent>('moonlens://overlay', (e) => handler(e.payload));
+export const onTranslateChunk = (handler: (chunk: TranslateChunk) => void): Promise<UnlistenFn> =>
+  listen<TranslateChunk>('moonlens://translate-chunk', (e) => handler(e.payload));
 
 export const onHotkey = (handler: (action: string) => void): Promise<UnlistenFn> =>
   listen<string>('moonlens://hotkey', (e) => handler(e.payload));

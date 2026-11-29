@@ -30,7 +30,6 @@ use crate::{
     },
     clipboard,
     conversation::{Pair, Speaker},
-    overlay,
     pipeline::Pipeline,
     providers::{Capability, TaskInput, TaskOutput, TranslateContext},
     settings::{schema::SubtitleSettings, SettingsStore},
@@ -872,8 +871,6 @@ impl SubtitleService {
         for label in labels {
             self.close(app, &label);
         }
-        // Reset overlay context if any.
-        overlay::hide(app).ok();
     }
 
     /// Toggle from a global shortcut or the tray menu, where no window
