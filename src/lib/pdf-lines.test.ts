@@ -69,7 +69,7 @@ describe('buildLines', () => {
   });
 
   it('counts unreadable characters', () => {
-    expect(buildLines([piece('ab�', 0, 40, 50)]).badChars).toBe(3);
+    expect(buildLines([piece('\ue001\ue002ab\ufffd', 0, 40, 50)]).badChars).toBe(3);
   });
 });
 
@@ -81,7 +81,7 @@ describe('usableLines', () => {
 
   it('falls back to OCR for no text, garbled text or mostly vertical text', () => {
     expect(usableLines(buildLines([]))).toEqual([]);
-    expect(usableLines(buildLines([piece('abc', 0, 40, 50)]))).toEqual([]);
+    expect(usableLines(buildLines([piece('\ue001\ue002\ue003abc', 0, 40, 50)]))).toEqual([]);
     expect(
       usableLines(buildLines([piece('縦書きの本文です', 0, 0, 60, { vertical: true }), piece('p. 1', 0, 40, 30)]))
     ).toEqual([]);

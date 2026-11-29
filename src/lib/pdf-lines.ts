@@ -44,7 +44,7 @@ const SPACE_GAP = 0.2;
 const MAX_ANGLE = 0.1;
 
 /** 空白を挿入しない文字（漢字・仮名・全角の記号等）。 */
-const NO_SPACE = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}　-〿＀-￯]/u;
+const NO_SPACE = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\u3000-\u303f\uff00-\uffef]/u;
 
 /** 片の連結時の空白の要否。 */
 function needsSpace(before: string, after: string): boolean {
@@ -82,7 +82,8 @@ export interface PageText {
 }
 
 /** 判読不可の文字：フォントの文字対応表の欠落・破損で発生。 */
-const BAD = /[�-\u0000-\u0008\u000b\u000c\u000e-\u001f]/gu;
+// eslint-disable-next-line no-control-regex -- 制御文字の検出が目的
+const BAD = /[\ufffd\ue000-\uf8ff\u0000-\u0008\u000b\u000c\u000e-\u001f]/gu;
 
 function countChars(s: string): number {
   return s.replace(/\s+/g, '').length;

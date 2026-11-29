@@ -50,6 +50,7 @@
   /** 開いた PDF 文書（ファイルの選択・ドロップで入替）。 */
   let docs = new Map<string, PdfDocument>();
   /** PDF のページの翻訳結果（キー：パス・ページ・訳文言語）。再表示時の再翻訳を回避。 */
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- 再描画の対象外（内部管理用）
   let pageResults = new Map<string, CaptureFlowResult>();
   const pageKey = (path: string, page: number, target: string) => `${target}|${page}|${path}`;
   /** 画面の初期化（ジョブの状態の取得）の完了。ドロップの処理は完了後。 */
@@ -173,6 +174,7 @@
     paths: string[]
   ): Promise<{ sheets: Sheet[]; docs: Map<string, PdfDocument>; failure: UiError | null }> {
     const out: Sheet[] = [];
+    // eslint-disable-next-line svelte/prefer-svelte-reactivity -- 再描画の対象外（内部管理用）
     const opened = new Map<string, PdfDocument>();
     let failure: UiError | null = null;
     for (const path of paths) {
