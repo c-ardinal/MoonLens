@@ -426,7 +426,8 @@
               onkeydown={(ev) => {
                 if (ev.key === 'Delete') {
                   ev.preventDefault();
-                  void remove(targetIds.includes(e.id) ? targets : [e]);
+                  // 対象は強調表示中の選択（フォーカス位置の行ではない）
+                  if (targets.length > 0) void remove(targets);
                 }
               }}
             >
