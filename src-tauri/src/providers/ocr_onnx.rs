@@ -339,6 +339,12 @@ pub mod runtime {
             .map_err(|e| anyhow!("load {file}: {e}"))
     }
 
+    /// A CPU session on any network in `models_dir` (`file` relative
+    /// to it), for users of the runtime other than OCR.
+    pub fn cpu_session(models_dir: &Path, file: &str, threads: usize) -> Result<Session> {
+        open(models_dir, file, Device::Cpu, threads.clamp(1, cores()))
+    }
+
     /// The detection network on one device.
     pub struct Detector(Mutex<Session>);
 

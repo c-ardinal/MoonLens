@@ -14,6 +14,8 @@
   import PixelTitle from '$lib/components/PixelTitle.svelte';
   import SubtitleRecordDetail from '$lib/components/SubtitleRecordDetail.svelte';
   import MenuButton from '$lib/components/MenuButton.svelte';
+  import AlignedText from '$lib/components/AlignedText.svelte';
+  import { alignmentFor, type Side } from '$lib/align.svelte';
   import { onDestroy, onMount, untrack } from 'svelte';
   import { replay, type Effect } from '$lib/pixel/transition';
   import { Search, Cloud, Cpu, Copy, EllipsisVertical } from 'lucide-svelte';
@@ -444,7 +446,8 @@
       </ul>
 
       {#if current}
-        {#snippet section(label: string, copyLabel: string, text: string, cls: string)}
+        {@const alignment = alignmentFor(current.source_text, current.result_text)}
+        {#snippet section(label: string, copyLabel: string, text: string, cls: string, side: Side)}
           <div>
             <div class="mb-1 flex items-center justify-between">
               <h2 class="text-xs font-medium text-ink-muted">{label}</h2>
@@ -452,15 +455,15 @@
                 <Copy class="h-3.5 w-3.5" />
               </button>
             </div>
-            <p class="leading-relaxed break-words whitespace-pre-wrap {cls}">{text}</p>
+            <p class="leading-relaxed break-words whitespace-pre-wrap {cls}">{#if alignment}<AlignedText {alignment} {side} />{:else}{text}{/if}</p>
           </div>
         {/snippet}
         {#snippet plain()}
           {#if current.source_text}
-            {@render section(t('common:source'), t('common:copy_source'), current.source_text, 'font-mono text-xs text-ink-muted')}
+            {@render section(t('common:source'), t('common:copy_source'), current.source_text, 'font-mono text-xs text-ink-muted', 'source')}
           {/if}
           {#if current.result_text}
-            {@render section(resultLabel([current]), resultCopyLabel([current]), current.result_text, 'text-sm')}
+            {@render section(resultLabel([current]), resultCopyLabel([current]), current.result_text, 'text-sm', 'target')}
           {/if}
         {/snippet}
 

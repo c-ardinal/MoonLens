@@ -64,6 +64,7 @@ export type SectionComponent =
   | 'llm-assist'
   | 'ocr'
   | 'asr'
+  | 'align'
   | 'data'
   | 'plugins'
   | 'layout-sets';
@@ -197,6 +198,12 @@ const ALL_SECTIONS: Section[] = [
     title: 'common:speech_recognition',
     description: 'settings:speech_recognition_model_for_audio',
     component: 'asr'
+  },
+  {
+    id: 'model-align',
+    title: 'settings:phrase_links',
+    description: 'settings:phrase_links_description',
+    component: 'align'
   },
   {
     id: 'hotkeys',
@@ -651,7 +658,7 @@ const ALL_GROUPS: Group[] = [
     title: 'settings:audio_group',
     sections: ['subtitle', 'subtitle-display', 'subtitle-recognition', 'subtitle-correction', 'subtitle-file', 'speech']
   },
-  { id: 'models', title: 'common:models', sections: ['models', 'model-assist', 'model-ocr', 'model-asr'] },
+  { id: 'models', title: 'common:models', sections: ['models', 'model-assist', 'model-ocr', 'model-asr', 'model-align'] },
   { id: 'output', title: 'settings:history_copy', sections: ['history', 'clipboard'] },
   { id: 'hotkeys', title: 'settings:shortcuts', sections: ['hotkeys', 'triggers'] },
   { id: 'plugins', title: 'settings:extensions', sections: ['plugins'] },

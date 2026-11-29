@@ -2,6 +2,8 @@
   import { t, textEm } from '$lib/i18n';
   import { ChevronDown, RotateCw, X } from 'lucide-svelte';
   import MarkdownText from './MarkdownText.svelte';
+  import AlignedText from './AlignedText.svelte';
+  import { alignmentFor } from '$lib/align.svelte';
   import { TEXT_PLACEMENTS, parsePlacement, type TextPlacement, type TextView } from '$lib/lens-text';
 
   /**
@@ -74,13 +76,15 @@
           {#if b.same_language}
             <p class="para">{b.source}</p>
           {:else}
-            <p class="para tight">{b.translation ?? t('lens-text:translating')}</p>
-            <p class="para src">{b.source}</p>
+            {@const al = alignmentFor(b.source, b.translation)}
+            <p class="para tight">{#if al}<AlignedText alignment={al} side="target" />{:else}{b.translation ?? t('lens-text:translating')}{/if}</p>
+            <p class="para src">{#if al}<AlignedText alignment={al} side="source" />{:else}{b.source}{/if}</p>
           {/if}
         {/each}
       {:else if hasText}
-        <p class="para tight">{view.translation}</p>
-        {#if view.source}<p class="para src">{view.source}</p>{/if}
+        {@const al = alignmentFor(view.source, view.translation)}
+        <p class="para tight">{#if al}<AlignedText alignment={al} side="target" />{:else}{view.translation}{/if}</p>
+        {#if view.source}<p class="para src">{#if al}<AlignedText alignment={al} side="source" />{:else}{view.source}{/if}</p>{/if}
       {:else}
         <p class="none">{t('common:no_text')}</p>
       {/if}
