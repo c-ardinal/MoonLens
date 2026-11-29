@@ -279,7 +279,11 @@ mod engine {
 
     struct Loaded {
         path: PathBuf,
+        /// The setting it was loaded for.
         use_gpu: bool,
+        /// Where it really runs: the GPU init can fail, and without a
+        /// GPU device whisper.cpp computes on the CPU anyway.
+        on_gpu: bool,
         ctx: *mut WhisperContext,
     }
     // The context is only touched while holding `ENGINE`'s lock.
@@ -320,6 +324,7 @@ mod engine {
         Ok(Loaded {
             path: path.to_path_buf(),
             use_gpu,
+            on_gpu: gpu && !crate::gpu::offload_devices().is_empty(),
             ctx,
         })
     }
@@ -392,8 +397,7 @@ mod engine {
             .transpose()?;
 
         // On the CPU, the decoding takes its turn there (crate::cpu).
-        let on_cpu = !loaded.use_gpu || crate::gpu::offload_devices().is_empty();
-        let _turn = on_cpu.then(crate::cpu::turn);
+        let _turn = (!loaded.on_gpu).then(crate::cpu::turn);
         let rc = unsafe {
             mlw_full(
                 loaded.ctx,
