@@ -220,7 +220,7 @@ export interface LlmModel {
   sha256: string;
   license: string;
   license_url: string;
-  style: 'chat_template' | 'pfml3';
+  style: 'chat_template' | 'pfml3' | 'hy_mt';
   /** Licence id the user must accept before download (see `LICENSES`); null when none. */
   consent: string | null;
   installed: boolean;

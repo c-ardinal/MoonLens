@@ -126,6 +126,7 @@ impl LlamaTranslator {
             (Some(p), _) => {
                 let style = match cfg.get("prompt_style").and_then(|v| v.as_str()) {
                     Some("pfml3") => PromptStyle::Pfml3,
+                    Some("hy_mt") => PromptStyle::HyMt,
                     _ => PromptStyle::ChatTemplate,
                 };
                 let label = p.display().to_string();
@@ -246,7 +247,23 @@ pub fn build_job_with(
                 context,
             })
         }
-        (PromptStyle::Pfml3, _) => Err(ProviderError::Other(
+        (
+            PromptStyle::HyMt,
+            TaskInput::Translate {
+                text,
+                target_language,
+                context,
+                ..
+            },
+        ) => {
+            let opts = opts.for_app(context.app.as_deref());
+            let glossary = opts.terms_for(&text, &target_language);
+            Ok(Job::Chat {
+                system: String::new(),
+                user: hy_mt_prompt(&text, &target_language, &glossary),
+            })
+        }
+        (PromptStyle::Pfml3 | PromptStyle::HyMt, _) => Err(ProviderError::Other(
             "this local model only translates".into(),
         )),
         (_, _) => Err(ProviderError::Other(
@@ -264,6 +281,31 @@ fn pfml3_lang(code: &str) -> String {
         "zh-hk" | "zh-hant" => "zh-tw".into(),
         _ => c,
     }
+}
+
+/// Hy-MT user message, from the model card: the glossary block, then
+/// the default instruction, a blank line and the text. Hy-MT has no
+/// system prompt. The card's style variant is not used: Hy-MT3 1.8B
+/// ignored it for plain Japanese and for easy Japanese (measured
+/// 2026-11-29, docs/translation-models.md), so easy Japanese comes out
+/// as ordinary Japanese.
+pub fn hy_mt_prompt(text: &str, target: &str, glossary: &[(String, String)]) -> String {
+    let mut p = String::new();
+    if !glossary.is_empty() {
+        p.push_str("Reference the following translations:\n");
+        for (src, dst) in glossary {
+            p.push_str(&format!("{src} translates to {dst}\n"));
+        }
+    }
+    let lang = if crate::lang::is_easy_japanese(target) {
+        "Japanese"
+    } else {
+        super::lang::language_name(target).unwrap_or(target.trim())
+    };
+    p.push_str(&format!(
+        "Translate the following text into {lang}. Note that you should only output the translated result without any additional explanation:\n\n{text}"
+    ));
+    p
 }
 
 /// PFML3 prompt (BOS is added by the tokenizer).
@@ -352,11 +394,15 @@ pub fn render_chat_template(
     );
     env.add_template("chat", template)?;
     let tmpl = env.get_template("chat")?;
+    // An empty system prompt is left out: some models (Hy-MT) are
+    // trained without one.
+    let mut messages = Vec::with_capacity(2);
+    if !system.is_empty() {
+        messages.push(minijinja::context! { role => "system", content => system });
+    }
+    messages.push(minijinja::context! { role => "user", content => user });
     let out = tmpl.render(minijinja::context! {
-        messages => vec![
-            minijinja::context! { role => "system", content => system },
-            minijinja::context! { role => "user", content => user },
-        ],
+        messages => messages,
         add_generation_prompt => true,
         enable_thinking => false,
         bos_token => bos_token,
@@ -405,7 +451,7 @@ impl Provider for LlamaTranslator {
     }
     fn capabilities(&self) -> &[Capability] {
         match self.style {
-            PromptStyle::Pfml3 => &[Capability::Translate],
+            PromptStyle::Pfml3 | PromptStyle::HyMt => &[Capability::Translate],
             PromptStyle::ChatTemplate => &[
                 Capability::Translate,
                 Capability::Explain,
@@ -1360,6 +1406,70 @@ mod tests {
              <|plamo:tag|>input<|plamo:msg|>Open the Dashboard.\
              <|plamo:tag|>output<|plamo:key|>lang<|plamo:val|>ja\
              <|plamo:key|>form<|plamo:val|>plain<|plamo:msg|>"
+        );
+    }
+
+    fn hy_mt_user(job: Job) -> String {
+        match job {
+            Job::Chat { system, user } => {
+                assert!(system.is_empty(), "Hy-MT has no system prompt");
+                user
+            }
+            other => panic!("expected a chat job, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn hy_mt_uses_the_model_card_instruction() {
+        let job = build_job(PromptStyle::HyMt, tr("会議は来週です。", "auto", "en")).unwrap();
+        assert_eq!(
+            hy_mt_user(job),
+            "Translate the following text into English. Note that you should only output \
+             the translated result without any additional explanation:\n\n会議は来週です。"
+        );
+    }
+
+    #[test]
+    fn hy_mt_puts_the_glossary_first() {
+        use crate::settings::schema::JaStyle;
+        let o = opts(JaStyle::Plain, &[("dashboard", "管理画面")]);
+        let job = build_job_with(
+            PromptStyle::HyMt,
+            tr("Open the Dashboard.", "auto", "ja"),
+            &o,
+        );
+        assert_eq!(
+            hy_mt_user(job.unwrap()),
+            "Reference the following translations:\ndashboard translates to 管理画面\n\
+             Translate the following text into Japanese. Note that you should only output \
+             the translated result without any additional explanation:\n\nOpen the Dashboard."
+        );
+    }
+
+    #[test]
+    fn hy_mt_writes_easy_japanese_as_japanese() {
+        let p = hy_mt_user(
+            build_job(PromptStyle::HyMt, tr("Evacuate now.", "auto", "ja-easy")).unwrap(),
+        );
+        assert!(p.starts_with("Translate the following text into Japanese."));
+    }
+
+    #[test]
+    fn hy_mt_only_translates() {
+        let job = build_job(PromptStyle::HyMt, TaskInput::Summarize { text: "x".into() });
+        assert!(job.is_err());
+    }
+
+    #[test]
+    fn empty_system_prompt_is_left_out_of_the_template() {
+        let tmpl = "{% for m in messages %}<{{ m.role }}>{{ m.content }}{% endfor %}";
+        assert_eq!(
+            render_chat_template(tmpl, "", "hi", "").unwrap(),
+            "<user>hi"
+        );
+        assert_eq!(
+            render_chat_template(tmpl, "sys", "hi", "").unwrap(),
+            "<system>sys<user>hi"
         );
     }
 
