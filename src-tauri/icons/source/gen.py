@@ -1,6 +1,6 @@
 """MoonLens アプリアイコンの生成。
 
-図案：魔法陣（外環・ルーン帯・内環）＋三日月を四隅括弧で捕捉。配色は本体（琥珀）と共通。
+図案：八芒陣（外環・ルーン帯・正方形 2 枚の八芒）＋中央の三日月。外周の枠線なし。配色は本体（琥珀）と共通。
 ドット絵のため、寸法単位の格子（16〜64）へ直接描画し、拡大は整数倍のみ（補間なし）。
 
 使用法：python3 src-tauri/icons/source/gen.py（要 Pillow・NumPy）
@@ -18,8 +18,8 @@ MINI_RUNES = [['.#.', '###', '.#.', '#.#', '.#.'], ['#.#', '.#.', '###', '.#.', 
               ['###', '#..', '##.', '#..', '#.#'], ['.#.', '#.#', '.#.', '.#.', '###'],
               ['#.#', '###', '#.#', '.#.', '.#.'], ['..#', '.##', '#.#', '.##', '..#']]
 BAYER = np.array([[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]])
-# 格子寸法 → (括弧の余白, 括弧の腕長, 魔法陣の半径)
-LAYOUT = {16: (0, 3, 6), 24: (1, 5, 9), 32: (2, 7, 13), 48: (3, 10, 19), 64: (4, 14, 25)}
+# 格子寸法 → 魔法陣の半径
+RADIUS = {16: 8, 24: 12, 32: 16, 48: 23, 64: 30}
 
 
 def rgba(hex_):
@@ -46,11 +46,11 @@ class Canvas:
         d = self.dist(cx, cy)
         return (d < r) & (d >= r - w)
 
-    def rect(self, x0, y0, x1, y1):
-        return (self.ix >= x0) & (self.ix < x1) & (self.iy >= y0) & (self.iy < y1)
+    def diamond(self, cx, cy, r):
+        return (np.abs(self.x - cx) + np.abs(self.y - cy)) < r
 
     def tile(self):
-        """角丸の地。"""
+        """角丸の地（枠線なし）。"""
         n, r = self.n, self.n * .2
         m = np.ones((n, n), bool)
         for cx, cy, sx, sy in ((r, r, -1, -1), (n - r, r, 1, -1), (r, n - r, -1, 1), (n - r, n - r, 1, 1)):
@@ -70,59 +70,45 @@ def crescent(c, cx, cy, r):
     return c.disc(cx, cy, r) & ~c.disc(cx + r * .42, cy - r * .231, r * .92)
 
 
-def circle(c, cx, cy, R):
-    """魔法陣＋月。格子寸法に応じ段階的に簡略化。"""
-    n = c.n
+def draw(n):
+    """八芒陣：外環（＋ルーン帯）・正方形 2 枚の八芒・中央の月。格子寸法に応じ段階的に簡略化。"""
+    c = Canvas(n)
+    h = n / 2
+    R = RADIUS[n]
+    c.put(c.tile(), BLACK)
     if n >= 64:
-        c.put(c.ring(cx, cy, R, 1), MID)
+        c.put(c.ring(h, h, R, 2), AMBER)
         for i in range(12):
             a = -math.pi / 2 + (i + .5) * math.pi / 6
-            gx, gy = cx + (R - 4.5) * math.cos(a), cy + (R - 4.5) * math.sin(a)
-            c.glyph(MINI_RUNES[i % len(MINI_RUNES)], round(gx - 1.5), round(gy - 2.5), AMBER)
-        c.put(c.ring(cx, cy, R - 8, 3), AMBER)
-        mr = R - 13
-    elif n >= 48:
-        c.put(c.ring(cx, cy, R, 1), MID)
-        for i in range(12):
-            a = i * math.pi / 6
-            x, y = round(cx + (R - 3.5) * math.cos(a) - 1), round(cy + (R - 3.5) * math.sin(a) - 1)
-            c.put(c.rect(x, y, x + 2, y + 2), AMBER)
-        c.put(c.ring(cx, cy, R - 6, 2), AMBER)
-        mr = R - 10
+            gx, gy = h + (R - 6) * math.cos(a), h + (R - 6) * math.sin(a)
+            c.glyph(MINI_RUNES[i % len(MINI_RUNES)], round(gx - 1.5), round(gy - 2.5), MID)
+        c.put(c.ring(h, h, R - 10, 1), MID)
+        q = R - 11
     elif n >= 32:
-        c.put(c.ring(cx, cy, R, 1), MID)
-        for i in range(8):
-            a = i * math.pi / 4 + math.pi / 8
-            x, y = math.floor(cx + (R - 2.5) * math.cos(a)), math.floor(cy + (R - 2.5) * math.sin(a))
-            c.put(c.rect(x, y, x + 1, y + 1), AMBER)
-        c.put(c.ring(cx, cy, R - 4, 2), AMBER)
-        mr = R - 7
-    elif n >= 24:
-        c.put(c.ring(cx, cy, R, 1), MID)
-        c.put(c.ring(cx, cy, R - 2, 1), AMBER)
-        mr = R - 4
+        c.put(c.ring(h, h, R, 2 if n >= 48 else 1), AMBER)
+        q = R - (4 if n >= 48 else 2)
+        if n >= 48:
+            c.put(c.ring(h, h, R - 3, 1), FAINT)
     else:
-        c.put(c.ring(cx, cy, R, 1), AMBER)
+        c.put(c.ring(h, h, R, 1), AMBER)
+        q = R - 1
+    if n >= 24:  # 八芒：正方形＋菱形
+        t = 1 if n < 64 else 1.5
+        hs = q / math.sqrt(2)
+        sq = (np.abs(c.x - h) < hs) & (np.abs(c.y - h) < hs)
+        sq_in = (np.abs(c.x - h) < hs - t) & (np.abs(c.y - h) < hs - t)
+        dm = c.diamond(h, h, q) & ~c.diamond(h, h, q - t * 1.5)
+        c.put((sq & ~sq_in) | dm, MID if n >= 32 else FAINT)
+        mr = hs - t - (1 if n >= 32 else 0)
+    else:
         mr = R - 2
-    if n >= 32:  # 月の暗部：網点
-        dark = c.disc(cx, cy, mr) & ~crescent(c, cx, cy, mr)
-        c.put(dark & (BAYER[c.iy % 4, c.ix % 4] < (5 if n >= 48 else 4)), FAINT)
-    c.put(crescent(c, cx, cy, mr), CREAM)
-
-
-def draw(n):
-    c = Canvas(n)
-    c.put(c.tile(), BLACK)
-    m, ln, R = LAYOUT[n]
-    t = max(1, round(n / 22))
-    for left in (True, False):
-        for top in (True, False):
-            x0 = m if left else n - m - ln
-            y0 = m if top else n - m - ln
-            tx = m if left else n - m - t
-            ty = m if top else n - m - t
-            c.put(c.rect(x0, ty, x0 + ln, ty + t) | c.rect(tx, y0, tx + t, y0 + ln), AMBER)
-    circle(c, n / 2, n / 2, R)
+    if n >= 48:  # 月の暗部：網点
+        dark = c.disc(h, h, mr) & ~crescent(c, h, h, mr)
+        c.put(c.disc(h, h, mr + 1), BLACK)
+        c.put(dark & (BAYER[c.iy % 4, c.ix % 4] < 5), FAINT)
+    else:
+        c.put(c.disc(h, h, mr + (1 if n >= 24 else 0)), BLACK)
+    c.put(crescent(c, h, h, mr), CREAM)
     return Image.fromarray(c.a, 'RGBA')
 
 
