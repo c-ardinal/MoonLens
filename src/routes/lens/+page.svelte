@@ -5,7 +5,6 @@
   import { invoke } from '@tauri-apps/api/core';
   import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
   import { emitTo, type UnlistenFn } from '@tauri-apps/api/event';
-  import PrivacyBadge from '$lib/components/PrivacyBadge.svelte';
   import FlowText from '$lib/components/FlowText.svelte';
   import LensActions from '$lib/components/LensActions.svelte';
   import LensText from '$lib/components/LensText.svelte';
@@ -95,8 +94,6 @@
 
   let source = $state<string | null>(null);
   let translation = $state('');
-  let viaCloud = $state(false);
-  let provider = $state('');
   let busy = $state(false);
   let lastError = $state<string | null>(null);
   /** The last reading found no text in the range. */
@@ -178,8 +175,6 @@
     source = r.source_text;
     // No text found: show the empty state, not "(photo detected)".
     translation = 'Intent' in (r.result.output as object) ? '' : extractText(r.result);
-    viaCloud = r.result.via_cloud;
-    provider = r.result.used_provider;
     empty = !source?.trim() && !translation.trim();
     blocks = at === geometry ? (r.blocks ?? []) : [];
     hidden = new Set();
@@ -200,10 +195,6 @@
       translating = ev.translating;
       empty = false;
       lastError = null;
-      if (ev.provider) {
-        provider = ev.provider;
-        viaCloud = ev.via_cloud ?? false;
-      }
       readAloud(ev.blocks, ev.language);
     } else if (ev.kind === 'reading') {
       reading = ev.on;
@@ -792,14 +783,9 @@
       onclose={close}
     >
       {#snippet lead()}
-        <div class="lead pointer-events-none flex items-center gap-2" data-tauri-drag-region>
-          <span class="title"
-            >{attachment.target ? t('common:attached_name', { name: targetName(attachment.target) }) : t('common:window_translation')}</span
-          >
-          {#if hasText}
-            <PrivacyBadge {viaCloud} {provider} />
-          {/if}
-        </div>
+        <span class="title pointer-events-none" data-tauri-drag-region
+          >{attachment.target ? t('common:attached_name', { name: targetName(attachment.target) }) : t('common:window_translation')}</span
+        >
       {/snippet}
     </LensActions>
     {#if attachOpen}
@@ -910,8 +896,6 @@
     flex: none;
     display: flex;
     align-items: center;
-    /* 項目間隔：LensActions の MORE（縦メニューボタンの占有幅）と同値 */
-    gap: 4px;
     padding: 0 4px;
     background: rgba(24, 24, 28, 0.92);
     border-radius: 8px 8px 0 0;
@@ -921,30 +905,20 @@
     --la-bg: rgb(24, 24, 28);
     container-type: inline-size;
   }
-  .lead {
-    flex: none;
-    margin: 0 4px;
-  }
-  /* 狭い範囲：見出しを省略し操作列へ幅を譲渡 */
-  @container (max-width: 300px) {
-    .lead {
-      display: none;
-    }
-  }
-  /* 既定幅（460px）：見出しの文字を省略し、操作列の全項目を表示 */
-  @container (max-width: 520px) {
-    .title {
-      display: none;
-    }
-  }
   .title {
     display: block;
-    max-width: 180px;
+    min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     font-size: 11px;
     opacity: 0.75;
     white-space: nowrap;
+  }
+  /* 既定幅（460px）以下：見出しを省略（断片的な省略表記の回避） */
+  @container (max-width: 540px) {
+    .title {
+      display: none;
+    }
   }
   /* 吸着の成立時：枠を 1 回点滅（段階的、不透明度のみの演出） */
   .snap {

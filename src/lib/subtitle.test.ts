@@ -15,7 +15,7 @@ import {
   sourceLabel,
   modeSwitchNotice,
   sourceOptions,
-  statusLabel,
+  isBusy,
   type SubtitleView
 } from './subtitle';
 import type { SubtitleEvent } from './ipc';
@@ -24,18 +24,16 @@ const run = (events: SubtitleEvent[], from: SubtitleView = initialView()) =>
   events.reduce(reduce, from);
 
 describe('音声翻訳ウィンドウの表示状態', () => {
-  it('開始から字幕表示までの状態表記', () => {
+  it('開始から字幕表示までの状態', () => {
     let v = initialView();
-    expect(statusLabel(v)).toBe('停止中');
+    expect(v.running).toBe(false);
     v = reduce(v, { kind: 'started', device: 'スピーカー', source: { kind: 'system' } });
     expect(v.device).toBe('スピーカー');
-    expect(statusLabel(v)).toBe('入力未検出');
-    expect(statusLabel(v, 'low')).toBe('閾値未満');
-    expect(statusLabel(v, 'ok')).toBe('音声検出');
+    expect(isBusy(v)).toBe(false);
     v = reduce(v, { kind: 'status', phase: 'recognizing' });
-    expect(statusLabel(v, 'ok')).toBe('認識中…');
+    expect(isBusy(v)).toBe(true);
     v = reduce(v, { kind: 'status', phase: 'translating' });
-    expect(statusLabel(v)).toBe('翻訳中…');
+    expect(isBusy(v)).toBe(true);
     v = reduce(v, { kind: 'chunk', id: 1, original: 'Hello.', translated: 'こんにちは。' });
     expect(v.lines).toEqual([{ id: 1, original: 'Hello.', translated: 'こんにちは。' }]);
   });
@@ -60,7 +58,7 @@ describe('音声翻訳ウィンドウの表示状態', () => {
       { kind: 'error', message: '音声認識失敗：x' }
     ]);
     expect(v.error).toBe('音声認識失敗：x');
-    expect(statusLabel(v)).toBe('入力未検出');
+    expect(isBusy(v)).toBe(false);
     v = reduce(v, { kind: 'chunk', id: 1, original: 'a', translated: 'b' });
     expect(v.error).toBeNull();
   });
@@ -75,13 +73,13 @@ describe('音声翻訳ウィンドウの表示状態', () => {
     expect(v.running).toBe(false);
     expect(v.error).toContain('停止');
     expect(v.lines).toHaveLength(1);
-    expect(statusLabel(v)).toBe('エラー停止');
+    expect(isBusy(v)).toBe(false);
   });
 
   it('案内文は入力状態単位で相違、停止中は入力状態を不問', () => {
     expect(new Set((['none', 'low', 'ok'] as const).map((i) => inputHint(i))).size).toBe(3);
     expect(inputHint('none', 'vlc')).toContain('vlc');
-    expect(statusLabel(initialView(), 'ok')).toBe('停止中');
+    expect(isBusy(initialView())).toBe(false);
   });
 
   it('音源変更・再開：字幕は保持、エラーは消去', () => {
@@ -250,7 +248,7 @@ describe('音源メニューの選択肢', () => {
       chunk(3, 'what you can do')
     ]);
     v = reduce(v, { kind: 'status', phase: 'revising' });
-    expect(statusLabel(v)).toBe('補正中…');
+    expect(isBusy(v)).toBe(true);
     // 行 1・2 → 文 1 行＋次文の冒頭。後続の行 3 は位置を維持。
     v = reduce(v, {
       kind: 'revised',
