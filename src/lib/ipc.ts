@@ -761,12 +761,15 @@ export type SubtitleExportContent = 'translated' | 'original' | 'both';
 export const getSubtitleRecord = (id: number) =>
   safeInvoke<SubtitleRecord | null>('get_subtitle_record', { id }, null);
 
-/** 履歴の書出し（音声の記録は SRT も）。戻り値は保存先、保存先の選択を取消した場合は null。 */
-export const exportHistoryEntry = (
-  id: number,
+/**
+ * 履歴の書出し（音声の記録は SRT も）。複数件はテキストのみ、指定順で 1 ファイルへ連結。
+ * 戻り値は保存先、保存先の選択を取消した場合は null。
+ */
+export const exportHistoryEntries = (
+  ids: number[],
   format: SubtitleExportFormat,
   content: SubtitleExportContent
-) => safeInvoke<string | null>('export_history_entry', { id, format, content }, null);
+) => safeInvoke<string | null>('export_history_entries', { ids, format, content }, null);
 
 /** ファイル翻訳の対象ファイル（画像・動画・音声）を選択（複数可）。取消は空。 */
 export const pickInputFiles = () => safeInvoke<string[]>('pick_input_files', undefined, []);

@@ -1,0 +1,1 @@
+- History: select several entries with Ctrl / Shift + click (Ctrl+A for all shown, Esc to clear). Right-click Copy, Export text and Delete act on the whole selection; text export joins them into one file, and one Undo restores every deleted entry.

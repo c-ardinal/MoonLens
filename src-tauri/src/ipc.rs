@@ -1238,9 +1238,10 @@ pub async fn get_subtitle_record(
 }
 
 /// 履歴をテキスト（音声の記録は SRT も）で保存。保存先ダイアログの取消は `None`。
+/// 複数件（一覧の複数選択）はテキストのみ：指定順で 1 ファイルへ連結（空行区切り）。
 #[tauri::command]
-pub async fn export_history_entry(
-    id: i64,
+pub async fn export_history_entries(
+    ids: Vec<i64>,
     format: crate::subtitle_record::ExportFormat,
     content: crate::subtitle_record::ExportContent,
     app: AppHandle,
@@ -1248,31 +1249,51 @@ pub async fn export_history_entry(
 ) -> Result<Option<String>, String> {
     use crate::subtitle_record::{self as rec, ExportFormat};
     use tauri_plugin_dialog::DialogExt;
-    let entry = state
-        .storage
-        .entry(id)
-        .map_err(|e| e.to_string())?
-        .ok_or_else(|| crate::tr!("ipc:history_entry_not_found"))?;
-    let record = state
-        .storage
-        .subtitle_record(id)
-        .map_err(|e| e.to_string())?;
-    let (text, name) = match (&record, format) {
-        (Some(r), _) => (
-            rec::render(r, format, content),
-            rec::export_file_name(entry.created_at, format),
-        ),
-        // SRT needs timed lines.
-        (None, ExportFormat::Srt) => return Err(crate::tr!("ipc:subtitle_record_not_found")),
-        (None, ExportFormat::Txt) => (
-            rec::render_entry(
-                entry.source_text.as_deref(),
-                entry.result_text.as_deref(),
-                content,
+    if ids.is_empty() {
+        return Err(crate::tr!("ipc:history_entry_not_found"));
+    }
+    // SRT は時刻の基準が記録単位のため 1 件のみ
+    if ids.len() > 1 && matches!(format, ExportFormat::Srt) {
+        return Err(crate::tr!("ipc:srt_needs_one_entry"));
+    }
+    let mut pieces = Vec::with_capacity(ids.len());
+    let mut name = None;
+    for &id in &ids {
+        let entry = state
+            .storage
+            .entry(id)
+            .map_err(|e| e.to_string())?
+            .ok_or_else(|| crate::tr!("ipc:history_entry_not_found"))?;
+        let record = state
+            .storage
+            .subtitle_record(id)
+            .map_err(|e| e.to_string())?;
+        let (text, file) = match (&record, format) {
+            (Some(r), _) => (
+                rec::render(r, format, content),
+                rec::export_file_name(entry.created_at, format),
             ),
-            rec::entry_file_name(entry.created_at),
-        ),
-    };
+            // SRT needs timed lines.
+            (None, ExportFormat::Srt) => return Err(crate::tr!("ipc:subtitle_record_not_found")),
+            (None, ExportFormat::Txt) => (
+                rec::render_entry(
+                    entry.source_text.as_deref(),
+                    entry.result_text.as_deref(),
+                    content,
+                ),
+                rec::entry_file_name(entry.created_at),
+            ),
+        };
+        pieces.push(text);
+        // 複数件は記録の有無に依らず履歴の名称（先頭項目の日時）
+        name.get_or_insert(if ids.len() > 1 {
+            rec::entry_file_name(entry.created_at)
+        } else {
+            file
+        });
+    }
+    let text = rec::join_exports(&pieces);
+    let name = name.unwrap_or_default();
     let label = match format {
         ExportFormat::Srt => crate::tr!("ipc:srt_subtitles"),
         ExportFormat::Txt => crate::tr!("common:text"),
