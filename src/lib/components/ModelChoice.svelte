@@ -137,9 +137,11 @@
       blocked = { id: m.id, text: t('model-choice:in_use_for_other_choose_another_other', { other }) };
       return;
     }
-    if (m.id === selected) {
+    // 使用中で代替候補が有る場合のみ代替を選択（候補 1 件の役割は直接削除）。
+    const alt = m.id === selected ? replacementCandidates(rows, m.id, recommended)[0] : undefined;
+    if (alt) {
       replacing = m.id;
-      replacement = replacementCandidates(rows, m.id, recommended)[0]?.id ?? '';
+      replacement = alt.id;
     } else {
       confirmDelete = m.id;
     }
