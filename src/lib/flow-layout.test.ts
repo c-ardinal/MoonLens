@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { breakLines, flowLayout, tokenize } from './flow-layout';
+import { breakLines, flowColumns, flowLayout, tokenize, wordCap, writesVertically } from './flow-layout';
 
 // Monospace stand-in: CJK = 1 em, everything else = 0.5 em.
 const measure = (t: string) =>
@@ -316,5 +316,67 @@ describe('flowLayout fill', () => {
       measure
     });
     expect(r.lines.every((l) => l.textWidth <= l.width + 0.01)).toBe(true);
+  });
+});
+
+describe('flowColumns', () => {
+  // Three source columns 20 px wide, right to left, 200 px long, at a
+  // 30 px pitch, in a box 80 x 200.
+  const cols = [50, 20, -10].map((left) => ({ left: left + 10, top: 0, width: 20, height: 200 }));
+
+  it('runs the text down the source columns, right to left', () => {
+    const text = '吾輩は猫である。名前はまだ無い。どこで生れたかとんと見当がつかぬ。';
+    const r = flowColumns(text, { width: 80, height: 200, rows: cols, align: 'left', maxFont: 18, measure });
+    expect(r.vertical).toBe(true);
+    expect(r.overflow).toBe(false);
+    expect(r.lines.map((l) => l.text).join('')).toBe(text);
+    // Each line sits on a column: same left edge and width, from the top.
+    r.lines.forEach((l, i) => {
+      expect(l.left).toBeCloseTo(cols[i].left);
+      expect(l.width).toBeCloseTo(cols[i].width);
+      expect(l.top).toBeCloseTo(0);
+      expect(l.textWidth).toBeLessThanOrEqual(l.height + 0.01);
+    });
+  });
+
+  it('shrinks the font when the text needs more room than the columns', () => {
+    const text = '庆历四年春，滕子京谪守巴陵郡。越明年，政通人和，百废具兴。乃重修岳阳楼，增其旧制。';
+    const r = flowColumns(text, { width: 80, height: 200, rows: cols, align: 'left', maxFont: 18, measure });
+    expect(r.fontSize).toBeLessThan(18);
+    expect(r.lines.map((l) => l.text).join('')).toBe(text);
+  });
+});
+
+describe('flowColumns overflow', () => {
+  it('keeps no column left of the box when the text does not fit', () => {
+    const r = flowColumns('漢'.repeat(200), {
+      width: 24,
+      height: 44,
+      rows: [{ left: 2, top: 2, width: 20, height: 40 }],
+      align: 'left',
+      maxFont: 18,
+      measure
+    });
+    expect(r.lines.length).toBeGreaterThan(0);
+    expect(r.lines.every((l) => l.left >= -l.width / 2)).toBe(true);
+  });
+});
+
+describe('writesVertically', () => {
+  it('is true for Japanese and Chinese, false for other scripts', () => {
+    expect(writesVertically('ありがとう。君のおかげだ')).toBe(true);
+    expect(writesVertically('谢谢你。')).toBe(true);
+    expect(writesVertically('2026年11月29日')).toBe(true);
+    expect(writesVertically('Thank you. You saved the village')).toBe(false);
+    expect(writesVertically('고마워요')).toBe(false);
+    expect(writesVertically('')).toBe(false);
+  });
+});
+
+describe('wordCap', () => {
+  it('is the font at which the longest word fits', () => {
+    // "traveler" = 8 × 0.5 em.
+    expect(wordCap('Wait, traveler', 40, measure)).toBe(10);
+    expect(wordCap('', 40, measure)).toBe(Infinity);
   });
 });

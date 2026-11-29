@@ -35,6 +35,11 @@ export interface FlowResult {
   lines: FlowLine[];
   /** The text did not fit the source rows and was spread over the box. */
   overflow: boolean;
+  /**
+   * Vertical writing (縦書き): each line is a column, right to left;
+   * `textWidth` is the text's length down the column.
+   */
+  vertical?: boolean;
 }
 
 export interface FlowOptions {
@@ -354,4 +359,60 @@ export function flowLayout(text: string, o: FlowOptions): FlowResult {
   if (spreadFs != null) return place(spread(spreadFs), spreadFs, true);
   const full = breakLines(tokens, () => spreadWidth, (t) => unitW(t) * minFont);
   return place(full, minFont, true);
+}
+
+/**
+ * Largest font (CSS px) at which the longest word of `text` fits `width`:
+ * a translation written across a narrow box (a speech balloon) shrinks
+ * rather than break a word apart.
+ */
+export function wordCap(text: string, width: number, measure: (t: string) => number): number {
+  const longest = Math.max(0, ...tokenize(text).filter((t) => !isSpace(t)).map(measure));
+  return longest > 0 ? width / longest : Infinity;
+}
+
+/** True when `text` is mostly Japanese or Chinese, written vertically as well. */
+export function writesVertically(text: string): boolean {
+  let cjk = 0;
+  let other = 0;
+  for (const c of text) {
+    if (/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u.test(c)) cjk++;
+    else if (/\p{L}/u.test(c)) other++;
+  }
+  return cjk > 0 && cjk >= other;
+}
+
+/**
+ * {@link flowLayout} down the columns of vertical text (縦書き). `o.rows`
+ * are the source columns, right to left, in the box's coordinates. The
+ * columns are turned into rows (right to left becomes top to bottom, the
+ * top of a column its left edge), laid out as rows, and turned back.
+ * Widths are measured as in horizontal text: full-width characters
+ * advance by the same amount in both directions.
+ */
+export function flowColumns(text: string, o: FlowOptions): FlowResult {
+  const turned = flowLayout(text, {
+    ...o,
+    width: o.height,
+    height: o.width,
+    grow: 0,
+    rows: o.rows.map((c) => ({ left: c.top, top: o.width - (c.left + c.width), width: c.height, height: c.width }))
+  });
+  // Columns that run past the box's left edge (text that does not fit
+  // even at the smallest font) are dropped, as rows past its bottom are
+  // clipped in horizontal text.
+  return {
+    ...turned,
+    vertical: true,
+    lines: turned.lines
+      .map((l) => ({
+        text: l.text,
+        left: o.width - (l.top + l.height),
+        top: l.left,
+        width: l.height,
+        height: l.width,
+        textWidth: l.textWidth
+      }))
+      .filter((l) => l.left >= -l.width / 2)
+  };
 }

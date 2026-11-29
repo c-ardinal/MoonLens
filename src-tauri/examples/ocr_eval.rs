@@ -9,9 +9,9 @@
 //! `PPOCR_BACKEND` pins the backend; `PPOCR_DET_THRESHOLD`,
 //! `PPOCR_BOX_THRESHOLD`, `PPOCR_UNCLIP_RATIO`, `PPOCR_MIN_CONFIDENCE`
 //! and `PPOCR_DET_MAX_SIDE` replace the defaults. Per picture
-//! `<out dir>/<name>.json` holds the lines (text, box, confidence) and
-//! the time of a reading in which every line is new and the models
-//! are warm.
+//! `<out dir>/<name>.json` holds the lines (text, box, confidence), the
+//! paragraphs they are grouped into, and the time of a reading in which
+//! every line is new and the models are warm.
 
 #[cfg(feature = "ocrs-engine")]
 fn main() -> anyhow::Result<()> {
@@ -67,6 +67,8 @@ fn main() -> anyhow::Result<()> {
             "lines": lines.iter().map(|l| serde_json::json!({
                 "text": l.text, "box": l.bbox, "confidence": l.confidence,
             })).collect::<Vec<_>>(),
+            // Paragraphs as the overlay groups them (vertical text too).
+            "blocks": moonlens_lib::layout::group_lines(&lines),
         });
         std::fs::write(
             out.join(format!("{name}.json")),

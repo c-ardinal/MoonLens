@@ -15,6 +15,7 @@ pub mod ocr_ocrs;
 pub mod ocr_onnx;
 pub mod ocr_ppocr;
 pub mod ocr_scripts;
+pub mod ocr_vertical;
 #[cfg(windows)]
 pub mod ocr_windows;
 pub mod qr_rqrr;

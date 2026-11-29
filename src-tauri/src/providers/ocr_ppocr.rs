@@ -985,6 +985,12 @@ pub mod engine {
             && near(a[1] + a[3], b[1] + b[3])
     }
 
+    /// A line crop of vertical text: a column at least 1.5 times as tall
+    /// as wide, and tall enough to hold a few characters.
+    pub(super) fn is_column([_, _, w, h]: [u32; 4]) -> bool {
+        h as f32 >= w as f32 * 1.5 && h > 2 * REC_HEIGHT / 3
+    }
+
     /// The picture of the line in `rect` of `rgb`, as recognition reads
     /// it. `None` when `rect` does not lie inside the picture.
     pub(super) fn line_image(rgb: &RgbImage, [x, y, w, h]: [u32; 4]) -> Option<RgbImage> {
@@ -993,7 +999,7 @@ pub mod engine {
         }
         let crop = image::imageops::crop_imm(rgb, x, y, w, h).to_image();
         // Vertical text column: rotate so it reads left→right.
-        Some(if h as f32 >= w as f32 * 1.5 && h > 2 * REC_HEIGHT / 3 {
+        Some(if is_column([x, y, w, h]) {
             image::imageops::rotate270(&crop)
         } else {
             crop
@@ -1394,6 +1400,11 @@ pub mod engine {
             let images: Vec<&RgbImage> = fresh.iter().map(|&i| &crops[i].1).collect();
             let t = std::time::Instant::now();
             let mut texts = self.read_lines(None, &images)?;
+            self.read_columns_upright(
+                &rgb,
+                &fresh.iter().map(|&i| crops[i].0.rect).collect::<Vec<_>>(),
+                &mut texts,
+            )?;
             let rec_ms = t.elapsed().as_millis();
             let before = known.iter().flatten().map(|(text, _)| text.as_str());
             let (on_screen, tried) = self.read_other_scripts(&images, &mut texts, before)?;
@@ -1621,6 +1632,40 @@ pub mod engine {
         /// Text and confidence of each line picture, in order, read
         /// the way the backend's [`RecPlan`] asks: by the standard
         /// model, or by the model of `script`.
+        /// Columns of vertical text read once more, cut into upright
+        /// character cells set in a row (see `ocr_vertical`): the
+        /// turned column loses small kana and corner punctuation, the
+        /// cells lose less but may be cut wrong. The surer reading wins.
+        fn read_columns_upright(
+            &self,
+            rgb: &RgbImage,
+            rects: &[[u32; 4]],
+            texts: &mut [(String, f32)],
+        ) -> Result<()> {
+            let rows: Vec<(usize, RgbImage)> = rects
+                .iter()
+                .enumerate()
+                .filter(|(_, r)| is_column(**r))
+                .filter_map(|(i, &[x, y, w, h])| {
+                    let crop = image::imageops::crop_imm(rgb, x, y, w, h).to_image();
+                    Some((i, super::super::ocr_vertical::as_row(&crop)?))
+                })
+                .collect();
+            if rows.is_empty() {
+                return Ok(());
+            }
+            let images: Vec<&RgbImage> = rows.iter().map(|r| &r.1).collect();
+            let upright = self.read_lines(None, &images)?;
+            for ((i, _), (text, conf)) in rows.iter().zip(upright) {
+                texts[*i].0 = super::super::ocr_vertical::turned_commas(&texts[*i].0);
+                let (old, old_conf) = &texts[*i];
+                if super::super::ocr_vertical::prefer_upright((old, *old_conf), (&text, conf)) {
+                    texts[*i] = (text, conf);
+                }
+            }
+            Ok(())
+        }
+
         fn read_lines(
             &self,
             script: Option<&ScriptReader>,
