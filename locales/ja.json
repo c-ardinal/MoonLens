@@ -516,6 +516,7 @@
   "models:devanagari": "デーヴァナーガリー",
   "models:fast_runtime_not_downloaded_speeds_up": "高速実行部品が未取得（取得後は読取を高速化、環境別の最適構成は自動選択）",
   "models:fastest_and_lightest_for_low_spec_pcs": "最速・省メモリ。低スペック PC 用（翻訳専用）",
+  "models:for_business_use_translation_only": "業務利用対応（翻訳専用）",
   "models:free_space": "残容量",
   "models:general_model_for_explanations_and_summaries": "説明・要約用の汎用モデル（翻訳にも対応）",
   "models:gpu_name": "GPU：{name}",

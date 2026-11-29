@@ -12,6 +12,7 @@ MoonLens は完全ローカル・リアルタイムの翻訳ツールである�
 | **翻訳の既定** | **PLaMo 3 Translate 2B** | `pfnet/plamo-3-translate-2b-GGUF` / `plamo-3-translate-2b-Q4_K_M.gguf`（1.81 GB） |
 | 翻訳・低スペック/最速 | PLaMo 3 Translate 0.8B | `pfnet/plamo-3-translate-0.8b-GGUF` / `plamo-3-translate-0.8b-Q4_K_M.gguf`（0.57 GB） |
 | 翻訳・品質優先（任意選択） | PLaMo 3 Translate 8B | `pfnet/plamo-3-translate-8b-GGUF` / `plamo-3-translate-8b-Q4_K_M.gguf`（5.28 GB） |
+| 翻訳・業務利用 | Hy-MT3 1.8B | `tencent/Hy-MT3-1.8B-GGUF` / `Hy-MT3-1.8B-Q4_K_M.gguf`（1.35 GB） |
 | 説明・要約（汎用） | Gemma 4 E4B | Q4_K_M（5.0 GB） |
 
 - PLaMo 3 Translate 2B は、計測した汎用 LLM の中で最良だった Gemma 4 E4B と同等の品質で、**約2.5倍高速、メモリ使用量は6割**。
@@ -20,7 +21,8 @@ MoonLens は完全ローカル・リアルタイムの翻訳ツールである�
 - 8B は任意選択（2026-11-27 追加）。本計測の chrF は 2B と同水準、開発元の公開指標（Q4_K_M）は 2B 比で小幅に優位（PFTB 0.610 対 0.606、SaaS 0.577 対 0.560、WMT24++ COMET-22 0.880 対 0.877）。目視では人名・役職名・台詞の口調が改善。CPU では 2B の約3倍の所要時間のため、推奨対象外とし、GPU メモリ 8 GB 以上の PC 用の選択肢として提供。GPU での所要時間は未計測。
 - モデルが GPU メモリの空き容量を超過する場合、収容可能な層のみ GPU へ配分し、残りは CPU で実行（従来は全層 CPU へ切替）。
 - PLaMo 3 Translate は翻訳専用モデルである。説明・要約には汎用モデル（Gemma 4 E4B）を使用。
-- ライセンスは PLaMo Community License。個人・非商用は無料、商用は登録制。MoonLens は無償公開のため問題なし。
+- ライセンスは PLaMo Community License。個人・非商用は無料、商用（社内の業務利用を含む）は開発元への事前登録が必要。MoonLens は無償公開のため配布側は問題なし。
+- 業務利用の選択肢として Hy-MT3 1.8B を追加（2026-11-29）。ライセンスは Apache-2.0 で追加の制約なし、登録・同意手続も不要。詳細は後述。
 
 ## 方法
 
@@ -82,6 +84,28 @@ PLaMo 3 Translate の公式チャットテンプレートが定義する言語�
 - **チャット形式のモデル**（任意指定の GGUF・Ollama）：専用コードがないため、システムプロンプトへ定義文を追加。
 
 再確認：`MOONLENS_TEST_GGUF=<PLaMo 3 の GGUF> cargo test --lib local_model_writes_easy_japanese -- --ignored --nocapture`
+
+## 業務利用向けモデル Hy-MT3 の検証（2026-11-29）
+
+PLaMo 3 Translate の業務利用は事前登録が必要なため、登録不要のモデルを選択肢として追加。候補は Tencent Hy-MT3（2026-11-24 公開、1.8B・7B・30B-A3B）。
+
+- **ライセンス**：GGUF 配布元の `LICENSE.txt` を確認。Apache-2.0 で「追加の制約なし」と明記。地域・用途・売上の制限なし。前世代 Hy-MT2 も Apache-2.0。
+- **方法**：上記と同一（WMT22 40+40、MoonLens 想定 12 件、指示文混入・段落 7 件。GPU なし 4 コア、Q4_K_M、greedy）。プロンプトはモデルカードの英語の既定指示（system なし、user のみ）。PLaMo 2B を同一環境で再計測。
+
+| モデル | chrF 日→英 | chrF 英→日 | BLEU 日→英 | BLEU 英→日 | 中央値 | p90 | RSS |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| PLaMo 3 Translate 2B（再計測） | **49.4** | 35.4 | **23.2** | **29.4** | **1.72 s** | **3.3 s** | 3.7 GB |
+| Hy-MT3 7B | 49.0 | **35.9** | 22.8 | 28.7 | 7.61 s | 17.0 s | 10.3 GB |
+| Hy-MT3 1.8B | 46.6 | 35.5 | 21.4 | 28.9 | 1.90 s | 4.0 s | 2.9 GB |
+| Hy-MT2 1.8B（2026-11-19） | 44.1 | 32.4 | 18.0 | 26.1 | 1.58 s | 3.2 s | 2.5 GB |
+
+- **1.8B**：英→日は PLaMo 2B と同等、日→英は 2.8 pt 低値。速度は 1 割遅。指示文混入 5 件は全て正しく翻訳。段落 `\n\n` は維持。看板・UI・台詞の自然さは PLaMo 2B が優位（「No one other than relevant personnel is permitted to enter.」、「New member registration」）。OCR の途中改行は 1 行へ結合。
+- **7B**：chrF は PLaMo 2B と同水準だが、CPU で 4.4 倍の所要時間・10 GB のメモリ。指示文混入 1 件で「Translate this into French:」を除去して翻訳。敬語文の訳が簡略化。このため不採用。
+- **結論**：既定は PLaMo 2B を維持。Hy-MT3 1.8B を業務利用対応の翻訳専用モデルとして追加（推奨対象外）。
+- **文体・やさしい日本語は非対応**：モデルカードの Style 形式・Personalization 形式で常体・やさしい日本語を指示しても、1.8B は通常の敬体の訳文を出力（避難の呼掛け・敬語の依頼文・「再起動する前に…」で確認）。このため文体設定は送信せず、翻訳先「やさしい日本語」は通常の日本語として翻訳。
+- **用語集**：「Reference the following translations」形式で反映を確認（Potion → 回復薬、Dashboard → 管理画面）。
+- **アプリの実装**：`PromptStyle::HyMt`（`src-tauri/src/providers/translate_llama.rs` の `hy_mt_prompt`）。system なし、user にモデルカードの既定指示と用語集。前後の文脈（履歴）は不使用。
+- 生データ：`bench/translation/results/hymt3-1.8b.json`、`hymt3-7b.json`。再現：`python bench.py hymt3-1.8b <gguf> hymt`。
 
 ## 計測不能のモデル
 

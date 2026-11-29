@@ -516,6 +516,7 @@
   "models:devanagari": "Devanagari",
   "models:fast_runtime_not_downloaded_speeds_up": "Fast runtime not downloaded (speeds up reading; the best setup for this PC is chosen automatically)",
   "models:fastest_and_lightest_for_low_spec_pcs": "Fastest and lightest, for low-spec PCs (translation only)",
+  "models:for_business_use_translation_only": "For business use (translation only)",
   "models:free_space": "Free space",
   "models:general_model_for_explanations_and_summaries": "General model for explanations and summaries (also translates)",
   "models:gpu_name": "GPU: {name}",

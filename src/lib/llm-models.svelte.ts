@@ -56,7 +56,7 @@ class LlmModelStore {
       const installed = (sel: string) => this.data.models.find((x) => x.id === sel)?.installed;
       if (select) {
         await selectLlmModel(id, role);
-      } else if ((m?.style === 'pfml3' || role === 'translate') && !installed(this.data.selected)) {
+      } else if ((m?.style !== 'chat_template' || role === 'translate') && !installed(this.data.selected)) {
         await selectLlmModel(id, 'translate');
       }
       if (m?.style === 'chat_template' && !installed(this.data.assistant) && !(select && role === 'assistant')) {
