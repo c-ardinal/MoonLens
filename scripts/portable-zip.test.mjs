@@ -22,7 +22,7 @@ test('package holds the renamed executable, licences and a readme', () => {
   assert.deepEqual(files, ['LICENSE', 'MoonLens.exe', 'README.txt', 'THIRD_PARTY_LICENSES.html']);
   assert.equal(readFileSync(join(f.outDir, 'MoonLens', 'MoonLens.exe'), 'utf8'), 'MZ');
   const readme = readFileSync(join(f.outDir, 'MoonLens', 'README.txt'), 'utf8');
-  assert.match(readme, /^﻿MoonLens 1\.2\.3/);
+  assert.match(readme, /^\uFEFFMoonLens 1\.2\.3/);
   assert.ok(!/[^\r]\n/.test(readme), 'CRLF line ends only');
 });
 

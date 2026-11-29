@@ -847,9 +847,10 @@ impl Pipeline {
                 // Against the sampled row's own height: the font-size hint
                 // of a block may come from its neighbours (see
                 // `layout::group_lines`).
-                let row_height = match in_picture.lines.is_empty() {
-                    true => b.line_height,
-                    false => sample[3],
+                let row_height = match (in_picture.lines.is_empty(), b.vertical) {
+                    (true, _) => b.line_height,
+                    (false, false) => sample[3],
+                    (false, true) => sample[2],
                 };
                 let bold = colors.is_some_and(|c| {
                     layout::looks_bold(&b.text, layout::stroke_ratio(&rgba, sample, c, row_height))
@@ -896,6 +897,7 @@ impl Pipeline {
                     row_limits,
                     erase,
                     size_group: b.size_group,
+                    vertical: b.vertical,
                 }
             })
             .collect();
@@ -1508,6 +1510,10 @@ pub struct LensBlock {
     /// translations in one size.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub size_group: Option<u32>,
+    /// Vertical writing (縦書き): `lines` are the source columns, right
+    /// to left, and `line_height` is the column width.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub vertical: bool,
 }
 
 impl LensBlock {

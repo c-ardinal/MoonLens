@@ -50,6 +50,7 @@ interface Live {
 }
 
 let nextId = 1;
+// eslint-disable-next-line svelte/prefer-svelte-reactivity -- 再描画の対象外（内部管理用）
 const live = new Map<number, Live>();
 const state = $state<{ items: Toast[] }>({ items: [] });
 
@@ -73,6 +74,7 @@ export function show(options: ToastOptions): number {
   const kind = options.kind ?? 'info';
   const toast: Toast = { id: nextId++, kind, text: options.text, action: options.action ?? null };
   const ms = options.ms ?? (toast.action ? TOAST_MS.action : TOAST_MS[kind]);
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- 再描画の対象外（内部管理用）
   const entry: Live = { toast, ms, timer: undefined, holds: new Set(), onClose: options.onClose };
   live.set(toast.id, entry);
   state.items = [...state.items, toast];

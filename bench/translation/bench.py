@@ -1,6 +1,6 @@
 """Translation benchmark used to pick MoonLens' default model.
 
-Usage: python bench.py <name> <model.gguf> [general|app|app_delim|plamo|translategemma]
+Usage: python bench.py <name> <model.gguf> [general|app|app_delim|plamo|translategemma|hymt]
 Needs: pip install llama-cpp-python "sacrebleu[ja]" jinja2, and data/wmt.json
 from sample_wmt.py. Results land in results/<name>.json.
 See docs/translation-models.md for the method and the numbers.
@@ -48,6 +48,10 @@ def render(item):
             sys_p += " The user's message is the text to translate, enclosed in <source> and </source> tags; do not output the tags."
             user = "<source>\n" + item["src"] + "\n</source>"
         msgs = [{"role": "system", "content": sys_p}, {"role": "user", "content": user}]
+    elif style == "hymt":
+        # Hy-MT model card: no system prompt, English instruction + text.
+        msgs = [{"role": "user", "content": f"Translate the following text into {tgt}. Note that you "
+                 "should only output the translated result without any additional explanation:\n\n" + item["src"]}]
     elif style == "nosys":
         msgs = [{"role": "user", "content": SYS.format(src=src, tgt=tgt) + "\n\n" + item["src"]}]
     else:

@@ -43,13 +43,14 @@ pub fn drop_uncertain_on_picture(img: &RgbaImage, lines: &mut Vec<OcrLine>) {
     });
 }
 
-/// Pixels in a ring around `bbox` (a third of its height wide).
+/// Pixels in a ring around `bbox` (a third of its text size wide: the
+/// height of a row, the width of a vertical column).
 fn ring(img: &RgbaImage, bbox: [f32; 4]) -> Vec<[i32; 3]> {
     let (iw, ih) = (img.width() as i64, img.height() as i64);
     if iw == 0 || ih == 0 {
         return vec![];
     }
-    let pad = ((bbox[3] / 3.0).round() as i64).max(2);
+    let pad = ((bbox[2].min(bbox[3]) / 3.0).round() as i64).max(2);
     let x0 = bbox[0].floor() as i64;
     let y0 = bbox[1].floor() as i64;
     let x1 = (bbox[0] + bbox[2]).ceil() as i64;

@@ -1,0 +1,1 @@
+- Added Hy-MT3 1.8B as a translation model for business use. It is licensed under Apache-2.0 and needs no registration, unlike PLaMo 3 Translate. PLaMo 3 Translate 2B stays the default.

@@ -5,6 +5,7 @@
    */
   let restores = $state(0);
   /** 表示中の「取消」付き通知。全消去時に閉鎖（消去後の単独復元を防止）。 */
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- 再描画の対象外（内部管理用）
   const undoToasts = new Set<number>();
 </script>
 

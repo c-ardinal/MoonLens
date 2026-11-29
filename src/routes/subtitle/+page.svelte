@@ -47,7 +47,7 @@
     sourceLabel,
     isConversation,
     sourceOptions,
-    statusLabel
+    isBusy
   } from '$lib/subtitle';
   import { LevelScope, levelRatio, type InputState } from '$lib/subtitle-level';
   import { Speaker } from '$lib/speech.svelte';
@@ -70,9 +70,7 @@
 
   let view = $state(initialView());
   let input = $state<InputState>('none');
-  const status = $derived(statusLabel(view, input));
-  const waiting = $derived(view.running && view.phase === 'waiting');
-  const busy = $derived(view.running && view.phase !== 'waiting');
+  const busy = $derived(isBusy(view));
   // 設定 → 音声翻訳
   let showOriginal = $state(true);
   let fontSize = $state(22);
@@ -190,7 +188,6 @@
   const FRAME_MS = 33;
   const scope = new LevelScope();
   let canvas = $state<HTMLCanvasElement | null>(null);
-  let meter = $state<HTMLElement | null>(null);
   let raf = 0;
   let drawnAt = 0;
 
@@ -250,8 +247,6 @@
     if (now - drawnAt >= FRAME_MS) {
       drawnAt = now;
       draw();
-      meter?.style.setProperty('--level', levelRatio(scope.current()).toFixed(3));
-      meter?.style.setProperty('--gate', levelRatio(scope.gateDb).toFixed(3));
     }
     const bars = Math.ceil((canvas?.clientWidth ?? 0) / BAR_PITCH) + 1;
     if (view.running && !scope.settled(bars)) schedule();
@@ -430,158 +425,145 @@
 </script>
 
 <main class="sub" class:operate>
+  <!-- 左寄せ：操作（ウィンドウ追加 | 字幕の消去）、中央：見出し、右寄せ：設定（音源・言語 | 表示 | ウィンドウの挙動）・閉じる -->
   <header class="bar" data-tauri-drag-region>
+    <div class="side" data-tauri-drag-region>
+      <button class="btn" title={t('subtitle:add_audio_translation_window')} aria-label={t('subtitle:add_audio_translation_window')} onclick={addWindow}>
+        <Plus class="h-4 w-4" />
+      </button>
+      <span class="sep" aria-hidden="true"></span>
+      <button
+        class="btn"
+        data-action="clear"
+        aria-label={t('subtitle:clear_subtitles')}
+        title={t('subtitle:clear_subtitles_history_is_kept')}
+        disabled={view.lines.length === 0}
+        onclick={() => (view = clear(view))}
+      >
+        <Eraser class="h-4 w-4" />
+      </button>
+    </div>
     <!-- 対面会話は言語対の分だけ項目が多数：省略の開始幅を拡大（.conv） -->
-    <button class="btn" title={t('subtitle:add_audio_translation_window')} aria-label={t('subtitle:add_audio_translation_window')} onclick={addWindow}>
-      <Plus class="h-4 w-4" />
-    </button>
     <span class="title" class:conv={conversation} data-tauri-drag-region>{conversation ? t('subtitle:conversation') : t('common:audio_translation')}</span>
-    <button
-      class="source"
-      class:open={menuOpen}
-      bind:this={sourceButton}
-      title={t('subtitle:audio_source_source', { source })}
-      aria-haspopup="menu"
-      aria-expanded={menuOpen}
-      onclick={toggleMenu}
-    >
-      {#if view.source.kind === 'system'}
-        <Monitor class="h-3.5 w-3.5 flex-none" />
-      {:else if view.source.kind === 'microphone'}
-        <Mic class="h-3.5 w-3.5 flex-none" />
-      {:else if view.source.kind === 'call'}
-        <Video class="h-3.5 w-3.5 flex-none" />
-      {:else}
-        <AppWindow class="h-3.5 w-3.5 flex-none" />
-      {/if}
-      <span class="source-name">{source}</span>
-      <ChevronDown class="chevron h-3 w-3 flex-none" />
-    </button>
-    <!-- 操作透過：ウィンドウ翻訳と同一の表示・文言 -->
-    <button
-      class="btn"
-      class:on={operate}
-      data-action="operate"
-      aria-pressed={operate}
-      aria-label={operate ? t('lens-actions:interact_mode') : t('lens-actions:click_through_mode')}
-      title={(operate
-        ? t('lens-actions:interact_mode_select_and_copy_translations')
-        : t('lens-actions:click_through_mode_clicks_pass_to_what')) + (operateKey ? ` (${operateKey})` : '')}
-      onclick={() => setOperate(!operate)}
-    >
-      {#if operate}<MousePointerClick class="h-4 w-4" />{:else}<MousePointerBan class="h-4 w-4" />{/if}
-    </button>
-    <button
-      class="btn"
-      class:on={!!attachment.target || attachOpen}
-      class:attached={!!attachment.target}
-      data-action="attach"
-      aria-haspopup="dialog"
-      aria-expanded={attachOpen}
-      title={attachment.target
-        ? t('common:attached_name', { name: targetName(attachment.target) })
-        : t('subtitle:attach_to_another_apps_window')}
-      aria-label={t('common:attach')}
-      onclick={toggleAttach}
-    >
-      <Magnet class="h-4 w-4" />
-    </button>
-    <span
-      class="state"
-      class:busy
-      class:ok={waiting && input === 'ok'}
-      class:low={waiting && input === 'low'}
-      class:error={!!view.error}
-      title={view.device ? t('subtitle:audio_source_device', { device: view.device }) : undefined}
-      data-tauri-drag-region
-    >
-      {status}
-    </span>
-    {#if view.running}
-      <span
-        class="meter"
-        class:conv={conversation}
-        class:over={input === 'ok'}
-        bind:this={meter}
-        role="img"
-        aria-label={t('subtitle:input_level')}
-        title={t('subtitle:input_level_vertical_line_recognition')}
-        data-grid-exempt
-        data-tauri-drag-region
-      ></span>
-    {/if}
-    <span class="fill" data-tauri-drag-region></span>
-    {#snippet targetPicker(name: string)}
-      <select
-        class="pick mine"
-        title={name}
-        aria-label={name}
-        style="width: calc({textEm(languageLabel(targetLanguage))}em + 32px)"
-        value={targetLanguage}
-        onchange={(e) => chooseTarget(e.currentTarget.value)}
+    <div class="side right" data-tauri-drag-region>
+      <button
+        class="source"
+        class:open={menuOpen}
+        bind:this={sourceButton}
+        title={t('subtitle:audio_source_source', { source }) +
+          (view.device ? `\n${t('subtitle:audio_source_device', { device: view.device })}` : '')}
+        aria-haspopup="menu"
+        aria-expanded={menuOpen}
+        onclick={toggleMenu}
       >
-        {#if !LANGUAGES.some((l) => l.code === targetLanguage)}
-          <option value={targetLanguage}>{languageLabel(targetLanguage)}</option>
+        {#if view.source.kind === 'system'}
+          <Monitor class="h-3.5 w-3.5 flex-none" />
+        {:else if view.source.kind === 'microphone'}
+          <Mic class="h-3.5 w-3.5 flex-none" />
+        {:else if view.source.kind === 'call'}
+          <Video class="h-3.5 w-3.5 flex-none" />
+        {:else}
+          <AppWindow class="h-3.5 w-3.5 flex-none" />
         {/if}
-        {#each LANGUAGES as l (l.code)}
-          <option value={l.code}>{t(l.label)}</option>
-        {/each}
-      </select>
-    {/snippet}
-    {#if conversation}
-      {@render targetPicker(t('subtitle:your_language'))}
-      <span class="swap" aria-hidden="true" data-tauri-drag-region><ArrowLeftRight class="h-3 w-3" /></span>
-      <select
-        class="pick their"
-        title={t('subtitle:partner_language')}
-        aria-label={t('subtitle:partner_language')}
-        value={pair.partner}
-        onchange={(e) => choosePartner(e.currentTarget.value)}
+        <span class="source-name">{source}</span>
+        <ChevronDown class="chevron h-3 w-3 flex-none" />
+      </button>
+      {#snippet targetPicker(name: string)}
+        <select
+          class="pick mine"
+          title={name}
+          aria-label={name}
+          style="width: calc({textEm(languageLabel(targetLanguage))}em + 32px)"
+          value={targetLanguage}
+          onchange={(e) => chooseTarget(e.currentTarget.value)}
+        >
+          {#if !LANGUAGES.some((l) => l.code === targetLanguage)}
+            <option value={targetLanguage}>{languageLabel(targetLanguage)}</option>
+          {/if}
+          {#each LANGUAGES as l (l.code)}
+            <option value={l.code}>{t(l.label)}</option>
+          {/each}
+        </select>
+      {/snippet}
+      {#if conversation}
+        {@render targetPicker(t('subtitle:your_language'))}
+        <span class="swap" aria-hidden="true" data-tauri-drag-region><ArrowLeftRight class="h-3 w-3" /></span>
+        <select
+          class="pick their"
+          title={t('subtitle:partner_language')}
+          aria-label={t('subtitle:partner_language')}
+          value={pair.partner}
+          onchange={(e) => choosePartner(e.currentTarget.value)}
+        >
+          {#each partnerOptions as option (option.code)}
+            <option value={option.code}>{t(option.label)}</option>
+          {/each}
+        </select>
+      {:else}
+        {@render targetPicker(t('common:target_language'))}
+      {/if}
+      <span class="sep" aria-hidden="true"></span>
+      <button
+        class="btn"
+        class:on={showOriginal}
+        aria-pressed={showOriginal}
+        title={t('common:show_source')}
+        onclick={() => (showOriginal = !showOriginal)}
       >
-        {#each partnerOptions as option (option.code)}
-          <option value={option.code}>{t(option.label)}</option>
-        {/each}
-      </select>
-    {:else}
-      {@render targetPicker(t('common:target_language'))}
-    {/if}
-    <button
-      class="btn"
-      data-action="clear"
-      aria-label={t('subtitle:clear_subtitles')}
-      title={t('subtitle:clear_subtitles_history_is_kept')}
-      disabled={view.lines.length === 0}
-      onclick={() => (view = clear(view))}
-    >
-      <Eraser class="h-4 w-4" />
-    </button>
-    <button
-      class="btn"
-      class:on={speakOn && speakable}
-      data-action="speak"
-      aria-pressed={speakOn && speakable}
-      aria-label={t('speech:read_aloud')}
-      disabled={!speakable}
-      title={!speakable
-        ? t('speech:unavailable_for_whole_pc')
-        : speakOn
-          ? t('speech:read_aloud_on_subtitle')
-          : t('speech:read_aloud_off_subtitle')}
-      onclick={toggleSpeak}
-    >
-      {#if speakOn && speakable}<Volume2 class="h-4 w-4" />{:else}<VolumeX class="h-4 w-4" />{/if}
-    </button>
-    <button
-      class="btn"
-      class:on={showOriginal}
-      aria-pressed={showOriginal}
-      title={t('common:show_source')}
-      onclick={() => (showOriginal = !showOriginal)}
-    >
-      {#if showOriginal}<Eye class="h-4 w-4" />{:else}<EyeOff class="h-4 w-4" />{/if}
-    </button>
-    <button class="btn" title={t('common:close')} onclick={close}><X class="h-4 w-4" /></button>
+        {#if showOriginal}<Eye class="h-4 w-4" />{:else}<EyeOff class="h-4 w-4" />{/if}
+      </button>
+      <button
+        class="btn"
+        class:on={speakOn && speakable}
+        data-action="speak"
+        aria-pressed={speakOn && speakable}
+        aria-label={t('speech:read_aloud')}
+        disabled={!speakable}
+        title={!speakable
+          ? t('speech:unavailable_for_whole_pc')
+          : speakOn
+            ? t('speech:read_aloud_on_subtitle')
+            : t('speech:read_aloud_off_subtitle')}
+        onclick={toggleSpeak}
+      >
+        {#if speakOn && speakable}<Volume2 class="h-4 w-4" />{:else}<VolumeX class="h-4 w-4" />{/if}
+      </button>
+      <span class="sep" aria-hidden="true"></span>
+      <!-- 操作透過：ウィンドウ翻訳と同一の表示・文言 -->
+      <button
+        class="btn"
+        class:on={operate}
+        data-action="operate"
+        aria-pressed={operate}
+        aria-label={operate ? t('lens-actions:interact_mode') : t('lens-actions:click_through_mode')}
+        title={(operate
+          ? t('lens-actions:interact_mode_select_and_copy_translations')
+          : t('lens-actions:click_through_mode_clicks_pass_to_what')) + (operateKey ? ` (${operateKey})` : '')}
+        onclick={() => setOperate(!operate)}
+      >
+        {#if operate}<MousePointerClick class="h-4 w-4" />{:else}<MousePointerBan class="h-4 w-4" />{/if}
+      </button>
+      <button
+        class="btn"
+        class:on={!!attachment.target || attachOpen}
+        class:attached={!!attachment.target}
+        data-action="attach"
+        aria-haspopup="dialog"
+        aria-expanded={attachOpen}
+        title={attachment.target
+          ? t('common:attached_name', { name: targetName(attachment.target) })
+          : t('subtitle:attach_to_another_apps_window')}
+        aria-label={t('common:attach')}
+        onclick={toggleAttach}
+      >
+        <Magnet class="h-4 w-4" />
+      </button>
+      <span class="sep" aria-hidden="true"></span>
+      <button class="btn" title={t('common:close')} onclick={close}><X class="h-4 w-4" /></button>
+    </div>
   </header>
+  <!-- 処理中（認識・翻訳・補正）：タイトルバー直下の細線を走査（transform のみ） -->
+  {#if busy}<span class="activity" aria-hidden="true"></span>{/if}
 
   <canvas class="wave" class:dim={view.lines.length > 0} bind:this={canvas} aria-hidden="true"
   ></canvas>
@@ -754,11 +736,63 @@
     cursor: move;
     container-type: inline-size;
   }
-  .title {
+  .side {
     flex: none;
+    align-self: stretch;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .side.right {
+    flex: 0 1 auto;
+    min-width: 0;
+    margin-left: auto;
+    justify-content: flex-end;
+  }
+  /* 見出し：左右の項目間の中央。幅不足時は省略表記 */
+  .title {
+    flex: 1 1 0;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    text-align: center;
     font-size: 11px;
     opacity: 0.75;
     white-space: nowrap;
+  }
+  /* 分類の境界 */
+  .sep {
+    flex: none;
+    width: 1px;
+    height: 16px;
+    background: rgba(255, 255, 255, 0.18);
+  }
+  /* 処理中の表示：タイトルバー直下の細線を左から右へ反復走査 */
+  .activity {
+    position: absolute;
+    top: 32px;
+    left: 0;
+    z-index: 1;
+    width: 30%;
+    height: 2px;
+    pointer-events: none;
+    background: linear-gradient(90deg, transparent, var(--ml-accent, #8b5cf6), transparent);
+    transform: translateX(-100%);
+    animation: activity 1.2s linear infinite;
+    will-change: transform;
+  }
+  @keyframes activity {
+    to {
+      transform: translateX(340%);
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .activity {
+      animation: none;
+      transform: none;
+      width: 100%;
+      opacity: 0.5;
+    }
   }
   /* 音源選択：現在の音源名を常時表示、幅不足時は省略表記 */
   .source {
@@ -767,7 +801,6 @@
     display: flex;
     align-items: center;
     gap: 4px;
-    margin-left: 4px;
     border-radius: 6px;
     padding: 4px 8px;
     font-size: 11px;
@@ -792,73 +825,11 @@
   .source.open :global(.chevron) {
     transform: rotate(180deg);
   }
-  /* 状態表記：幅不足時は省略表記（右端の操作ボタンを優先） */
-  .state {
-    flex: 0 1 auto;
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    margin-left: 4px;
-    border-radius: 6px;
-    padding: 4px 8px;
-    font-size: 11px;
-    white-space: nowrap;
-    background: rgba(255, 255, 255, 0.08);
-  }
-  .state.busy {
-    background: color-mix(in srgb, var(--ml-accent) 45%, transparent);
-  }
-  .state.ok {
-    background: color-mix(in srgb, var(--ml-accent, #8b5cf6) 30%, transparent);
-  }
-  .state.low {
-    color: #fcd34d;
-  }
-  .state.error {
-    color: #fca5a5;
-  }
-  /* 入力レベル：横棒＝現在値、縦線＝認識閾値 */
-  .meter {
-    position: relative;
-    flex: none;
-    width: 48px;
-    height: 8px;
-    margin-left: 4px;
-    border-radius: 2px;
-    overflow: hidden;
-    background: rgba(255, 255, 255, 0.12);
-  }
-  .meter::before {
-    content: '';
-    position: absolute;
-    inset: 0;
-    transform-origin: left;
-    transform: scaleX(var(--level, 0));
-    background: rgba(255, 255, 255, 0.45);
-  }
-  .meter.over::before {
-    background: var(--ml-accent, #8b5cf6);
-  }
-  .meter::after {
-    content: '';
-    position: absolute;
-    top: 0;
-    bottom: 0;
-    left: calc(var(--gate, 0.37) * 100%);
-    width: 1px;
-    background: #f4f4f5;
-  }
-  .fill {
-    flex: 1;
-    align-self: stretch;
-    min-width: 0;
-  }
   /* 言語選択：翻訳先（対面会話では本人の言語）、相手の言語 */
   .pick {
     min-width: 44px;
     max-width: 10em;
     height: 24px;
-    margin-right: 4px;
     border: 0;
     border-radius: 6px;
     padding: 0 4px;
@@ -887,11 +858,9 @@
     display: flex;
     opacity: 0.7;
   }
-  /* 狭幅：見出し・翻訳先の選択を省略し、音源・状態表記と操作を優先
-     （境界値はタイトルバーの操作ボタン 7 個の収容幅） */
+  /* 狭幅：見出し・言語選択を省略し、音源と操作ボタンを優先 */
   @container (max-width: 580px) {
     .title.conv,
-    .meter.conv,
     .swap {
       display: none;
     }
@@ -899,14 +868,18 @@
   @container (max-width: 480px) {
     .title,
     .mine,
-    .swap,
-    .meter {
+    .swap {
       display: none;
     }
   }
   @container (max-width: 340px) {
-    .state,
     .their {
+      display: none;
+    }
+  }
+  /* 最小幅：区切り線を省略し、操作ボタンの幅を確保 */
+  @container (max-width: 300px) {
+    .sep {
       display: none;
     }
   }

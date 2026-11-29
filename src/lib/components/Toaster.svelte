@@ -11,7 +11,6 @@
 -->
 <div class="toaster px-zoom" role="status" aria-label={t('toaster:notifications')}>
   {#each toasts.items as toast (toast.id)}
-    <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div
       class="toast"
       class:error={toast.kind === 'error'}

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import type { SettingValue } from '$lib/ipc';
   import { t } from '$lib/i18n';
   import { modelsDir } from '$lib/models-dir.svelte';
   import PixelTitle from '$lib/components/PixelTitle.svelte';
@@ -74,6 +75,7 @@
   /** 「重複」表示の対象：保存対象外の項目と、その重複相手。 */
   const marked = $derived(draft ? [...new Set([...clashes, ...duplicateHotkeys(draft)])] : []);
   /** 直近の保存開始以降に編集した項目（保存中に元の値へ復帰させた項目を含む）。 */
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- 再描画の対象外（内部管理用）
   let edited = new Set<string>();
   const visible = $derived(
     SECTIONS.map((s) => ({
@@ -132,7 +134,7 @@
 
   const autosave = createAutosave(save);
 
-  function update(path: string, value: any) {
+  function update(path: string, value: SettingValue) {
     draft = setPath(draft, path, value);
     edited.add(path);
     saveError = null;
@@ -149,8 +151,10 @@
   });
 
   /** 表示中の「取消」付き通知（用語集の行削除）。 */
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- 再描画の対象外（内部管理用）
   const glossaryUndo = new Set<number>();
   /** 削除済みの行の復元位置（複数行の削除・取消の順序に非依存）。用語集単位。 */
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- 再描画の対象外（内部管理用）
   const glossaryRemovals = new Map<string, ReturnType<typeof createRemovalLog>>();
 
   /** 編集対象の用語集：共通（設定の path）またはアプリ別（アプリの識別キー）。 */

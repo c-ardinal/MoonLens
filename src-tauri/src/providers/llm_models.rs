@@ -22,6 +22,16 @@ pub enum PromptStyle {
     ChatTemplate,
     /// PLaMo 3 Translate: hand-written PFML3 prompt, translation only.
     Pfml3,
+    /// Tencent Hy-MT: the model card's instruction as the only (user)
+    /// message of the chat template, translation only.
+    HyMt,
+}
+
+impl PromptStyle {
+    /// Whether the model handles explain / summarize as well.
+    pub fn is_general(self) -> bool {
+        self == PromptStyle::ChatTemplate
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -100,6 +110,22 @@ pub const CATALOG: &[CatalogModel] = &[
         license_url: "https://plamo.preferredai.jp/info/plamo-community-license-en",
         style: PromptStyle::Pfml3,
         consent: Some(CONSENT_PLAMO),
+    },
+    // Apache-2.0 without extra terms: the choice for business use, where
+    // PLaMo needs registration. Below PLaMo 2B on WMT22, see
+    // docs/translation-models.md.
+    CatalogModel {
+        id: "hy-mt3-1.8b",
+        label: "Hy-MT3 1.8B",
+        note: Text::new("models:for_business_use_translation_only"),
+        file: "Hy-MT3-1.8B-Q4_K_M.gguf",
+        url: "https://huggingface.co/tencent/Hy-MT3-1.8B-GGUF/resolve/main/Hy-MT3-1.8B-Q4_K_M.gguf",
+        size: 1_348_432_160,
+        sha256: "bae6e591103654ff43ef0de7d1492f6e6df1f955505f6bb2cc52e86fc399a942",
+        license: "Apache-2.0",
+        license_url: "https://huggingface.co/tencent/Hy-MT3-1.8B-GGUF/blob/main/LICENSE.txt",
+        style: PromptStyle::HyMt,
+        consent: None,
     },
     CatalogModel {
         id: "gemma-4-e4b",

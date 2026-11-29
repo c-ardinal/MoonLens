@@ -1,4 +1,5 @@
 <script lang="ts">
+  import type { Settings } from '$lib/ipc';
   import { t } from '$lib/i18n';
   import { page } from '$app/state';
   import { Minus, X } from 'lucide-svelte';
@@ -30,7 +31,7 @@
   /** 翻訳先言語（ライブ字幕・画面翻訳の共通設定）。 */
   let targetCode = $state('');
   const target = $derived(targetCode ? languageLabel(targetCode) || targetCode : '');
-  const apply = (s: any) => {
+  const apply = (s: Settings) => {
     targetCode = s?.subtitle?.target_language ?? '';
   };
   let unlisten: (() => void) | undefined;

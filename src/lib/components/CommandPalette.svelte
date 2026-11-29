@@ -1,4 +1,5 @@
 <script lang="ts">
+  import type { Icon } from 'lucide-svelte';
   import { t } from '$lib/i18n';
   import { EXTENSIONS_ENABLED } from '$lib/extensions';
   import { onMount } from 'svelte';
@@ -42,7 +43,7 @@
     id: string;
     label: string;
     hint?: string;
-    icon: any;
+    icon: typeof Icon;
     run: () => Promise<void> | void;
   };
 

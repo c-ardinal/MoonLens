@@ -4,6 +4,7 @@
 </script>
 
 <script lang="ts">
+  import type { Settings } from '$lib/ipc';
   import { t } from '$lib/i18n';
   import { goto } from '$app/navigation';
   import { onDestroy, onMount } from 'svelte';
@@ -25,10 +26,9 @@
     subtitleState
   } from '$lib/ipc';
   import { displayAccelerator } from '$lib/hotkey';
-  import { languageLabel } from '$lib/lens-overlay';
   import { errorText } from '$lib/errors';
   import ConfigIssues from '$lib/components/ConfigIssues.svelte';
-  import { STATE_LABELS, engineRows, type EngineRow } from '$lib/engine-status';
+  import { engineRows, type EngineRow } from '$lib/engine-status';
   import type { Notice } from '$lib/ipc';
   import HomeCanvas from '$lib/components/HomeCanvas.svelte';
   import { slant } from '$lib/pixel/slant';
@@ -40,7 +40,6 @@
   let subtitleRunning = $state(false);
   let subtitlePreview = $state<string | null>(null);
   let hotkeys = $state<Record<string, string>>({});
-  let targetLanguage = $state('ja');
   /** Built-in engines with their model and state (home "local engine" card). */
   let engines = $state<EngineRow[]>([]);
   /** What still has to be downloaded before translation works. */
@@ -64,10 +63,9 @@
     }
   }
 
-  function applySettings(s: any) {
+  function applySettings(s: Settings) {
     checkSetup();
     hotkeys = s?.hotkeys ?? {};
-    targetLanguage = s?.subtitle?.target_language ?? 'ja';
   }
 
   onMount(async () => {

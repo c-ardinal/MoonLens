@@ -1,10 +1,10 @@
 <script lang="ts">
+  import type { Settings } from '$lib/ipc';
   import { t } from '$lib/i18n';
   import { onDestroy, onMount, tick, untrack } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
   import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
   import { emitTo, type UnlistenFn } from '@tauri-apps/api/event';
-  import PrivacyBadge from '$lib/components/PrivacyBadge.svelte';
   import FlowText from '$lib/components/FlowText.svelte';
   import LensActions from '$lib/components/LensActions.svelte';
   import LensText from '$lib/components/LensText.svelte';
@@ -44,10 +44,7 @@
     blockPaint,
     groupFontCaps,
     joinedText,
-    languageLabel,
     languageName,
-    maskClip,
-    rgb,
     sameCaps,
     sizeGroupKey,
     type FittedSize
@@ -97,8 +94,6 @@
 
   let source = $state<string | null>(null);
   let translation = $state('');
-  let viaCloud = $state(false);
-  let provider = $state('');
   let busy = $state(false);
   let lastError = $state<string | null>(null);
   /** The last reading found no text in the range. */
@@ -125,7 +120,6 @@
   let paused = $state(false);
   let pauseKey = $state('');
   let explanation = $state<Explanation | null>(null);
-  let sourceLanguage = $state<string | null>(null);
   let targetLanguage = $state('ja');
   let readMode = $state<LensReadMode>('subtitle');
   let dpr = $state(typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1);
@@ -136,6 +130,7 @@
   let speakOn = $state(false);
   const speaker = new Speaker();
   /** Translations already read aloud. */
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- 再描画の対象外（内部管理用）
   const spoken: Spoken = new Map();
   /** 表示中の訳文の言語（翻訳先の変更は以後の結果から反映）。 */
   let shownLanguage: string | null = null;
@@ -180,9 +175,6 @@
     source = r.source_text;
     // No text found: show the empty state, not "(photo detected)".
     translation = 'Intent' in (r.result.output as object) ? '' : extractText(r.result);
-    viaCloud = r.result.via_cloud;
-    provider = r.result.used_provider;
-    sourceLanguage = r.source_language ?? null;
     empty = !source?.trim() && !translation.trim();
     blocks = at === geometry ? (r.blocks ?? []) : [];
     hidden = new Set();
@@ -203,10 +195,6 @@
       translating = ev.translating;
       empty = false;
       lastError = null;
-      if (ev.provider) {
-        provider = ev.provider;
-        viaCloud = ev.via_cloud ?? false;
-      }
       readAloud(ev.blocks, ev.language);
     } else if (ev.kind === 'reading') {
       reading = ev.on;
@@ -406,9 +394,11 @@
   let stream = $state<StreamState>(NO_STREAM);
   let bodyEl = $state<HTMLElement | null>(null);
   /** Lines of each painted box as FlowText placed them, by box key. */
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- 再描画の対象外（内部管理用）
   const layouts = new Map<string, FlowResult>();
   let layoutsVersion = $state(0);
   /** Font size each box's translation fits at, with its label group. */
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- 再描画の対象外（内部管理用）
   const fits = new Map<string, FittedSize>();
   /** Size shared by the labels of one group, by box key. */
   let fontCaps = $state.raw<Record<string, number>>({});
@@ -620,7 +610,7 @@
     });
     // Language: the one this lens was opened with, else the configured one.
     Promise.all([listLensWindows(), getSettings()])
-      .then(([lenses, s]: [LensDescriptor[], any]) => {
+      .then(([lenses, s]: [LensDescriptor[], Settings]) => {
         const me = lenses.find((l) => l.id === id);
         targetLanguage = me?.target_language ?? s?.subtitle?.target_language ?? 'ja';
         readMode = me?.read_mode ?? 'subtitle';
@@ -793,14 +783,9 @@
       onclose={close}
     >
       {#snippet lead()}
-        <div class="lead pointer-events-none flex items-center gap-2" data-tauri-drag-region>
-          <span class="title"
-            >{attachment.target ? t('common:attached_name', { name: targetName(attachment.target) }) : t('common:window_translation')}</span
-          >
-          {#if hasText}
-            <PrivacyBadge {viaCloud} {provider} />
-          {/if}
-        </div>
+        <span class="title pointer-events-none" data-tauri-drag-region
+          >{attachment.target ? t('common:attached_name', { name: targetName(attachment.target) }) : t('common:window_translation')}</span
+        >
       {/snippet}
     </LensActions>
     {#if attachOpen}
@@ -911,8 +896,6 @@
     flex: none;
     display: flex;
     align-items: center;
-    /* 項目間隔：LensActions の MORE（縦メニューボタンの占有幅）と同値 */
-    gap: 4px;
     padding: 0 4px;
     background: rgba(24, 24, 28, 0.92);
     border-radius: 8px 8px 0 0;
@@ -922,30 +905,20 @@
     --la-bg: rgb(24, 24, 28);
     container-type: inline-size;
   }
-  .lead {
-    flex: none;
-    margin: 0 4px;
-  }
-  /* 狭い範囲：見出しを省略し操作列へ幅を譲渡 */
-  @container (max-width: 300px) {
-    .lead {
-      display: none;
-    }
-  }
-  /* 既定幅（460px）：見出しの文字を省略し、操作列の全項目を表示 */
-  @container (max-width: 520px) {
-    .title {
-      display: none;
-    }
-  }
   .title {
     display: block;
-    max-width: 180px;
+    min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     font-size: 11px;
     opacity: 0.75;
     white-space: nowrap;
+  }
+  /* 既定幅（460px）以下：見出しを省略（断片的な省略表記の回避） */
+  @container (max-width: 540px) {
+    .title {
+      display: none;
+    }
   }
   /* 吸着の成立時：枠を 1 回点滅（段階的、不透明度のみの演出） */
   .snap {

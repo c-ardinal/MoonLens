@@ -11,7 +11,13 @@ import type { AttachCandidate, AttachDock, Attachment } from './attach';
 import { LAYOUT_SETS_EVENT, type LayoutSet, type LensView } from './layout-sets';
 import { NO_STREAM, type StreamItem, type StreamState } from './stream';
 
-export type Settings = Record<string, any>;
+/**
+ * 設定の値：バックエンドのスキーマ駆動の JSON（画面側での型定義なし）。
+ * 画面側の `any` は本型へ集約（ESLint の no-explicit-any の唯一の例外）。
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- スキーマ駆動の JSON（上記）
+export type SettingValue = any;
+export type Settings = Record<string, SettingValue>;
 
 export type Intent = 'qr' | 'text' | 'photo' | 'mixed' | 'unknown';
 
@@ -79,6 +85,11 @@ export interface LensBlock {
   erase?: ErasePatch | null;
   /** Labels set in one font share a number: their translations get one size. */
   size_group?: number | null;
+  /**
+   * Vertical writing (縦書き): `lines` are the source columns, right to
+   * left, and `line_height` is the column width.
+   */
+  vertical?: boolean;
 }
 
 /** Text-only erase picture of a block. */
@@ -141,7 +152,7 @@ export interface PluginDescriptor {
 }
 
 const hasTauri = () =>
-  typeof window !== 'undefined' && typeof (window as any).__TAURI_INTERNALS__ !== 'undefined';
+  typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 
 async function safeInvoke<T>(cmd: string, args?: Record<string, unknown>, fallback?: T): Promise<T> {
   if (!hasTauri()) {
@@ -153,7 +164,7 @@ async function safeInvoke<T>(cmd: string, args?: Record<string, unknown>, fallba
 
 export const getSettings = () => safeInvoke<Settings>('get_settings', undefined, {});
 export const setSettings = (next: Settings) => safeInvoke<void>('set_settings', { new: next });
-export const getSettingsSchema = () => safeInvoke<any>('get_settings_schema', undefined, null);
+export const getSettingsSchema = () => safeInvoke<Settings | null>('get_settings_schema', undefined, null);
 /** The bundled defaults, for per-field "初期値に復元". */
 export const getDefaultSettings = () => safeInvoke<Settings>('get_default_settings', undefined, {});
 export const listPlugins = () =>
@@ -220,7 +231,7 @@ export interface LlmModel {
   sha256: string;
   license: string;
   license_url: string;
-  style: 'chat_template' | 'pfml3';
+  style: 'chat_template' | 'pfml3' | 'hy_mt';
   /** Licence id the user must accept before download (see `LICENSES`); null when none. */
   consent: string | null;
   installed: boolean;

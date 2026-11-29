@@ -910,7 +910,7 @@ pub async fn select_llm_model(
     let provider_id = match role.as_deref() {
         None | Some("translate") => LOCAL_LLM_ID,
         Some("assistant") => {
-            if m.style != llm_models::PromptStyle::ChatTemplate {
+            if !m.style.is_general() {
                 return Err(format!("{} can only translate", m.label));
             }
             LOCAL_ASSIST_ID

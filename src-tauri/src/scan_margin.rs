@@ -195,6 +195,7 @@ mod tests {
             row_limits: vec![],
             erase: None,
             size_group: None,
+            vertical: false,
         }
     }
 

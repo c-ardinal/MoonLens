@@ -94,7 +94,7 @@ const mockPlamoMissing = (ts, lang) => {
 export const launch = (options) => chromium.launch(options);
 export const wait = (pg, ms) => pg.waitForTimeout(ms);
 /** 状態への到達操作。失敗時は監査を中断（未到達の状態を計測済みと誤認しないため）。 */
-export const reach = async (state, f) => { try { await f(); } catch (e) { throw new Error(`状態「${state}」へ未到達：${String(e.message).split('\n')[0]}`); } };
+export const reach = async (state, f) => { try { await f(); } catch (e) { throw new Error(`状態「${state}」へ未到達：${String(e.message).split('\n')[0]}`, { cause: e }); } };
 
 /** 違反の集計：同一の違反は状態名を束ねて 1 件へ統合。 */
 export function collector() {
@@ -301,17 +301,17 @@ export async function walkWindows(browser, url, { only = null, lang = 'ja' } = {
       // 読上：ON と見送り理由の案内（縦メニューへ収納中の幅は縦メニュー経由）
       await reach(`lens-${w}-speak`, async () => {
         if (await pg.locator('.tb[data-action="speak"]:not(.off)').count()) await pg.click('.tb[data-action="speak"]:not(.off)', { timeout: 2000 });
-        else { await pg.click('.more', { timeout: 2000 }); await pg.click('.mi[data-action="speak"]', { timeout: 2000 }); }
+        else { await pg.click('.more:not(.off)', { timeout: 2000 }); await pg.click('.mi[data-action="speak"]', { timeout: 2000 }); }
       });
       await pg.evaluate(() => window.__emit('moonlens://speech', { kind: 'skipped', reason: 'no_voice', lang: 'ko' })); await wait(pg, 100); await visit(pg, `lens-${w}-speak`);
       // 縦メニューは収納項目が有る幅のみ表示
-      if (await pg.locator('.more').count()) { await reach(`lens-${w}-menu`, async () => { await pg.click('.more', { timeout: 2000 }); await pg.locator('.menu').waitFor({ timeout: 2000 }); }); await visit(pg, `lens-${w}-menu`); }
+      if (await pg.locator('.more:not(.off)').count()) { await reach(`lens-${w}-menu`, async () => { await pg.click('.more:not(.off)', { timeout: 2000 }); await pg.locator('.menu').waitFor({ timeout: 2000 }); }); await visit(pg, `lens-${w}-menu`); }
       // 吸着メニュー：吸着なし（候補一覧）・吸着中（配置・解除）。縦メニューへ収納中の幅は縦メニュー経由
       const attachMenu = async (state) => {
         await reach(state, async () => {
           if (await pg.locator('.am').count()) return;
           if (await pg.locator('.tb[data-action="attach"]:not(.off)').count()) await pg.click('.tb[data-action="attach"]:not(.off)', { timeout: 2000 });
-          else { if (!(await pg.locator('.menu').count())) await pg.click('.more', { timeout: 2000 }); await pg.click('.mi[data-action="attach"]', { timeout: 2000 }); }
+          else { if (!(await pg.locator('.menu').count())) await pg.click('.more:not(.off)', { timeout: 2000 }); await pg.click('.mi[data-action="attach"]', { timeout: 2000 }); }
           await pg.locator('.am .row').first().waitFor({ timeout: 2000 });
         });
         await visit(pg, state);
