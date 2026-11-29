@@ -724,6 +724,38 @@ fn reattach(app: &AppHandle, sets: &Handle, windows: &[AppWindow]) {
     }
 }
 
+/// The saved sets as `(id, name)`, in their order (for the tray menu).
+pub fn names(sets: &LayoutSets) -> Vec<(String, String)> {
+    sets.store
+        .list()
+        .into_iter()
+        .map(|s| (s.id, s.name))
+        .collect()
+}
+
+/// Run a set command from the tray menu. The main window is not shown
+/// on success (restored windows and the updated menu are the answer);
+/// a failure becomes a notice on the home screen (notices show there only).
+pub fn from_tray(app: &AppHandle, restore: Option<String>) {
+    const NOTICE: &str = "layout_tray";
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let sets = app.state::<Handle>();
+        let result = match restore {
+            Some(id) => restore_layout_set(id, app.clone(), sets).await.map(|_| ()),
+            None => save_layout_set(None, app.clone(), sets).await.map(|_| ()),
+        };
+        match result {
+            Ok(()) => crate::notices::clear(NOTICE),
+            Err(coded) => {
+                let message = coded.split_once('|').map_or(coded.as_str(), |(_, m)| m);
+                crate::notices::push(NOTICE, message.to_string(), None);
+                crate::app::route_main(&app, "/");
+            }
+        }
+    });
+}
+
 /// Watch the desktop for the applications of the saved sets, for as
 /// long as the app runs.
 pub fn watch(app: &AppHandle, sets: &Handle) {

@@ -6,7 +6,7 @@ use anyhow::Result;
 use tauri::{
     menu::{Menu, MenuItem},
     tray::{MouseButton, TrayIconBuilder, TrayIconEvent},
-    AppHandle, Emitter, Manager,
+    AppHandle, Emitter, Listener, Manager,
 };
 
 use crate::tr;
@@ -317,12 +317,6 @@ pub fn build() -> Result<()> {
             if let Err(e) = hotkey::register_all(&handle, settings.clone()) {
                 tracing::warn!("{e}");
             }
-            if let Err(e) = build_tray(&handle) {
-                // Some Linux desktops have no tray; the main window and
-                // the hotkeys still work.
-                tracing::warn!("tray unavailable: {e}");
-            }
-
             app.manage(crate::attach::Handle::default());
             let layout_sets = crate::layout_sets::LayoutSets::open(&storage.data_dir);
             app.manage(layout_sets.clone());
@@ -340,6 +334,18 @@ pub fn build() -> Result<()> {
                 _settings_watcher: settings_watcher,
             });
             crate::layout_sets::watch(&handle, &layout_sets);
+            // After the layout sets: the menu lists them.
+            if let Err(e) = build_tray(&handle) {
+                // Some Linux desktops have no tray; the main window and
+                // the hotkeys still work.
+                tracing::warn!("tray unavailable: {e}");
+            }
+            {
+                let tray_handle = handle.clone();
+                handle.listen(crate::layout_sets::EVENT, move |_| {
+                    refresh_tray(&tray_handle)
+                });
+            }
             crate::startup::setup_done(&handle);
             Ok(())
         })
@@ -398,36 +404,123 @@ pub fn build() -> Result<()> {
     Ok(())
 }
 
-/// Tray menu in the current display language.
+/// Menu id prefix of the tray's "restore layout set" entries.
+const TRAY_LAYOUT_PREFIX: &str = "layout:";
+
+/// Tray menu in the current display language. Same features as the
+/// home dial and the command palette: window translation (and its
+/// layout sets), audio translation (and conversation), file and text
+/// translation, history, settings.
 fn tray_menu(app: &AppHandle) -> Result<Menu<tauri::Wry>> {
+    use tauri::menu::{IsMenuItem, PredefinedMenuItem, Submenu};
     let item = |id: &str, text: String| MenuItem::with_id(app, id, text, true, None::<&str>);
+    let sep = || PredefinedMenuItem::separator(app);
+
     let open = item("open", tr!("app:show_moonlens"))?;
-    let capture = item("capture", tr!("common:window_translation"))?;
+    let window = item("window", tr!("common:window_translation"))?;
     let pause = item("pause", tr!("common:window_translation_pause_resume"))?;
+    let layouts = Submenu::with_id(app, "layouts", tr!("settings:layout_sets"), true)?;
+    layouts.append(&item(
+        "layout-save",
+        tr!("command-palette:save_layout_set"),
+    )?)?;
+    let saved = app
+        .try_state::<crate::layout_sets::Handle>()
+        .map(|sets| crate::layout_sets::names(&sets))
+        .unwrap_or_default();
+    if !saved.is_empty() {
+        layouts.append(&sep()?)?;
+        for (id, name) in saved {
+            layouts.append(&item(&format!("{TRAY_LAYOUT_PREFIX}{id}"), name)?)?;
+        }
+    }
     let subtitle = item("subtitle", tr!("common:audio_translation_start_stop"))?;
-    let plugins = item("plugins", tr!("common:extensions"))?;
+    let conversation = item("conversation", tr!("command-palette:start_conversation"))?;
+    let file = item("file", tr!("common:file_translation"))?;
+    let text = item("text", tr!("common:text_translation"))?;
     let history = item("history", tr!("common:history"))?;
-    let sep = tauri::menu::PredefinedMenuItem::separator(app)?;
+    let settings = item("settings", tr!("common:settings"))?;
+    let plugins = item("plugins", tr!("common:extensions"))?;
     let quit = item("quit", tr!("app:quit"))?;
+    let (sep1, sep2, sep3, sep4) = (sep()?, sep()?, sep()?, sep()?);
+
+    let mut items: Vec<&dyn IsMenuItem<tauri::Wry>> = vec![
+        &open,
+        &sep1,
+        &window,
+        &pause,
+        &layouts,
+        &sep2,
+        &subtitle,
+        &conversation,
+        &sep3,
+        &file,
+        &text,
+        &history,
+        &settings,
+    ];
     // Extensions entry: hidden while the plugin subsystem is off.
-    let mut items: Vec<&dyn tauri::menu::IsMenuItem<tauri::Wry>> =
-        vec![&open, &capture, &pause, &subtitle];
     if crate::plugins::PLUGINS_ENABLED {
         items.push(&plugins);
     }
-    items.extend([
-        &history as &dyn tauri::menu::IsMenuItem<tauri::Wry>,
-        &sep,
-        &quit,
-    ]);
+    items.extend([&sep4 as &dyn IsMenuItem<tauri::Wry>, &quit]);
     Ok(Menu::with_items(app, &items)?)
 }
 
-/// Re-word the tray menu and the audio translation windows' titles after
-/// the display language changed. Window contents follow
-/// `moonlens://settings-changed`; translation windows have no visible
-/// title (frameless, off the taskbar) and take the language when opened.
-fn retitle(app: &AppHandle) {
+/// What a tray menu entry does, by its menu id.
+#[derive(Debug, PartialEq, Eq)]
+enum TrayAction {
+    Show,
+    OpenWindow,
+    TogglePause,
+    SaveLayout,
+    RestoreLayout(String),
+    ToggleSubtitle,
+    Conversation,
+    /// Main window on this route.
+    Route(&'static str),
+    Quit,
+}
+
+impl TrayAction {
+    fn parse(id: &str) -> Option<Self> {
+        Some(match id {
+            "open" => Self::Show,
+            "window" => Self::OpenWindow,
+            "pause" => Self::TogglePause,
+            "layout-save" => Self::SaveLayout,
+            "subtitle" => Self::ToggleSubtitle,
+            "conversation" => Self::Conversation,
+            "file" => Self::Route("/file/"),
+            "text" => Self::Route("/translate/"),
+            "history" => Self::Route("/history/"),
+            "settings" => Self::Route("/settings/"),
+            "plugins" => Self::Route("/settings/#section-plugins"),
+            "quit" => Self::Quit,
+            other => Self::RestoreLayout(other.strip_prefix(TRAY_LAYOUT_PREFIX)?.to_string()),
+        })
+    }
+
+    fn run(self, app: &AppHandle) {
+        match self {
+            Self::Show => show_main_window(app),
+            Self::OpenWindow => crate::lens::open_new(app),
+            Self::TogglePause => {
+                let state = app.state::<AppState>();
+                crate::lens::toggle_pause(app, &state.lenses);
+            }
+            Self::SaveLayout => crate::layout_sets::from_tray(app, None),
+            Self::RestoreLayout(id) => crate::layout_sets::from_tray(app, Some(id)),
+            Self::ToggleSubtitle => app.state::<AppState>().subtitle.toggle_checked(app),
+            Self::Conversation => start_conversation_from_tray(app),
+            Self::Route(path) => route_main(app, path),
+            Self::Quit => app.exit(0),
+        }
+    }
+}
+
+/// Rebuild the tray menu (display language or layout sets changed).
+fn refresh_tray(app: &AppHandle) {
     if let Some(tray) = app.tray_by_id("moonlens-tray") {
         match tray_menu(app) {
             Ok(menu) => {
@@ -436,6 +529,36 @@ fn retitle(app: &AppHandle) {
             Err(e) => tracing::warn!("tray menu rebuild failed: {e}"),
         }
     }
+}
+
+/// 対面会話 from the tray: a failure shows on the main window.
+fn start_conversation_from_tray(app: &AppHandle) {
+    const NOTICE: &str = "conversation_tray";
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let subtitle = app.state::<AppState>().subtitle.clone();
+        match subtitle.start_conversation(&app).await {
+            Ok(()) => crate::notices::clear(NOTICE),
+            Err(coded) => {
+                let (code, message) = coded.split_once('|').unwrap_or(("error", &coded));
+                let route = (code == "model_missing").then_some("/settings/#section-model-asr");
+                crate::notices::push(
+                    NOTICE,
+                    tr!("common:audio_translation_message", message = message),
+                    route,
+                );
+                route_main(&app, route.unwrap_or("/"));
+            }
+        }
+    });
+}
+
+/// Re-word the tray menu and the audio translation windows' titles after
+/// the display language changed. Window contents follow
+/// `moonlens://settings-changed`; translation windows have no visible
+/// title (frameless, off the taskbar) and take the language when opened.
+fn retitle(app: &AppHandle) {
+    refresh_tray(app);
     let title = crate::subtitle::window_title();
     for (label, w) in app.webview_windows() {
         if crate::subtitle::is_window(&label) {
@@ -455,21 +578,10 @@ fn build_tray(app: &AppHandle) -> Result<()> {
             // that require a non-null icon.
             tauri::image::Image::new_owned(vec![0, 0, 0, 0], 1, 1)
         }))
-        .on_menu_event(move |app, event| match event.id.as_ref() {
-            "open" => show_main_window(app),
-            "capture" => crate::lens::open_new(app),
-            "pause" => {
-                let state = app.state::<AppState>();
-                crate::lens::toggle_pause(app, &state.lenses);
+        .on_menu_event(move |app, event| {
+            if let Some(action) = TrayAction::parse(event.id.as_ref()) {
+                action.run(app);
             }
-            "subtitle" => {
-                let state = app.state::<AppState>();
-                state.subtitle.toggle_checked(app);
-            }
-            "plugins" => route_main(app, "/settings/#section-plugins"),
-            "history" => route_main(app, "/history/"),
-            "quit" => app.exit(0),
-            _ => {}
         })
         .on_tray_icon_event(move |tray, event| {
             if let TrayIconEvent::Click {
@@ -498,4 +610,58 @@ pub(crate) fn show_main_window(app: &AppHandle) {
 pub(crate) fn route_main(app: &AppHandle, path: &str) {
     let _ = app.emit_to("main", "moonlens://navigate", path);
     show_main_window(app);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Menu ids of [`tray_menu`] (the layout set entries aside).
+    const TRAY_IDS: &[&str] = &[
+        "open",
+        "window",
+        "pause",
+        "layout-save",
+        "subtitle",
+        "conversation",
+        "file",
+        "text",
+        "history",
+        "settings",
+        "plugins",
+        "quit",
+    ];
+
+    #[test]
+    fn every_tray_entry_has_an_action() {
+        for id in TRAY_IDS {
+            assert!(TrayAction::parse(id).is_some(), "no action for {id}");
+        }
+        let src = include_str!("app.rs");
+        let menu = &src[src.find("fn tray_menu").unwrap()..src.find("fn refresh_tray").unwrap()];
+        for id in TRAY_IDS {
+            assert!(menu.contains(&format!("\"{id}\"")), "{id} not in the menu");
+        }
+    }
+
+    #[test]
+    fn layout_entries_restore_their_set() {
+        assert_eq!(
+            TrayAction::parse("layout:set-1a-0"),
+            Some(TrayAction::RestoreLayout("set-1a-0".into()))
+        );
+        assert_eq!(TrayAction::parse("capture"), None);
+        assert_eq!(TrayAction::parse("layout"), None);
+    }
+
+    #[test]
+    fn routes_are_pages_of_the_main_window() {
+        let routes = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../src/routes");
+        for id in TRAY_IDS {
+            if let Some(TrayAction::Route(path)) = TrayAction::parse(id) {
+                let page = path.trim_matches('/').split(['/', '#']).next().unwrap();
+                assert!(routes.join(page).join("+page.svelte").exists(), "{path}");
+            }
+        }
+    }
 }
