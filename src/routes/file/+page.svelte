@@ -335,6 +335,9 @@
 
   onDestroy(() => {
     unlisteners.forEach((u) => u());
+    // 読込中・描画中の要求を破棄（読込済みの文書は破棄側の分岐で解放）
+    opens++;
+    shows++;
     closeDocs();
   });
 </script>
