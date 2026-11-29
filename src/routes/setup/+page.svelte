@@ -120,6 +120,7 @@
       step = 'download';
     }
     running = true;
+    // eslint-disable-next-line svelte/prefer-svelte-reactivity -- 再描画の対象外（内部管理用）
     const done = new Set(queue.filter((d) => states[keyOf(d)] === 'done').map(keyOf));
     for (const d of queue) {
       const k = keyOf(d);

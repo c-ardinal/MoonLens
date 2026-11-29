@@ -1,4 +1,5 @@
 <script lang="ts">
+  import type { Settings } from '$lib/ipc';
   import { t } from '$lib/i18n';
   import { onDestroy, onMount, tick, untrack } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
@@ -44,10 +45,7 @@
     blockPaint,
     groupFontCaps,
     joinedText,
-    languageLabel,
     languageName,
-    maskClip,
-    rgb,
     sameCaps,
     sizeGroupKey,
     type FittedSize
@@ -125,7 +123,6 @@
   let paused = $state(false);
   let pauseKey = $state('');
   let explanation = $state<Explanation | null>(null);
-  let sourceLanguage = $state<string | null>(null);
   let targetLanguage = $state('ja');
   let readMode = $state<LensReadMode>('subtitle');
   let dpr = $state(typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1);
@@ -136,6 +133,7 @@
   let speakOn = $state(false);
   const speaker = new Speaker();
   /** Translations already read aloud. */
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- 再描画の対象外（内部管理用）
   const spoken: Spoken = new Map();
   /** 表示中の訳文の言語（翻訳先の変更は以後の結果から反映）。 */
   let shownLanguage: string | null = null;
@@ -182,7 +180,6 @@
     translation = 'Intent' in (r.result.output as object) ? '' : extractText(r.result);
     viaCloud = r.result.via_cloud;
     provider = r.result.used_provider;
-    sourceLanguage = r.source_language ?? null;
     empty = !source?.trim() && !translation.trim();
     blocks = at === geometry ? (r.blocks ?? []) : [];
     hidden = new Set();
@@ -406,9 +403,11 @@
   let stream = $state<StreamState>(NO_STREAM);
   let bodyEl = $state<HTMLElement | null>(null);
   /** Lines of each painted box as FlowText placed them, by box key. */
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- 再描画の対象外（内部管理用）
   const layouts = new Map<string, FlowResult>();
   let layoutsVersion = $state(0);
   /** Font size each box's translation fits at, with its label group. */
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- 再描画の対象外（内部管理用）
   const fits = new Map<string, FittedSize>();
   /** Size shared by the labels of one group, by box key. */
   let fontCaps = $state.raw<Record<string, number>>({});
@@ -620,7 +619,7 @@
     });
     // Language: the one this lens was opened with, else the configured one.
     Promise.all([listLensWindows(), getSettings()])
-      .then(([lenses, s]: [LensDescriptor[], any]) => {
+      .then(([lenses, s]: [LensDescriptor[], Settings]) => {
         const me = lenses.find((l) => l.id === id);
         targetLanguage = me?.target_language ?? s?.subtitle?.target_language ?? 'ja';
         readMode = me?.read_mode ?? 'subtitle';

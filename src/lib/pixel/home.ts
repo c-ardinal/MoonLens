@@ -169,8 +169,8 @@ export function drawHome(p: Pix, v: HomeView) {
 
   // 説明欄
   p.slantWin(mx + COL_X, c.desc, COL_W, 70, 0.2, { shadow: 2 });
-  let ty = p.wrap(v.desc, mx + 352, c.desc + 10, 260, 6, 18, v.error || v.preview ? 1 : 2);
-  if (v.error) ty = p.wrap(v.error, mx + 352, ty, 260, 7, 18, 1);
+  const ty = p.wrap(v.desc, mx + 352, c.desc + 10, 260, 6, 18, v.error || v.preview ? 1 : 2);
+  if (v.error) p.wrap(v.error, mx + 352, ty, 260, 7, 18, 1);
   else if (v.preview) p.wrap(v.preview, mx + 352, ty, 260, 3, 18, 1);
   const go = v.running ? t('home:enter_to_stop') : t('home:enter_to_start');
   const goCol = v.hot === 'go' ? 9 : 5;

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import type { Icon } from 'lucide-svelte';
   import { t } from '$lib/i18n';
   import { onMount } from 'svelte';
   import {
@@ -25,7 +26,7 @@
     id: 'screen_capture' | 'accessibility' | 'microphone' | 'input_monitoring';
     title: string;
     description: string;
-    icon: any;
+    icon: typeof Icon;
     detectable: boolean;
   };
 

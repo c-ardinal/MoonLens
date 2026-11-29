@@ -7,6 +7,7 @@
   const html = $derived(renderMarkdown(text));
 </script>
 
+<!-- eslint-disable-next-line svelte/no-at-html-tags -- renderMarkdown は生の HTML・リンク・画像を無効化済み（markdown.ts） -->
 <div class="md {className}" {style}>{@html html}</div>
 
 <style>

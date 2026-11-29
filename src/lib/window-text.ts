@@ -2,6 +2,7 @@
  * ウィンドウ翻訳の訳文表示（`overlay.font_family`・`overlay.font_weight`・`overlay.opacity`）。
  * 全ウィンドウの +layout が起動時と設定変更時に `applyWindowText` を呼出し。
  */
+import type { Settings } from './ipc';
 
 /**
  * 書体の選択肢。値は設定値、`css` は CSS の font-family。空値は標準書体。
@@ -56,7 +57,7 @@ export const DEFAULT_WINDOW_TEXT: WindowText = {
 };
 
 /** 設定値 → 表示値。未知の値・範囲外は標準へ補正。 */
-export function windowTextOf(settings: any): WindowText {
+export function windowTextOf(settings: Settings): WindowText {
   const o = settings?.overlay ?? {};
   const font = FONT_FAMILIES.find((f) => f.value === (o.font_family ?? '')) ?? FONT_FAMILIES[0];
   const weight: FontWeight = ['source', 'normal', 'bold'].includes(o.font_weight) ? o.font_weight : 'source';

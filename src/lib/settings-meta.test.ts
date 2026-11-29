@@ -15,6 +15,7 @@ import {
   setPath
 } from './settings-meta';
 import { EXTENSIONS_ENABLED } from './extensions';
+import type { Settings } from './ipc';
 
 /** `section.key` pairs declared in the embedded default config. */
 function defaultTomlPaths(): Set<string> {
@@ -106,7 +107,7 @@ describe('settings-meta', () => {
 
   it('drops blank rows of application glossaries and keeps the applications', () => {
     const term = { source: 'Ether', target: 'エーテル', lang: '' };
-    const draft: any = {
+    const draft: Settings = {
       translation: {
         glossary: [],
         app_glossaries: [
@@ -120,7 +121,7 @@ describe('settings-meta', () => {
       { app: 'novel', name: 'Novel', glossary: [] }
     ]);
     // Settings written before the list existed stay as they are.
-    expect('app_glossaries' in savable<any>({}, { translation: { glossary: [] } }).translation).toBe(false);
+    expect('app_glossaries' in savable<Settings>({}, { translation: { glossary: [] } }).translation).toBe(false);
     expect(saveDelay('translation.app_glossaries')).toBeGreaterThan(0);
   });
 

@@ -39,7 +39,7 @@ export const KEY = /^[a-z][a-z0-9-]*:[a-z0-9_]+$/;
 const SKIP = [/\.test\.[a-z]+$/, /^src\/lib\/pixel\/glyphs/, /prompt/i];
 
 /** 日本語の判定：仮名・漢字・全角記号。 */
-export const JA = /[　-〿ぁ-ゖァ-ヺー一-鿿！-ﾟ]/;
+export const JA = /[\u3000-〿ぁ-ゖァ-ヺー一-鿿！-ﾟ]/;
 /** 他言語の文言への混入検査：仮名・漢字のみ（全角記号は検出対象外）。 */
 const KANA_KANJI = /[ぁ-ゖァ-ヺ一-鿿]/;
 

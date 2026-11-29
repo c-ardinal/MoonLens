@@ -113,7 +113,10 @@
   function onKeyDown(e: KeyboardEvent) {
     if (!open) return;
     const inSub = subActive >= 0;
-    if (e.key === 'Escape') inSub ? closeSub() : close();
+    if (e.key === 'Escape') {
+      if (inSub) closeSub();
+      else close();
+    }
     else if (e.key === 'ArrowDown') step(1);
     else if (e.key === 'ArrowUp') step(-1);
     else if (e.key === 'ArrowLeft' && inSub) closeSub();

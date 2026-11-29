@@ -98,7 +98,7 @@ describe('wheelStep', () => {
   });
 
   it('微小な入力（トラックパッド）は累積で 1 項目', () => {
-    let now = 5000;
+    const now = 5000;
     vi.spyOn(performance, 'now').mockImplementation(() => now);
     const { node, fire } = fakeTarget();
     const steps: number[] = [];

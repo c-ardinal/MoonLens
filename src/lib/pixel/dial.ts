@@ -250,9 +250,16 @@ export function drawDial(p: Pix, s: DialState, reserve = SIDE_WIDTH) {
   // 四角形と対角線（項目数 4）・五芒星（5）・六芒星（6）・多角形（その他）
   const N = geo.nodes;
   const path = (ids: number[]) => ids.reduce((a, b) => (p.line(N[a].x, N[a].y, N[b].x, N[b].y, 4), b));
-  if (N.length === 4) (path([0, 1, 2, 3, 0]), path([0, 2]), path([1, 3]));
+  if (N.length === 4) {
+    path([0, 1, 2, 3, 0]);
+    path([0, 2]);
+    path([1, 3]);
+  }
   else if (N.length === 5) path([0, 2, 4, 1, 3, 0]);
-  else if (N.length === 6) (path([0, 2, 4, 0]), path([1, 3, 5, 1]));
+  else if (N.length === 6) {
+    path([0, 2, 4, 0]);
+    path([1, 3, 5, 1]);
+  }
   else N.forEach((n, i) => p.line(n.x, n.y, N[(i + 1) % N.length].x, N[(i + 1) % N.length].y, 4));
 
   // 内周（小ルーンは動作層）
