@@ -142,21 +142,9 @@ fn is_control(c: char) -> bool {
 
 /// BERT counts ASCII symbols and Unicode punctuation (category P).
 fn is_punctuation(c: char) -> bool {
-    c.is_ascii_punctuation()
-        || matches!(c,
-            '\u{a1}' | '\u{a7}' | '\u{ab}' | '\u{b6}' | '\u{b7}' | '\u{bb}' | '\u{bf}'
-            | '\u{2010}'..='\u{2027}'
-            | '\u{2030}'..='\u{205e}'
-            | '\u{3001}'..='\u{3003}'
-            | '\u{3008}'..='\u{3011}'
-            | '\u{3014}'..='\u{301f}'
-            | '\u{30fb}'
-            | '\u{ff01}'..='\u{ff03}'
-            | '\u{ff05}'..='\u{ff0a}'
-            | '\u{ff0c}'..='\u{ff0f}'
-            | '\u{ff1a}' | '\u{ff1b}' | '\u{ff1f}' | '\u{ff20}'
-            | '\u{ff3b}'..='\u{ff3d}' | '\u{ff3f}' | '\u{ff5b}' | '\u{ff5d}'
-            | '\u{ff5f}'..='\u{ff65}')
+    static P: std::sync::LazyLock<regex::Regex> =
+        std::sync::LazyLock::new(|| regex::Regex::new(r"^\p{P}$").expect("valid pattern"));
+    c.is_ascii_punctuation() || (!c.is_ascii() && P.is_match(c.encode_utf8(&mut [0; 4])))
 }
 
 fn is_cjk_ideograph(c: char) -> bool {
@@ -215,6 +203,15 @@ mod tests {
         assert_eq!(pieces(&w, "I zzz"), ["4:I", "1:zzz"]);
         let long = "a".repeat(MAX_WORD_CHARS + 1);
         assert_eq!(w.tokenize(&long).len(), 1);
+    }
+
+    #[test]
+    fn unicode_punctuation_splits_words() {
+        // Arabic comma / question mark, Devanagari danda, CJK and fullwidth marks.
+        assert_eq!(words("كيف،حالك؟"), [(0, 6), (6, 8), (8, 16), (16, 18)]);
+        assert_eq!(words("नमस्ते।"), [(0, 18), (18, 21)]);
+        assert_eq!(words("はい、！"), [(0, 6), (6, 9), (9, 12)]);
+        assert!(is_punctuation('+') && !is_punctuation('a') && !is_punctuation('あ'));
     }
 
     #[test]
