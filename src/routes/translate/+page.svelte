@@ -188,6 +188,7 @@
 
     const id = ++runId;
     const target = targetLang;
+    const source = inputText;
     translating = true;
     progress = null;
     error = null;
@@ -196,7 +197,7 @@
       // 行単位・長文は文単位の区間で順次翻訳（前の区間を文脈に参照）。
       // 入力は未加工：意図的な空行を訳文でも維持
       const res = await translateLines(
-        inputText.includes('\n') ? inputText : text,
+        source.includes('\n') ? source : text,
         async (line, history) => {
           const r = await request(line, history);
           return {
@@ -216,11 +217,11 @@
       const cloud = res.firstViaCloud;
       if (id !== runId) return;
       resultText = output;
-      resultSource = inputText;
+      resultSource = source;
       resultLang = target;
       model = res.firstModel;
       latencyMs = Math.round(performance.now() - started);
-      await saveHistory(inputText, output, usedProvider, res.firstModel, cloud);
+      await saveHistory(source, output, usedProvider, res.firstModel, cloud);
     } catch (e) {
       if (id !== runId) return;
       error = parseError(e);

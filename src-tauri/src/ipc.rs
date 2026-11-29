@@ -969,8 +969,16 @@ pub async fn align_model_status() -> Result<AlignModelStatus, String> {
 
 /// Download (or resume) the phrase-alignment model, plus ONNX Runtime
 /// when it is missing. Progress: `moonlens://align-model-progress`.
+/// `moonlens://align-model` follows on every outcome (done, failed,
+/// cancelled), so a settings view mounted mid-download can refresh.
 #[tauri::command]
 pub async fn install_align_model(app: AppHandle) -> Result<(), String> {
+    let result = install_align_files(&app).await;
+    let _ = app.emit(ALIGN_MODEL_EVENT, ());
+    result
+}
+
+async fn install_align_files(app: &AppHandle) -> Result<(), String> {
     use crate::align::model;
     let dir = models_dir()?;
     let need: u64 = model::FILES
@@ -1016,7 +1024,6 @@ pub async fn install_align_model(app: AppHandle) -> Result<(), String> {
             })?;
         done += f.size;
     }
-    let _ = app.emit(ALIGN_MODEL_EVENT, ());
     Ok(())
 }
 

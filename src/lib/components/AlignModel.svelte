@@ -8,6 +8,7 @@
     cancelAlignDownload,
     deleteAlignModel,
     installAlignModel,
+    onAlignModelChanged,
     onAlignProgress,
     type AlignModelStatus
   } from '$lib/ipc';
@@ -21,7 +22,7 @@
   let busy = $state(false);
   let confirmDelete = $state(false);
   let error = $state<string | null>(null);
-  let unlisten: (() => void) | undefined;
+  let unlisten: (() => void)[] = [];
 
   async function refresh() {
     data = await alignModelStatus();
@@ -39,9 +40,16 @@
 
   onMount(async () => {
     await guard(async () => {});
-    unlisten = await onAlignProgress((p) => (progress = p.fraction));
+    unlisten = await Promise.all([
+      onAlignProgress((p) => (progress = p.fraction)),
+      // 取得の終了（完了・失敗・中止）：取得中に再表示した場合も状態を更新
+      onAlignModelChanged(() => {
+        progress = undefined;
+        refresh().catch((e) => (error = errorText(e)));
+      })
+    ]);
   });
-  onDestroy(() => unlisten?.());
+  onDestroy(() => unlisten.forEach((f) => f()));
 
   const loading = $derived(busy || !!data?.downloading || progress !== undefined);
 
