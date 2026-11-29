@@ -1,4 +1,5 @@
 <script lang="ts">
+  import type { SettingValue } from '$lib/ipc';
   import { t } from '$lib/i18n';
   import { RotateCcw } from 'lucide-svelte';
   import type { Field } from '$lib/settings-meta';
@@ -10,21 +11,21 @@
 
   interface Props {
     field: Field;
-    value: any;
-    defaultValue?: any;
+    value: SettingValue;
+    defaultValue?: SettingValue;
     /** The value clashes with another field (e.g. a duplicate shortcut). */
     invalid?: boolean;
     /** 訳文の言語（音声の試聴用）。 */
     language?: string;
     /** 設定画面の行表示：説明文は外部の説明欄へ委譲し、1 行で表示。 */
     compact?: boolean;
-    onChange: (v: any) => void;
+    onChange: (v: SettingValue) => void;
   }
   let { field, value, defaultValue, invalid = false, language = 'ja', compact = false, onChange }: Props = $props();
 
   const id = $derived(`f-${field.path.replace(/\./g, '-')}`);
   // f32 defaults arrive as 0.9200000166893005; null and missing are the same.
-  const same = (a: any, b: any) =>
+  const same = (a: SettingValue, b: SettingValue) =>
     typeof a === 'number' && typeof b === 'number'
       ? Math.abs(a - b) < 1e-6
       : JSON.stringify(a ?? null) === JSON.stringify(b ?? null);

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import type { Icon } from 'lucide-svelte';
   import { t } from '$lib/i18n';
   import { Copy, Sparkles, Languages, Radio, ExternalLink } from 'lucide-svelte';
   import type { Intent } from '$lib/ipc';
@@ -19,7 +20,7 @@
   }
   let { intent = null, onAction }: Props = $props();
 
-  type Action = { id: ActionId; label: string; icon: any };
+  type Action = { id: ActionId; label: string; icon: typeof Icon };
 
   // Base catalogue keyed by id so intent-specific lists can reuse labels.
   /** label は文言のキー ID（表示時に `t()` で取得）。 */

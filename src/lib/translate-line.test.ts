@@ -191,7 +191,7 @@ describe('translateLines', () => {
   });
 
   it('bypasses log lines without calling the translator', async () => {
-    const translate = vi.fn(async (line: string) => ok('TRANSLATED'));
+    const translate = vi.fn(async (_line: string) => ok('TRANSLATED'));
     const logLine = '2026-05-18T00:51:11Z INFO mod: msg';
     const res = await translateLines(`${logLine}\nprose line`, translate);
     expect(translate).toHaveBeenCalledOnce();
@@ -436,7 +436,7 @@ describe('translateLines with long lines', () => {
     let n = 0;
     const res = await translateLines(
       line,
-      async (part) => {
+      async () => {
         n += 1;
         if (n === 2) throw new Error('boom');
         return { text: '訳。', provider: null, viaCloud: false };

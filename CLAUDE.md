@@ -39,6 +39,12 @@
   `npm run audit:i18n`（英語表示の全ウィンドウに残存する日本語文言）、
   `npm run audit:overflow:en`（英語表示の画面超過）。CI で毎回実行。
 
+## 静的解析（ESLint）
+
+- 対象：`src/`・`scripts/`・設定ファイル（規則：`eslint.config.js`）。検査：`npm run lint`（CI で毎回実行）。
+- 規則の無効化は該当行のみ（`// eslint-disable-next-line <規則> -- 理由`）。理由の無い無効化・不要な無効化は不可。
+- 設定値（スキーマ駆動の JSON）の型は `Settings`・`SettingValue`（`src/lib/ipc.ts`）。`any` の直接記述は不可。
+
 ## 製品方針
 
 - 完全ローカル動作。翻訳・OCR の外部送信機能は追加しない。

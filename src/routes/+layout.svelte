@@ -1,4 +1,5 @@
 <script lang="ts">
+  import type { Settings } from '$lib/ipc';
   import '../app.css';
   import { onDestroy, onMount } from 'svelte';
   import { page } from '$app/state';
@@ -57,7 +58,7 @@
       .then((stop) => unlisteners.push(stop))
       .catch(() => {});
     try {
-      const apply = (s: unknown) => {
+      const apply = (s: Settings) => {
         applyAppearance(s);
         applyLocale(s);
         applyWindowText(s);
