@@ -7,7 +7,7 @@
   import type { Snippet } from 'svelte';
   import { Copy, Cpu, Cloud } from 'lucide-svelte';
   import { copyText } from '$lib/toast.svelte';
-  import { dateLabel, kindLabel } from '$lib/history';
+  import { formatDate } from '$lib/date-format.svelte';
   import { getSubtitleRecord, type HistoryEntry, type SubtitleRecord } from '$lib/ipc';
   import { durationLabel, timeLabel } from '$lib/subtitle-record';
 
@@ -47,8 +47,7 @@
 </script>
 
 <div class="flex flex-wrap items-center gap-2 border-b border-border px-4 py-3 text-xs text-ink-faint">
-  <span class="rounded-full bg-surface-muted px-2 py-0.5">{kindLabel(entry.kind)}</span>
-  <time datetime={new Date(entry.created_at * 1000).toISOString()}>{dateLabel(entry.created_at)}</time>
+  <time datetime={new Date(entry.created_at * 1000).toISOString()}>{formatDate(entry.created_at)}</time>
   {#if record}
     <span class="min-w-0 break-words rounded-full bg-surface-muted px-2 py-0.5">{t('subtitle-record-detail:audio_source', { source: record.source })}</span>
     <span class="tabular-nums">{durationLabel(record.lines)}</span>
@@ -81,10 +80,10 @@
         <time class="text-xs tabular-nums text-ink-faint">{timeLabel(l.start_ms)}</time>
         <div class="min-w-0">
           {#if l.original}
-            {@render lineText(l.original, t('common:source'), t('history:copy_source_text'), 'font-mono text-xs text-ink-muted')}
+            {@render lineText(l.original, t('common:source'), t('common:copy_source'), 'font-mono text-xs text-ink-muted')}
           {/if}
           {#if l.translated}
-            {@render lineText(l.translated, t('common:translated_text'), t('history:copy_translated_text'), 'text-sm')}
+            {@render lineText(l.translated, t('common:translated_text'), t('common:copy_translation'), 'text-sm')}
           {/if}
         </div>
       </li>

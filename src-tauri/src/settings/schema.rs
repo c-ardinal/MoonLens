@@ -69,6 +69,10 @@ pub struct Appearance {
     /// `auto` (the OS display language when `locales/` has it, otherwise
     /// English), `ja`, or the code of a file in `locales/`.
     pub ui_language: String,
+    /// Date format of the main window (history details, …). Separate
+    /// from `ui_language`: the user picks the order regardless of the
+    /// display language.
+    pub date_format: DateFormat,
     pub font_family_ui: String,
     pub font_family_mono: String,
     pub reduced_motion: bool,
@@ -82,6 +86,7 @@ impl Default for Appearance {
             density: Density::Normal,
             text_size: TextSize::default(),
             ui_language: default_ui_language(),
+            date_format: DateFormat::default(),
             font_family_ui: "Inter Variable".into(),
             font_family_mono: "JetBrains Mono".into(),
             reduced_motion: false,
@@ -122,6 +127,21 @@ pub enum TextSize {
     Medium,
     Large,
     Xlarge,
+}
+
+/// Order of the date parts (time always 24-hour `HH:MM`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum DateFormat {
+    /// 2026/11/29 17:49
+    #[default]
+    YmdSlash,
+    /// 2026-11-29 17:49
+    YmdDash,
+    /// 11/29/2026 17:49
+    Mdy,
+    /// 29/11/2026 17:49
+    Dmy,
 }
 
 /* --------------------------------- hotkeys -------------------------------- */

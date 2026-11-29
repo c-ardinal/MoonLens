@@ -286,12 +286,12 @@
       <p class="name truncate text-sm text-ink-muted" title={imageName}>{imageName}</p>
       {@render extra?.()}
       <label class="flex items-center gap-1.5 text-sm text-ink-muted">
-        {t('common:translated_text')}
+        {t('common:to')}
         <select
           class="rounded-ml-sm border border-border bg-surface px-2 py-1.5 text-sm text-ink"
           value={target}
           onchange={(e) => setTarget((e.currentTarget as HTMLSelectElement).value)}
-          aria-label={t('image:translation_language')}
+          aria-label={t('common:to')}
         >
           {#each LANGUAGES as l (l.code)}
             <option value={l.code}>{t(l.label)}</option>

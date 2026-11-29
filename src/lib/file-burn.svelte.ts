@@ -17,7 +17,7 @@ function listen() {
   listening = true;
   void onFileBurn((u) => {
     update = u;
-    if (u.phase === 'done') notify(t('file-subtitle:saved_file', { file: u.file }));
+    if (u.phase === 'done') notify(t('common:exported_file', { file: u.file }));
     if (u.phase === 'failed') notifyError(u.error ?? '');
   });
 }

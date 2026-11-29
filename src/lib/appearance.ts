@@ -6,6 +6,8 @@
 
 import { applyPalette, normalizeAccent } from './pixel/palette.svelte';
 import { textScale } from './pixel/text-scale.svelte';
+import { dateFormat } from './date-format.svelte';
+import { toDateFormat } from './date-format';
 import type { Settings } from './ipc';
 
 /** 本文画面の文字寸法（CSS px）。ドット書体 16 ドットの整数 px 段階。 */
@@ -50,7 +52,10 @@ export function applyAppearance(settings: Settings, root: HTMLElement = document
 
   const zoom = bodyZoom(a.text_size);
   root.style.setProperty('--ml-body-zoom', String(zoom));
-  if (root === document.documentElement) textScale.zoom = zoom;
+  if (root === document.documentElement) {
+    textScale.zoom = zoom;
+    dateFormat.value = toDateFormat(a.date_format);
+  }
   if (a.reduced_motion) root.dataset.reducedMotion = 'true';
   else delete root.dataset.reducedMotion;
 }

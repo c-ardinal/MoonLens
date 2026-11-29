@@ -5,19 +5,20 @@
  * written before those existed use `translate` for every translation, so
  * they count as window translations. One-off (`capture`) and continuous
  * (`lens`, and `live` from before the two were merged) window
- * translations share one tab. `subtitle` (a timed record) and the older
+ * translations share one tab and one label. `image` rows (images and PDF
+ * pages of ファイル翻訳) are the file tab. `subtitle` (a timed record) and the older
  * `transcript` / `asr` rows share the audio tab.
  */
 import type { HistoryEntry } from './ipc';
 import { t } from './i18n';
 
-export type HistoryFilter = 'all' | 'window' | 'image' | 'text' | 'qr' | 'audio';
+export type HistoryFilter = 'all' | 'window' | 'file' | 'text' | 'qr' | 'audio';
 
 /** 絞込みタブ。label は文言のキー ID（表示時は `t()` で取得）。 */
 export const HISTORY_FILTERS: { value: HistoryFilter; label: string }[] = [
   { value: 'all', label: 'history:all' },
   { value: 'window', label: 'common:window' },
-  { value: 'image', label: 'common:image' },
+  { value: 'file', label: 'common:file' },
   { value: 'text', label: 'common:text' },
   { value: 'qr', label: 'QR' },
   { value: 'audio', label: 'common:audio' }
@@ -26,9 +27,9 @@ export const HISTORY_FILTERS: { value: HistoryFilter; label: string }[] = [
 const KIND_LABELS: Record<string, string> = {
   capture: 'common:window_translation',
   translate: 'common:window_translation',
-  lens: 'history:window_continuous',
-  live: 'history:window_continuous',
-  image: 'common:image_translation',
+  lens: 'common:window_translation',
+  live: 'common:window_translation',
+  image: 'common:file_translation',
   text: 'common:text_translation',
   qr: 'history:qr_code',
   ocr: 'common:text_recognition',
@@ -57,6 +58,7 @@ export function filterOf(kind: string): Exclude<HistoryFilter, 'all'> | null {
     case 'asr':
       return 'audio';
     case 'image':
+      return 'file';
     case 'text':
     case 'qr':
       return kind;
@@ -75,7 +77,7 @@ export function countByFilter(entries: HistoryEntry[]): Record<HistoryFilter, nu
   const counts: Record<HistoryFilter, number> = {
     all: entries.length,
     window: 0,
-    image: 0,
+    file: 0,
     text: 0,
     qr: 0,
     audio: 0
@@ -93,18 +95,16 @@ export function nextSelection(visible: HistoryEntry[], selected: number | null):
   return visible[0]?.id ?? null;
 }
 
-/** 詳細の日時表示（例：2026/11/27 06:02）。`created` は UNIX 秒。 */
-export function dateLabel(created: number): string {
-  return new Date(created * 1000).toLocaleString('ja-JP', {
-    year: 'numeric',
-    month: 'numeric',
-    day: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit'
-  });
+/** 相対時刻（例：3分前）。`created` は UNIX 秒、`now` はミリ秒。 */
+export function relativeLabel(created: number, now = Date.now()): string {
+  const delta = Math.max(0, now / 1000 - created);
+  if (delta < 60) return t('history:n_s_ago', { n: Math.floor(delta) });
+  if (delta < 3600) return t('history:n_m_ago', { n: Math.floor(delta / 60) });
+  if (delta < 86_400) return t('history:n_h_ago', { n: Math.floor(delta / 3600) });
+  return t('history:n_d_ago', { n: Math.floor(delta / 86_400) });
 }
 
-/** 「両文コピー」の文字列：原文・訳文の順に空行区切り。字幕記録は行単位で原文・訳文を交互に配置。 */
+/** 「併記」のコピーの文字列：原文・訳文の順に空行区切り。字幕記録は行単位で原文・訳文を交互に配置。 */
 export function bothText(
   entry: Pick<HistoryEntry, 'source_text' | 'result_text'>,
   lines?: { original: string; translated: string }[]

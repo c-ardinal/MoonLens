@@ -10,6 +10,7 @@ accent = "#FFB547"
 density = "normal"
 text_size = "medium"
 ui_language = "auto"
+date_format = "ymd_slash"
 font_family_ui = "Inter Variable"
 font_family_mono = "JetBrains Mono"
 reduced_motion = false

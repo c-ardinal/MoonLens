@@ -88,7 +88,7 @@
   const CONTENT_LABELS: [SubtitleExportContent, string][] = [
     ['translated', 'common:translated_text'],
     ['original', 'common:source'],
-    ['both', 'subtitle-record-detail:both']
+    ['both', 'common:both']
   ];
 
   // 字幕合成：保存先の選択後、本体側で逐次処理（状態は画面の切替後も保持）
@@ -100,9 +100,9 @@
   async function save(format: SubtitleExportFormat) {
     try {
       const path = await exportFileSubtitle(format, content);
-      if (path) notify(t('file-subtitle:saved_file', { file: path.split(/[\\/]/).pop() ?? '' }));
+      if (path) notify(t('common:exported_file', { file: path.split(/[\\/]/).pop() ?? '' }));
     } catch (e) {
-      notifyError(t('file-subtitle:save_failed_error', { error: errorText(e) }));
+      notifyError(t('common:export_failed_error', { error: errorText(e) }));
     }
   }
 </script>
@@ -160,10 +160,10 @@
           <button class="sbtn" onclick={onstop}><Square class="h-3.5 w-3.5" />{t('common:cancel')}</button>
         {:else}
           <button class="sbtn" onclick={() => save('srt')} disabled={status.cues === 0}>
-            <Captions class="h-3.5 w-3.5" />{t('file-subtitle:save_srt')}
+            <Captions class="h-3.5 w-3.5" />{t('common:export_srt')}
           </button>
           <button class="sbtn" onclick={() => save('txt')} disabled={status.cues === 0}>
-            <FileText class="h-3.5 w-3.5" />{t('file-subtitle:save_text')}
+            <FileText class="h-3.5 w-3.5" />{t('common:export_text')}
           </button>
           {#if !burning}
             <BurnButton disabled={status.cues === 0} onstart={startBurn} />
