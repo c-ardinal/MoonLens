@@ -540,7 +540,8 @@ impl SubtitleService {
         // The loop does not read frames while a chunk is recognized, so
         // the level for the window's waveform is measured on the way in.
         let (tap_tx, tap_rx) = mpsc::channel::<AudioFrame>(TAP_QUEUE);
-        let stream = LoopbackStream::start_with(source, tap_tx)?;
+        let microphone = self.settings.snapshot().subtitle.microphone.clone();
+        let stream = LoopbackStream::open(source, &microphone, tap_tx)?;
         let (app_level, level_to) = (app.clone(), label.to_string());
         // A microphone never pauses by itself: the gate passes speech only.
         let gate = source.is_continuous().then(VoiceGate::default);

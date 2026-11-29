@@ -950,6 +950,15 @@ export const speak = (text: string, lang: string, sourceMs?: number) =>
   safeInvoke<void>('speak', { text, lang, sourceMs: sourceMs ?? null });
 /** 呼出元ウィンドウの依頼分（読上中・待機中）を停止。 */
 export const stopSpeaking = () => safeInvoke<void>('stop_speaking');
+// ---- 録音デバイス（audio.rs） ----
+export interface Microphone {
+  /** OS の表示名（設定の保存値）。 */
+  name: string;
+  /** OS の既定の録音デバイス。 */
+  default: boolean;
+}
+/** 録音デバイスの一覧（既定を先頭）。 */
+export const listMicrophones = () => safeInvoke<Microphone[]>('list_microphones', undefined, []);
 export const listVoices = () =>
   safeInvoke<import('./speech').Voice[]>('list_voices', undefined, []);
 export const onSpeech = (

@@ -75,6 +75,7 @@ macro_rules! all_commands {
             ipc::set_subtitle_language,
             ipc::set_subtitle_mouse,
             ipc::list_audio_apps,
+            ipc::list_microphones,
             ipc::get_onboarding_status,
             ipc::get_system_profile,
             ipc::complete_setup,

@@ -6,6 +6,7 @@
   import TriggerInput from './TriggerInput.svelte';
   import VoiceSelect from './VoiceSelect.svelte';
   import FfmpegPathInput from './FfmpegPathInput.svelte';
+  import MicrophoneSelect from './MicrophoneSelect.svelte';
 
   interface Props {
     field: Field;
@@ -150,6 +151,8 @@
       <TriggerInput value={value ?? ''} label={t(field.label)} {onChange} />
     {:else if field.kind === 'voice'}
       <VoiceSelect {id} value={value ?? ''} {language} {onChange} />
+    {:else if field.kind === 'microphone'}
+      <MicrophoneSelect {id} value={value ?? ''} {onChange} />
     {:else if field.kind === 'ffmpeg'}
       <FfmpegPathInput {id} value={value ?? ''} {onChange} />
     {/if}

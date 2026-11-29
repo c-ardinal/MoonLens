@@ -48,6 +48,8 @@ export type Field =
   | { kind: 'phrases'; path: string; label: string; help?: string; placeholder?: string }
   /** Glossaries of single applications (rendered by AppGlossaries). */
   | { kind: 'app-glossaries'; path: string; label: string; help?: string }
+  /** Recording device for the microphone source (rendered by MicrophoneSelect). */
+  | { kind: 'microphone'; path: string; label: string; help?: string }
   /** ffmpeg executable chosen by the user (rendered by FfmpegPathInput). */
   | { kind: 'ffmpeg'; path: string; label: string; help?: string };
 
@@ -221,6 +223,12 @@ const ALL_SECTIONS: Section[] = [
         path: 'subtitle.source_language',
         label: 'settings:spoken_language',
         options: [{ value: 'auto', label: 'common:detect' }, ...SOURCE_LANGUAGE_OPTIONS]
+      },
+      {
+        kind: 'microphone',
+        path: 'subtitle.microphone',
+        label: 'settings:recording_device',
+        help: 'settings:recording_device_help'
       },
       {
         kind: 'select',
