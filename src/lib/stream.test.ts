@@ -33,6 +33,20 @@ describe('streamItems', () => {
     ]);
   });
 
+  it('sends vertical text one upright character per cell, down the column', () => {
+    const boxes = liveBoxes([block({ vertical: true, bbox: [40, 20, 40, 200] })], new Set(), 1);
+    const vertical = layout({
+      fontSize: 20,
+      vertical: true,
+      lines: [{ text: '待て、', left: 12, top: 2, width: 20, height: 100, textWidth: 60 }]
+    });
+    const [item] = streamItems(boxes, new Map([[boxes[0].rect.key, vertical]]), 1, 0);
+    expect(item.align).toBe('center');
+    expect(item.lines.map((l) => l.text)).toEqual(['待', 'て', '︑']);
+    expect(item.lines.map((l) => l.rect[1] - item.lines[0].rect[1])).toEqual([0, 20, 40]);
+    expect(item.lines.every((l) => l.rect[2] === 20 && l.rect[3] === 20)).toBe(true);
+  });
+
   it('keeps the background off a picture beside the rows', () => {
     const rows: [number, number, number, number][] = [
       [10, 10, 180, 20],

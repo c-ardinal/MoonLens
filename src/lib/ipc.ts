@@ -79,6 +79,11 @@ export interface LensBlock {
   erase?: ErasePatch | null;
   /** Labels set in one font share a number: their translations get one size. */
   size_group?: number | null;
+  /**
+   * Vertical writing (縦書き): `lines` are the source columns, right to
+   * left, and `line_height` is the column width.
+   */
+  vertical?: boolean;
 }
 
 /** Text-only erase picture of a block. */

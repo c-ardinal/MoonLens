@@ -109,6 +109,7 @@ fn capture(texts: &[&str], earlier: &[(&str, &str)]) -> CaptureFlowResult {
                 row_limits: Vec::new(),
                 erase: None,
                 size_group: None,
+                vertical: false,
             })
             .collect(),
         image_size: None,

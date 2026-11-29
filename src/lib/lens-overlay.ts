@@ -205,12 +205,13 @@ export function splitStreaming(text: string, n: number): (string | null)[] {
  * (at least eight line heights),
  * stopping short of the next block on the same row and of `limitRight`
  * (the right edge of the captured area, in the blocks' coordinates).
- * Multi-row blocks keep their width so paragraphs keep their margins.
+ * Multi-row blocks keep their width so paragraphs keep their margins, and
+ * vertical text its columns.
  */
 export function growRoom(blocks: LensBlock[], i: number, limitRight: number): number {
   const b = blocks[i];
   const [x, y, w, h] = b.bbox;
-  if ((b.lines?.length ?? 1) > 1 || w <= 0) return 0;
+  if ((b.lines?.length ?? 1) > 1 || b.vertical || w <= 0) return 0;
   let right = Math.min(limitRight, x + w + Math.max(w, h * 8));
   blocks.forEach((o, j) => {
     const [ox, oy, ow, oh] = o.bbox;

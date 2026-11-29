@@ -53,6 +53,11 @@ pub struct TextBlock {
     /// are drawn in one size.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub size_group: Option<u32>,
+    /// Set in vertical writing (縦書き): `lines` are the text columns,
+    /// right to left, and `line_height` is the column width (the
+    /// character size). `align` is along the columns (left = top).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub vertical: bool,
 }
 
 /// Horizontal text alignment of a block.
@@ -153,10 +158,13 @@ struct Building {
 ///   text become separate blocks), and
 /// - it horizontally overlaps the block (keeps columns apart).
 ///
+/// Columns of vertical text (縦書き) take the same rules, read right to
+/// left, and become blocks with [`TextBlock::vertical`] set.
+///
 /// Lines with an empty/zero bbox (OCR engines that do not report
 /// geometry) are put in a single block so callers still get text.
 pub fn group_lines(lines: &[OcrLine]) -> Vec<TextBlock> {
-    let mut usable: Vec<OcrLine> = lines
+    let usable: Vec<OcrLine> = lines
         .iter()
         .filter(|l| !l.text.trim().is_empty())
         .cloned()
@@ -175,9 +183,92 @@ pub fn group_lines(lines: &[OcrLine]) -> Vec<TextBlock> {
             align: Align::Left,
             lines: vec![],
             size_group: None,
+            vertical: false,
         }];
     }
 
+    let (columns, rows) = split_columns(usable);
+    let mut out = group_rows(rows, false);
+    harmonize_line_heights(&mut out);
+    // Vertical text: the columns turned into rows (right to left becomes
+    // top to bottom, the top of a column its left edge) take the same
+    // paragraph rules, then turn back.
+    let turned = columns
+        .into_iter()
+        .map(|l| OcrLine {
+            bbox: to_rows(l.bbox),
+            ..l
+        })
+        .collect();
+    out.extend(group_rows(turned, true).into_iter().map(|b| TextBlock {
+        bbox: from_rows(b.bbox),
+        lines: b.lines.iter().map(|&r| from_rows(r)).collect(),
+        vertical: true,
+        ..b
+    }));
+    out.sort_by(|a, b| {
+        a.bbox[1]
+            .partial_cmp(&b.bbox[1])
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then(
+                a.bbox[0]
+                    .partial_cmp(&b.bbox[0])
+                    .unwrap_or(std::cmp::Ordering::Equal),
+            )
+    });
+    out
+}
+
+/// A line box at least this many times as tall as wide is a column of
+/// vertical text (the reading turns such crops, see `ocr_ppocr`).
+const COLUMN_RATIO: f32 = 1.5;
+
+fn is_column(b: &BBox) -> bool {
+    b[3] >= b[2] * COLUMN_RATIO
+}
+
+/// A column turned into a row, and back: `[x, y, w, h]` →
+/// `[y, -(x + w), h, w]`.
+fn to_rows(b: BBox) -> BBox {
+    [b[1], -(b[0] + b[2]), b[3], b[2]]
+}
+fn from_rows(t: BBox) -> BBox {
+    [-(t[1] + t[3]), t[0], t[3], t[2]]
+}
+
+/// Split lines into vertical text columns and horizontal rows. A short
+/// column of one or two characters is about square: it counts as a
+/// column when it stands right beside a column of the same width (the
+/// last column of a paragraph, `か。`).
+fn split_columns(lines: Vec<OcrLine>) -> (Vec<OcrLine>, Vec<OcrLine>) {
+    let tall: Vec<BBox> = lines.iter().map(|l| l.bbox).filter(is_column).collect();
+    if tall.is_empty() {
+        return (vec![], lines);
+    }
+    let beside_column = |l: &OcrLine| {
+        let b = l.bbox;
+        let short = l.text.trim().chars().count() <= 2 && l.text.chars().any(is_cjk);
+        short
+            && b[3] >= b[2] * 0.7
+            && tall.iter().any(|c| {
+                let ratio = (b[2] / c[2]).max(c[2] / b[2]);
+                let gap = (b[0] - right(c)).max(c[0] - right(&b));
+                ratio <= 1.4 && gap <= c[2] && b[1] >= c[1] - c[2] && b[1] < bottom(c)
+            })
+    };
+    lines
+        .into_iter()
+        .partition(|l| is_column(&l.bbox) || beside_column(l))
+}
+
+/// Group rows into paragraph blocks (see [`group_lines`]). `columns`:
+/// the rows are turned columns of vertical text, where a paragraph
+/// starts with an indent rather than after a short line (columns of
+/// speech balloons end wherever the letterer broke them).
+fn group_rows(mut usable: Vec<OcrLine>, columns: bool) -> Vec<TextBlock> {
+    if usable.is_empty() {
+        return vec![];
+    }
     // Reading order: top to bottom, then left to right.
     usable.sort_by(|a, b| {
         a.bbox[1]
@@ -201,6 +292,10 @@ pub fn group_lines(lines: &[OcrLine]) -> Vec<TextBlock> {
             let prev_h = b.last[3].max(1.0);
             let gap = lb[1] - bottom(&b.last);
             let size_ratio = (lh / prev_h).max(prev_h / lh);
+            // A column of one or two marks (`！？`) is narrower than the
+            // characters beside it.
+            let marks_column =
+                columns && size_ratio <= 1.6 && line.text.trim().chars().count() <= 2;
             // Overlap with the previous *line*, not the block: a wide
             // paragraph above two columns must not swallow the right one.
             let overlap = right(&lb).min(right(&b.last)) - lb[0].max(b.last[0]);
@@ -219,12 +314,16 @@ pub fn group_lines(lines: &[OcrLine]) -> Vec<TextBlock> {
             };
             let centred = (center(&lb) - center(&b.last)).abs() <= h * 0.75
                 && (lb[0] - b.last[0]).abs() > h * 0.75;
+            let indented = lb[0] - b.bbox[0] >= h * 0.5;
             let ended = !centred
+                && (!columns || indented)
                 && reach - right(&b.last) > first_word_width(&line.text, &lb) * 1.3 + h * 0.3;
             // CJK text is often set with 1.6–1.8 line height, so allow up
             // to ~0.9 line heights between wrapped lines, and more when
             // the sentence visibly runs on (double-spaced text)...
-            let mut max_gap = h * 0.9;
+            // Columns of vertical text are set wider apart still (line
+            // height up to 2): their boxes are as narrow as the glyphs.
+            let mut max_gap = if columns { h * 1.2 } else { h * 0.9 };
             if !ended && runs_on {
                 max_gap = h * 1.6;
             }
@@ -240,7 +339,10 @@ pub fn group_lines(lines: &[OcrLine]) -> Vec<TextBlock> {
             }
             // Wrapped lines share the left edge (or the centre, for
             // centred text); a line starting elsewhere is another column.
-            let aligned = (lb[0] - b.bbox[0]).abs() <= h * 1.5
+            // Columns of a balloon may start lower where a mark at their
+            // top (`……`) was not detected.
+            let reach_edge = if columns { h * 2.5 } else { h * 1.5 };
+            let aligned = (lb[0] - b.bbox[0]).abs() <= reach_edge
                 || (center(&lb) - center(&b.last)).abs() <= h * 1.5;
             // Lines on the same row (gap negative) belong together only
             // when they also overlap horizontally; otherwise they are
@@ -253,7 +355,7 @@ pub fn group_lines(lines: &[OcrLine]) -> Vec<TextBlock> {
             if gap <= max_gap
                 && !list_item
                 && gap >= -prev_h * 0.5
-                && size_ratio <= MAX_LINE_HEIGHT_RATIO
+                && (size_ratio <= MAX_LINE_HEIGHT_RATIO || marks_column)
                 && overlap > 0.0
                 && aligned
             {
@@ -280,7 +382,7 @@ pub fn group_lines(lines: &[OcrLine]) -> Vec<TextBlock> {
         }
     }
 
-    let mut out: Vec<TextBlock> = blocks
+    blocks
         .into_iter()
         .map(|b| {
             let mut heights: Vec<f32> = b.lines.iter().map(|l| l.bbox[3]).collect();
@@ -292,21 +394,10 @@ pub fn group_lines(lines: &[OcrLine]) -> Vec<TextBlock> {
                 align: detect_align(&b.lines.iter().map(|l| l.bbox).collect::<Vec<_>>()),
                 lines: merge_rows(b.lines.iter().map(|l| l.bbox)),
                 size_group: None,
+                vertical: false,
             }
         })
-        .collect();
-    harmonize_line_heights(&mut out);
-    out.sort_by(|a, b| {
-        a.bbox[1]
-            .partial_cmp(&b.bbox[1])
-            .unwrap_or(std::cmp::Ordering::Equal)
-            .then(
-                a.bbox[0]
-                    .partial_cmp(&b.bbox[0])
-                    .unwrap_or(std::cmp::Ordering::Equal),
-            )
-    });
-    out
+        .collect()
 }
 
 /// Even out the font-size hint of blocks set in the same font:
@@ -783,13 +874,18 @@ pub fn estimate_colors(img: &RgbaImage, bbox: BBox) -> BlockColors {
 }
 
 /// Rect to read a block's colours and stroke weight from: its widest
-/// row (the whole box when the block has no rows).
+/// row, or longest column (the whole box when the block has no rows).
 pub fn sample_row(block: &TextBlock) -> BBox {
+    let along = if block.vertical { 3 } else { 2 };
     block
         .lines
         .iter()
         .copied()
-        .max_by(|a, b| a[2].partial_cmp(&b[2]).unwrap_or(std::cmp::Ordering::Equal))
+        .max_by(|a, b| {
+            a[along]
+                .partial_cmp(&b[along])
+                .unwrap_or(std::cmp::Ordering::Equal)
+        })
         .unwrap_or(block.bbox)
 }
 
@@ -801,7 +897,8 @@ pub fn sample_row(block: &TextBlock) -> BBox {
 pub fn row_limits(img: &RgbaImage, block: &TextBlock, background: [u8; 3]) -> Vec<f32> {
     let (iw, ih) = (img.width() as i64, img.height() as i64);
     let block_right = right(&block.bbox);
-    if block.lines.len() < 2 || iw == 0 || ih == 0 {
+    // Columns of vertical text end at the block's bottom, not its right.
+    if block.lines.len() < 2 || block.vertical || iw == 0 || ih == 0 {
         return vec![];
     }
     let differs = |x: i64, y: i64| {
@@ -1534,6 +1631,135 @@ mod tests {
         assert!(looks_bold("Health Potion", Some(bold)));
     }
 
+    // 縦書き: a page of a novel. Columns 22 px wide at a 38.5 px pitch,
+    // read right to left; a paragraph starts one character down.
+    #[test]
+    fn vertical_paragraphs_follow_indents() {
+        let lines = vec![
+            line("第一章", 515.0, 32.0, 35.0, 105.0),
+            line(
+                "吾輩は猫である。名前はまだ無い。どこで生れた",
+                455.0,
+                54.0,
+                22.0,
+                440.0,
+            ),
+            line(
+                "かとんと見当がつかぬ。何でも薄暗いじめじめし",
+                416.5,
+                32.0,
+                22.0,
+                462.0,
+            ),
+            line("いる。", 378.0, 32.0, 22.0, 62.0),
+            line(
+                "吾輩はここで始めて人間というものを見た。しか",
+                339.5,
+                54.0,
+                22.0,
+                440.0,
+            ),
+            line("もあとで聞くとそれは書生という", 301.0, 32.0, 22.0, 300.0),
+        ];
+        let blocks = group_lines(&lines);
+        let mut texts: Vec<&str> = blocks.iter().map(|b| b.text.as_str()).collect();
+        texts.sort_unstable();
+        let mut want = [
+            "第一章",
+            "吾輩は猫である。名前はまだ無い。どこで生れたかとんと見当がつかぬ。何でも薄暗いじめじめしいる。",
+            "吾輩はここで始めて人間というものを見た。しかもあとで聞くとそれは書生という",
+        ];
+        want.sort_unstable();
+        assert_eq!(texts, want);
+        assert!(blocks.iter().all(|b| b.vertical));
+        let body = blocks
+            .iter()
+            .find(|b| b.text.starts_with("吾輩は猫"))
+            .unwrap();
+        assert_eq!(body.line_count, 3);
+        assert_eq!(body.line_height, 22.0);
+        // Columns right to left, in image coordinates.
+        assert_eq!(body.lines[0], [455.0, 54.0, 22.0, 440.0]);
+        assert_eq!(body.lines[2], [378.0, 32.0, 22.0, 62.0]);
+        assert_eq!(body.bbox, [378.0, 32.0, 99.0, 462.0]);
+    }
+
+    // Speech balloons: columns broken by hand at phrase ends, no
+    // indents. Each balloon is one block; the two stay apart.
+    #[test]
+    fn vertical_balloons_keep_hand_broken_columns() {
+        let lines = vec![
+            line("待て、", 680.0, 80.0, 21.0, 63.0),
+            line("そこの旅人。", 650.0, 80.0, 21.0, 126.0),
+            line("この先は", 620.0, 80.0, 21.0, 84.0),
+            line("……本当に、", 430.0, 100.0, 21.0, 126.0),
+            line("これで", 400.0, 100.0, 21.0, 63.0),
+            line("よかったのだろう", 370.0, 100.0, 21.0, 168.0),
+            line("か", 340.0, 100.0, 21.0, 21.0),
+        ];
+        let blocks = group_lines(&lines);
+        let texts: Vec<&str> = blocks.iter().map(|b| b.text.as_str()).collect();
+        assert_eq!(
+            texts,
+            [
+                "待て、そこの旅人。この先は",
+                "……本当に、これでよかったのだろうか"
+            ]
+        );
+        assert!(blocks.iter().all(|b| b.vertical));
+        // The one-character column joined as a column.
+        assert_eq!(blocks[1].lines.len(), 4);
+    }
+
+    // A balloon read at 2x: the `……` above the first column was not
+    // detected, so that column starts lower; the last mark column of a
+    // Chinese page is wider than the rest.
+    #[test]
+    fn vertical_columns_with_marks_stay_together() {
+        let lines = vec![
+            line("本当に、", 847.7, 214.1, 36.7, 125.8),
+            line("これで", 782.5, 124.6, 44.6, 126.8),
+            line("よかったのだろうか。", 721.0, 124.0, 49.0, 400.0),
+        ];
+        let blocks = group_lines(&lines);
+        assert_eq!(blocks.len(), 1, "{blocks:?}");
+        let lines = vec![
+            line("乃重修岳阳楼，增其旧制，刻唐贤", 303.0, 61.0, 42.0, 716.0),
+            line("今人诗赋于其上，属予作文以记", 218.0, 62.0, 41.0, 667.0),
+            line("之。", 123.0, 55.0, 54.0, 109.0),
+        ];
+        assert_eq!(group_lines(&lines).len(), 1);
+    }
+
+    // A horizontal heading over vertical columns: two blocks, each in
+    // its own direction.
+    #[test]
+    fn horizontal_and_vertical_text_stay_apart() {
+        let lines = vec![
+            line("文化欄　今週の一冊", 30.0, 20.0, 240.0, 28.0),
+            line("秋の夜長に読みたい一冊として、", 580.0, 90.0, 20.0, 300.0),
+            line("古典の名作を紹介する。", 544.0, 90.0, 20.0, 220.0),
+        ];
+        let blocks = group_lines(&lines);
+        assert_eq!(blocks.len(), 2);
+        assert!(!blocks[0].vertical);
+        assert_eq!(blocks[0].text, "文化欄　今週の一冊");
+        assert!(blocks[1].vertical);
+        assert_eq!(
+            blocks[1].text,
+            "秋の夜長に読みたい一冊として、古典の名作を紹介する。"
+        );
+        assert_eq!(blocks[1].line_height, 20.0);
+    }
+
+    // A square label of one character stays horizontal when no column
+    // stands beside it.
+    #[test]
+    fn a_lone_square_label_is_not_a_column() {
+        let blocks = group_lines(&[line("決", 10.0, 10.0, 20.0, 20.0)]);
+        assert!(!blocks[0].vertical);
+    }
+
     #[test]
     fn join_blocks_uses_blank_line() {
         let b = |t: &str| TextBlock {
@@ -1544,6 +1770,7 @@ mod tests {
             align: Align::Left,
             lines: vec![],
             size_group: None,
+            vertical: false,
         };
         assert_eq!(join_blocks(&[b("a"), b("b")]), "a\n\nb");
     }

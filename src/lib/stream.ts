@@ -4,7 +4,7 @@
  * 翻訳ウィンドウは表示中の訳文を配置済みの状態で送信し、合成側は同一配置で描画。
  */
 
-import type { FlowResult } from './flow-layout';
+import type { FlowLine, FlowResult } from './flow-layout';
 import { maskBands } from './lens-overlay';
 import type { LiveBox } from './live';
 import { DEFAULT_WINDOW_TEXT, fontWeight, type WindowText } from './window-text';
@@ -85,13 +85,44 @@ export function streamItems(
       font: style.native,
       opacity: style.opacity,
       font_px: px(layout?.fontSize ?? 0),
-      align: b.block.align ?? 'left',
-      lines: (layout?.lines ?? []).map((l) => ({
+      align: layout?.vertical ? 'center' : (b.block.align ?? 'left'),
+      lines: (layout?.vertical ? uprightCells(layout, b.block.align ?? 'left') : (layout?.lines ?? [])).map((l) => ({
         text: l.text,
         rect: [px(x + l.left), px(y + l.top), px(l.width), px(l.height)],
         text_width: px(l.textWidth),
         backed: l.textWidth > l.width
       }))
     };
+  });
+}
+
+/** 縦書き用の字形（句読点・括弧・長音）。 */
+// i18n-ignore（縦書き字形の対応表）
+const UPRIGHT: Record<string, string> = {
+  // i18n-ignore
+  '、': '︑', '。': '︒', '，': '︐', '「': '﹁', '」': '﹂', '『': '﹃', '』': '﹄',
+  // i18n-ignore
+  '（': '︵', '）': '︶', '(': '︵', ')': '︶', '…': '︙', '‥': '︰', 'ー': '丨', '－': '丨', '〜': '≀'
+};
+
+/**
+ * 縦書きの列を 1 文字単位の行へ分割（合成側は横書きのみ描画）。
+ * 各文字は列幅の中央、文字サイズ間隔で配置（`align`：列方向の揃え、left＝上端）。
+ */
+function uprightCells(layout: FlowResult, align: 'left' | 'center' | 'right'): FlowLine[] {
+  const fs = layout.fontSize;
+  return layout.lines.flatMap((col) => {
+    const chars = Array.from(col.text);
+    const step = chars.length > 0 ? Math.min(fs, col.textWidth / chars.length || fs) : fs;
+    const room = col.height - step * chars.length;
+    const start = col.top + (align === 'center' ? room / 2 : align === 'right' ? room : 0);
+    return chars.map((c, i) => ({
+      text: UPRIGHT[c] ?? c,
+      left: col.left,
+      top: start + i * step,
+      width: col.width,
+      height: step,
+      textWidth: 0
+    }));
   });
 }

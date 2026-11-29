@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { LensBlock } from '$lib/ipc';
-  import { flowLayout, type FlowResult, type Row } from '$lib/flow-layout';
+  import { flowColumns, flowLayout, wordCap, writesVertically, type FlowResult, type Row } from '$lib/flow-layout';
 
   // Translation laid over the source rows of one block (Lens style). The
   // parent positions the masking box; this fills it.
@@ -47,6 +47,10 @@
 
   let canvas: HTMLCanvasElement | null = null;
 
+  // Vertical source text (縦書き): a Japanese or Chinese translation runs
+  // down the source columns; any other is written across the box.
+  const columns = $derived(!!block.vertical && writesVertically(text));
+
   function rowsOf(b: LensBlock): Row[] {
     const [bx, by] = b.bbox;
     return (b.lines ?? []).map(([x, y, w, h], i) => {
@@ -73,19 +77,22 @@
     if (!ctx) return;
     // Measure at 100 px and scale: widths are linear in the font size.
     ctx.font = `${w} 100px ${cs.fontFamily}`;
+    const across = !!block.vertical && !columns;
+    const measure = (t: string) => ctx.measureText(t).width / 100;
+    const maxFont = (block.line_height / scale) * 0.9;
     const options = {
       width,
       height,
-      rows: rowsOf(block),
-      align: block.align ?? 'left',
-      maxFont: (block.line_height / scale) * 0.9,
-      grow,
-      measure: (t: string) => ctx.measureText(t).width / 100
+      rows: across ? [] : rowsOf(block),
+      align: across ? 'center' : (block.align ?? 'left'),
+      maxFont: across ? Math.min(maxFont, wordCap(text, width - pad * 2, measure)) : maxFont,
+      grow: block.vertical ? 0 : grow,
+      measure
     } as const;
-    const fit = flowLayout(text, options);
+    const flow = columns ? flowColumns : flowLayout;
+    const fit = flow(text, options);
 
-    const placed =
-      fontCap < fit.fontSize ? flowLayout(text, { ...options, maxFont: fontCap }) : fit;
+    const placed = fontCap < fit.fontSize ? flow(text, { ...options, maxFont: fontCap }) : fit;
     layout = placed;
     onlayout?.(placed, fit.fontSize);
   });
@@ -99,15 +106,18 @@
 >
   {#if layout}
     {#each layout.lines as l, i (i)}
+      {@const back = l.textWidth > (layout.vertical ? l.height : l.width)}
       <span
         class="flow-line"
         style="left: {l.left}px; top: {l.top}px; width: {l.width}px; height: {l.height}px;
-               line-height: {l.height}px; font-size: {layout.fontSize}px;
-               text-align: {block.align ?? 'left'}"
+               line-height: {layout.vertical ? l.width : l.height}px; font-size: {layout.fontSize}px;
+               writing-mode: {layout.vertical ? 'vertical-rl' : 'horizontal-tb'};
+               text-align: {block.vertical && !layout.vertical ? 'center' : (block.align ?? 'left')}"
         ><span
           class="flow-text"
-          style="background: {l.textWidth > l.width ? background : 'transparent'};
-                 padding-right: {l.textWidth > l.width ? pad : 0}px">{l.text}</span
+          class:upright={layout.vertical}
+          style="background: {back ? background : 'transparent'};
+                 padding-{layout.vertical ? 'bottom' : 'right'}: {back ? pad : 0}px">{l.text}</span
         ></span
       >
     {/each}
@@ -146,5 +156,10 @@
     display: inline-block;
     height: 100%;
     border-radius: 3px;
+  }
+  /* 縦書き：列単位の配置（右→左） */
+  .flow-text.upright {
+    height: auto;
+    width: 100%;
   }
 </style>
