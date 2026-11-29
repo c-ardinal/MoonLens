@@ -77,6 +77,8 @@ export interface LensBlock {
    * repainted from their surroundings, drawn instead of the box.
    */
   erase?: ErasePatch | null;
+  /** Labels set in one font share a number: their translations get one size. */
+  size_group?: number | null;
 }
 
 /** Text-only erase picture of a block. */
@@ -296,6 +298,8 @@ export const selectAsrModel = (id: string) => safeInvoke<void>('select_asr_model
 export const onAsrProgress = (handler: (p: LlmProgress) => void): Promise<UnlistenFn> =>
   listen<LlmProgress>('moonlens://asr-model-progress', (e) => handler(e.payload));
 export const showMain = () => safeInvoke<void>('show_main');
+/** メインウィンドウの画面構築完了の通知（起動時の表示切替）。 */
+export const mainWindowReady = () => safeInvoke<void>('main_window_ready');
 export const hideOverlay = () => safeInvoke<void>('hide_overlay');
 
 /** Events of one image translation run carry the caller's run id. */
@@ -391,7 +395,12 @@ export const onHotkey = (handler: (action: string) => void): Promise<UnlistenFn>
 export type SubtitlePhase = 'waiting' | 'recognizing' | 'translating' | 'revising';
 
 /** 音声翻訳ウィンドウの音源：PC 全体、アプリ単位（プロセスツリー）、マイク（対面会話）。 */
-export type AudioSource = { kind: 'system' } | { kind: 'app'; pid: number } | { kind: 'microphone' };
+/** 音源。`call`：ビデオ通話（本人＝マイク、相手＝通話アプリ `pid` の再生音声）。 */
+export type AudioSource =
+  | { kind: 'system' }
+  | { kind: 'app'; pid: number }
+  | { kind: 'microphone' }
+  | { kind: 'call'; pid: number };
 
 /** 対面会話の話者：利用者本人、または相手。 */
 export type Speaker = 'own' | 'partner';
@@ -719,19 +728,12 @@ export type SubtitleExportContent = 'translated' | 'original' | 'both';
 export const getSubtitleRecord = (id: number) =>
   safeInvoke<SubtitleRecord | null>('get_subtitle_record', { id }, null);
 
-/**
- * 記録の全行の置換（再翻訳とその取消）。履歴の原文・訳文も再構築。
- * `revision` は行の取得時点の値：取得後に記録が変化した場合は失敗。戻り値は新しい値。
- */
-export const replaceSubtitleLines = (id: number, revision: number, lines: SubtitleLine[]) =>
-  safeInvoke<number>('replace_subtitle_lines', { id, revision, lines });
-
-/** 記録の書出し。戻り値は保存先、保存先の選択を取消した場合は null。 */
-export const exportSubtitleRecord = (
+/** 履歴の書出し（音声の記録は SRT も）。戻り値は保存先、保存先の選択を取消した場合は null。 */
+export const exportHistoryEntry = (
   id: number,
   format: SubtitleExportFormat,
   content: SubtitleExportContent
-) => safeInvoke<string | null>('export_subtitle_record', { id, format, content }, null);
+) => safeInvoke<string | null>('export_history_entry', { id, format, content }, null);
 
 /** ファイル翻訳の対象ファイル（画像・動画・音声）を選択（複数可）。取消は空。 */
 export const pickInputFiles = () => safeInvoke<string[]>('pick_input_files', undefined, []);
@@ -953,6 +955,15 @@ export const speak = (text: string, lang: string, sourceMs?: number) =>
   safeInvoke<void>('speak', { text, lang, sourceMs: sourceMs ?? null });
 /** 呼出元ウィンドウの依頼分（読上中・待機中）を停止。 */
 export const stopSpeaking = () => safeInvoke<void>('stop_speaking');
+// ---- 録音デバイス（audio.rs） ----
+export interface Microphone {
+  /** OS の表示名（設定の保存値）。 */
+  name: string;
+  /** OS の既定の録音デバイス。 */
+  default: boolean;
+}
+/** 録音デバイスの一覧（既定を先頭）。 */
+export const listMicrophones = () => safeInvoke<Microphone[]>('list_microphones', undefined, []);
 export const listVoices = () =>
   safeInvoke<import('./speech').Voice[]>('list_voices', undefined, []);
 export const onSpeech = (

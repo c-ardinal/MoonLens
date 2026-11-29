@@ -31,6 +31,7 @@
   } from '$lib/history';
   import {
     getSettings,
+    exportHistoryEntry,
     getSubtitleRecord,
     listHistory,
     onHistoryChanged,
@@ -38,6 +39,8 @@
     restoreHistoryEntry,
     clearHistory,
     type HistoryEntry,
+    type SubtitleExportContent,
+    type SubtitleExportFormat,
     type SubtitleRecord
   } from '$lib/ipc';
 
@@ -73,33 +76,53 @@
   const resultLabel = (e: HistoryEntry) => (e.kind === 'qr' ? t('history:content') : t('common:translated_text'));
   const resultCopyLabel = (e: HistoryEntry) => (e.kind === 'qr' ? t('history:copy_content') : t('history:copy_translated_text'));
 
-  /** コピー操作（右クリックメニュー・詳細の操作列で共通）。 */
-  function copyActions(e: HistoryEntry) {
-    return [
-      { which: 'source' as const, label: t('history:copy_source_text'), short: t('common:source'), enabled: !!e.source_text },
-      { which: 'result' as const, label: resultCopyLabel(e), short: resultLabel(e), enabled: !!e.result_text },
-      { which: 'both' as const, label: t('history:copy_both'), short: t('history:both_texts'), enabled: !!e.source_text && !!e.result_text }
-    ];
+  const CONTENTS: [SubtitleExportContent, string][] = [
+    ['translated', 'common:translated_text'],
+    ['original', 'common:source'],
+    ['both', 'history:both_texts']
+  ];
+
+  async function save(e: HistoryEntry, format: SubtitleExportFormat, content: SubtitleExportContent) {
+    const label = format === 'srt' ? 'SRT' : t('common:text');
+    try {
+      const path = await exportHistoryEntry(e.id, format, content);
+      if (path) notify(t('subtitle-record-detail:label_exported_file', { label, file: path.split(/[\\/]/).pop() ?? '' }));
+    } catch (err) {
+      notifyError(t('subtitle-record-detail:label_export_failed_error', { label, error: errorText(err) }));
+    }
   }
 
+  /** 出力の内容（訳文・原文・両文）。対象の文がない内容は無効。 */
+  const exportChildren = (e: HistoryEntry, format: SubtitleExportFormat): ContextItem[] =>
+    CONTENTS.map(([content, label]) => ({
+      id: `${format}-${content}`,
+      label: content === 'translated' ? resultLabel(e) : t(label),
+      enabled: content === 'translated' ? !!e.result_text : content === 'original' ? !!e.source_text : !!(e.source_text || e.result_text),
+      run: () => save(e, format, content)
+    }));
+
+  /** 一覧の右クリック：一括コピー・出力・削除。 */
   function onItemMenu(e: HistoryEntry) {
     selectedId = e.id;
-    const items: ContextItem[] = copyActions(e).map((a) => ({
-      id: a.which,
-      label: a.label,
-      enabled: a.enabled,
-      run: () => copy(e, a.which)
-    }));
+    const items: ContextItem[] = [
+      { id: 'source', label: t('history:copy_source_text'), enabled: !!e.source_text, run: () => copy(e, 'source') },
+      { id: 'result', label: resultCopyLabel(e), enabled: !!e.result_text, run: () => copy(e, 'result') },
+      { id: 'both', label: t('history:copy_both'), enabled: !!e.source_text && !!e.result_text, run: () => copy(e, 'both') },
+      { id: 'txt', label: t('history:export_text'), separator: true, children: exportChildren(e, 'txt') }
+    ];
+    if (e.kind === 'subtitle') {
+      items.push({ id: 'srt', label: t('history:export_srt'), children: exportChildren(e, 'srt') });
+    }
     items.push({ id: 'delete', label: t('common:delete'), danger: true, separator: true, run: () => remove(e) });
     offerContextItems(items);
   }
 
+  /** 一覧の再取得。表示は差替えのみ（「読込中」は初回のみ：自動更新・検索時の点滅を防止）。 */
   async function refresh(query = q) {
-    loading = true;
     error = null;
     try {
       const next = await listHistory({ limit: 500, query });
-      // 表示中の項目を固定：自動更新で先頭へ新規項目が入っても詳細を維持（再翻訳の中断を防止）
+      // 表示中の項目を固定：自動更新で先頭へ新規項目が入っても詳細を維持
       if (current) selectedId = current.id;
       entries = next;
     } catch (e) {
@@ -321,28 +344,24 @@
       </ul>
 
       {#if current}
+        {#snippet section(label: string, copyLabel: string, text: string, cls: string)}
+          <div>
+            <div class="mb-1 flex items-center justify-between">
+              <h2 class="text-xs font-medium text-ink-muted">{label}</h2>
+              <button class="sbtn icon neutral" title={copyLabel} aria-label={copyLabel} onclick={() => copyText(text, label)}>
+                <Copy class="h-3.5 w-3.5" />
+              </button>
+            </div>
+            <p class="leading-relaxed break-words whitespace-pre-wrap {cls}">{text}</p>
+          </div>
+        {/snippet}
         {#snippet plain()}
           {#if current.source_text}
-            <div>
-              <h2 class="mb-1 text-xs font-medium text-ink-muted">{t('common:source')}</h2>
-              <p class="font-mono text-xs leading-relaxed break-words whitespace-pre-wrap text-ink-muted">{current.source_text}</p>
-            </div>
+            {@render section(t('common:source'), t('history:copy_source_text'), current.source_text, 'font-mono text-xs text-ink-muted')}
           {/if}
           {#if current.result_text}
-            <div>
-              <h2 class="mb-1 text-xs font-medium text-ink-muted">{resultLabel(current)}</h2>
-              <p class="text-sm leading-relaxed break-words whitespace-pre-wrap">{current.result_text}</p>
-            </div>
+            {@render section(resultLabel(current), resultCopyLabel(current), current.result_text, 'text-sm')}
           {/if}
-        {/snippet}
-
-        <!-- 全種別共通の操作：コピー（音声の記録は再翻訳・出力を追加） -->
-        {#snippet copies()}
-          {#each copyActions(current!) as a (a.which)}
-            <button class="sbtn" title={a.label} aria-label={a.label} disabled={!a.enabled} onclick={() => copy(current!, a.which)}>
-              <Copy class="h-3.5 w-3.5" />{a.short}
-            </button>
-          {/each}
         {/snippet}
 
         <section
@@ -351,7 +370,7 @@
           use:replay={{ key: current.id, effect: 'open' }}
         >
           {#if current.kind === 'subtitle'}
-            <SubtitleRecordDetail entry={current} {plain} {copies} onchanged={() => refresh()} />
+            <SubtitleRecordDetail entry={current} {plain} />
           {:else}
             <div class="flex flex-wrap items-center gap-2 border-b border-border px-4 py-3 text-xs text-ink-faint">
               <span class="rounded-full bg-surface-muted px-2 py-0.5">{kindLabel(current.kind)}</span>
@@ -369,9 +388,6 @@
             </div>
             <div class="scrollbar-minimal flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-4">
               {@render plain()}
-            </div>
-            <div class="flex flex-wrap items-center gap-2 border-t border-border px-4 py-2">
-              {@render copies()}
             </div>
           {/if}
         </section>

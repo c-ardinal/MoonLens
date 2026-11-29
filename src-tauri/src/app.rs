@@ -60,6 +60,7 @@ macro_rules! all_commands {
             ipc::delete_asr_model,
             ipc::select_asr_model,
             ipc::show_main,
+            ipc::main_window_ready,
             ipc::hide_overlay,
             ipc::toggle_subtitle,
             ipc::subtitle_state,
@@ -74,6 +75,7 @@ macro_rules! all_commands {
             ipc::set_subtitle_language,
             ipc::set_subtitle_mouse,
             ipc::list_audio_apps,
+            ipc::list_microphones,
             ipc::get_onboarding_status,
             ipc::get_system_profile,
             ipc::complete_setup,
@@ -122,8 +124,7 @@ macro_rules! all_commands {
             ipc::delete_history_entry,
             ipc::restore_history_entry,
             ipc::get_subtitle_record,
-            ipc::replace_subtitle_lines,
-            ipc::export_subtitle_record,
+            ipc::export_history_entry,
             ipc::pick_input_files,
             ipc::start_file_subtitle,
             ipc::cancel_file_subtitle,
@@ -345,9 +346,7 @@ pub fn build() -> Result<()> {
                     refresh_tray(&tray_handle)
                 });
             }
-            if !std::env::args().any(|a| a == START_HIDDEN_FLAG) {
-                show_main_window(&handle);
-            }
+            crate::startup::setup_done(&handle);
             Ok(())
         })
         .on_window_event(|window, event| {

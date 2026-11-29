@@ -19,6 +19,10 @@ pub enum AudioSource {
     /// The default microphone: a face-to-face conversation, translated
     /// in both directions (see `conversation`).
     Microphone,
+    /// A video call: the microphone is the user, what the call
+    /// application `pid` plays is the other person. Two captures, one
+    /// per speaker (see `subtitle::Part`).
+    Call { pid: u32 },
 }
 
 impl AudioSource {
@@ -27,6 +31,125 @@ impl AudioSource {
     pub fn is_continuous(self) -> bool {
         matches!(self, AudioSource::Microphone)
     }
+
+    /// A conversation, translated in both directions.
+    pub fn is_conversation(self) -> bool {
+        matches!(self, AudioSource::Microphone | AudioSource::Call { .. })
+    }
+}
+
+pub mod echo {
+    //! Echo guard for a video call without headphones: the other
+    //! person's voice comes out of the speakers and back into the
+    //! microphone. Their loopback already carries it; heard again from
+    //! the microphone it would count as the user's own speech.
+    //!
+    //! The capture of the other person marks when they speak; the
+    //! microphone's audio is muted while they do and shortly after.
+
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::Arc;
+    use std::time::{Duration, Instant};
+
+    /// The room's echo lasts a little past the end of the loopback's
+    /// speech (300 ms).
+    pub const HOLD: Duration = Duration::from_millis(300);
+
+    /// When the other person last spoke. Shared by the two captures of
+    /// one call.
+    #[derive(Clone)]
+    pub struct Clock {
+        origin: Instant,
+        /// Milliseconds after `origin` + 1; 0: never.
+        last: Arc<AtomicU64>,
+    }
+
+    impl Default for Clock {
+        fn default() -> Self {
+            Self {
+                origin: Instant::now(),
+                last: Arc::default(),
+            }
+        }
+    }
+
+    impl Clock {
+        /// The other person speaks at `now`.
+        pub fn mark(&self, now: Instant) {
+            let ms = now.saturating_duration_since(self.origin).as_millis() as u64;
+            self.last.store(ms + 1, Ordering::Relaxed);
+        }
+
+        /// They spoke within [`HOLD`] before `now`.
+        pub fn holds(&self, now: Instant) -> bool {
+            let last = self.last.load(Ordering::Relaxed);
+            if last == 0 {
+                return false;
+            }
+            let ms = now.saturating_duration_since(self.origin).as_millis() as u64;
+            ms < last + HOLD.as_millis() as u64
+        }
+    }
+
+    /// Role of one capture of a call.
+    #[derive(Clone)]
+    pub enum Guard {
+        /// The other person's loopback: marks the clock while its gate
+        /// passes speech.
+        Mark(Clock),
+        /// The microphone: muted while the clock holds.
+        Mute(Clock),
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn holds_only_within_the_hold_after_a_mark() {
+            let clock = Clock::default();
+            let t0 = Instant::now();
+            assert!(!clock.holds(t0));
+            clock.mark(t0);
+            assert!(clock.holds(t0));
+            assert!(clock.holds(t0 + HOLD));
+            assert!(!clock.holds(t0 + HOLD + Duration::from_millis(5)));
+        }
+
+        #[test]
+        fn clones_share_the_mark() {
+            let a = Clock::default();
+            let b = a.clone();
+            let t0 = Instant::now();
+            a.mark(t0);
+            assert!(b.holds(t0));
+        }
+    }
+}
+
+/// A recording device the user can choose for [`AudioSource::Microphone`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Microphone {
+    /// The name the OS shows; also the value saved in the settings.
+    pub name: String,
+    /// The OS default recording device.
+    pub default: bool,
+}
+
+/// The default device first, then by name; a name listed twice once.
+pub fn order_microphones(names: Vec<String>, default: Option<&str>) -> Vec<Microphone> {
+    let mut names = names;
+    names.sort();
+    names.dedup();
+    let mut out: Vec<Microphone> = names
+        .into_iter()
+        .map(|name| Microphone {
+            default: Some(name.as_str()) == default,
+            name,
+        })
+        .collect();
+    out.sort_by_key(|m| !m.default);
+    out
 }
 
 pub mod dsp {
@@ -656,6 +779,17 @@ pub mod backend {
         /// thread owns the stream (cpal's is `!Send`), so the returned
         /// handle stays Send + Sync.
         pub fn start_with(source: AudioSource, sink: mpsc::Sender<AudioFrame>) -> Result<Self> {
+            Self::open(source, "", sink)
+        }
+
+        /// [`Self::start_with`], with the recording device `microphone`
+        /// (OS name; empty: the default) for [`AudioSource::Microphone`].
+        pub fn open(
+            source: AudioSource,
+            microphone: &str,
+            sink: mpsc::Sender<AudioFrame>,
+        ) -> Result<Self> {
+            let microphone = microphone.to_string();
             let stop = Arc::new(AtomicBool::new(false));
             let lost = Arc::new(AtomicBool::new(false));
             let (stop_t, lost_t) = (stop.clone(), lost.clone());
@@ -667,10 +801,14 @@ pub mod backend {
                 .spawn(move || {
                     let run = match source {
                         AudioSource::System | AudioSource::Microphone => {
-                            run_capture(source, sink, stop_t, ready_tx.clone())
+                            run_capture(source, &microphone, sink, stop_t, ready_tx.clone())
                         }
                         AudioSource::App { pid } => {
                             run_app_capture(pid, sink, stop_t, ready_tx.clone())
+                        }
+                        // Two captures: opened one by one (`subtitle::Part`).
+                        AudioSource::Call { .. } => {
+                            Err(anyhow!("a call is captured as microphone + application"))
                         }
                     };
                     if let Err(e) = run {
@@ -714,13 +852,14 @@ pub mod backend {
 
     fn run_capture(
         source: AudioSource,
+        microphone: &str,
         sink: mpsc::Sender<AudioFrame>,
         stop: Arc<AtomicBool>,
         ready: std::sync::mpsc::Sender<Result<String>>,
     ) -> Result<()> {
         let host = cpal::default_host();
         let (device, config) = match source {
-            AudioSource::Microphone => pick_microphone(&host)?,
+            AudioSource::Microphone => pick_microphone(&host, microphone)?,
             _ => pick_loopback(&host)?,
         };
         let name = device
@@ -954,11 +1093,38 @@ pub mod backend {
         dsp::pcm16_from_f32(v)
     }
 
-    /// The default recording device and its stream format.
-    fn pick_microphone(host: &cpal::Host) -> Result<(cpal::Device, cpal::SupportedStreamConfig)> {
-        let device = host
-            .default_input_device()
-            .context(crate::tr!("audio:no_microphone_found"))?;
+    /// Recording devices (capture endpoints only: a playback device is
+    /// not offered as a microphone).
+    pub fn list_microphones() -> Result<Vec<super::Microphone>> {
+        let host = cpal::default_host();
+        let default = host.default_input_device().and_then(|d| d.name().ok());
+        let names = host
+            .input_devices()
+            .context(crate::tr!("audio:could_not_list_recording_devices"))?
+            .filter_map(|d| d.name().ok())
+            .collect();
+        Ok(super::order_microphones(names, default.as_deref()))
+    }
+
+    /// The recording device `wanted` (OS name; empty: the default) and
+    /// its stream format. A chosen device that is not connected is an
+    /// error, not the default: the default may be a capture card or a
+    /// virtual device that never hears the user.
+    fn pick_microphone(
+        host: &cpal::Host,
+        wanted: &str,
+    ) -> Result<(cpal::Device, cpal::SupportedStreamConfig)> {
+        let device = if wanted.is_empty() {
+            host.default_input_device()
+                .context(crate::tr!("audio:no_microphone_found"))?
+        } else {
+            host.input_devices()
+                .context(crate::tr!("audio:could_not_list_recording_devices"))?
+                .find(|d| d.name().is_ok_and(|n| n == wanted))
+                .with_context(|| {
+                    crate::tr!("audio:recording_device_not_connected", name = wanted)
+                })?
+        };
         let config = device
             .default_input_config()
             .context(crate::tr!("audio:could_not_read_the_microphones_audio"))?;
@@ -1038,8 +1204,53 @@ pub mod backend {
         pub fn start(sink: mpsc::Sender<AudioFrame>) -> Result<Self> {
             Self::start_with(AudioSource::System, sink)
         }
-        pub fn start_with(_source: AudioSource, _sink: mpsc::Sender<AudioFrame>) -> Result<Self> {
+        pub fn start_with(source: AudioSource, sink: mpsc::Sender<AudioFrame>) -> Result<Self> {
+            Self::open(source, "", sink)
+        }
+        pub fn open(
+            _source: AudioSource,
+            _microphone: &str,
+            _sink: mpsc::Sender<AudioFrame>,
+        ) -> Result<Self> {
             anyhow::bail!("audio feature disabled at compile time")
         }
+    }
+
+    pub fn list_microphones() -> Result<Vec<super::Microphone>> {
+        Ok(Vec::new())
+    }
+}
+
+#[cfg(test)]
+mod microphone_tests {
+    use super::*;
+
+    fn names(v: &[&str]) -> Vec<String> {
+        v.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn default_device_comes_first_then_by_name() {
+        let got = order_microphones(
+            names(&["マイク (USB)", "HDMI (Capture)", "Headset"]),
+            Some("マイク (USB)"),
+        );
+        let order: Vec<_> = got.iter().map(|m| (m.name.as_str(), m.default)).collect();
+        assert_eq!(
+            order,
+            [
+                ("マイク (USB)", true),
+                ("HDMI (Capture)", false),
+                ("Headset", false)
+            ]
+        );
+    }
+
+    #[test]
+    fn no_default_and_duplicates_listed_once() {
+        let got = order_microphones(names(&["B", "A", "B"]), None);
+        assert_eq!(got.len(), 2);
+        assert!(got.iter().all(|m| !m.default));
+        assert_eq!(got[0].name, "A");
     }
 }

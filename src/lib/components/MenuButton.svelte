@@ -1,27 +1,21 @@
 <script lang="ts">
   /**
-   * 図標ボタン＋展開メニュー（3 点リーダー・出力形式の選択等）。
-   * 項目の書式は右クリックメニューと共通（`ContextItem`）。`heading` は選択不可の見出し行。
+   * 図標ボタン＋展開メニュー（3 点リーダー等）。項目の書式は右クリックメニューと共通（`ContextItem`）。
    */
   import { tick } from 'svelte';
   import type { Icon as IconType } from 'lucide-svelte';
   import type { ContextItem } from '$lib/context-menu';
 
-  type Item = ContextItem | { heading: string; separator?: boolean };
-
   let {
     icon: Icon,
     title,
     items,
-    up = false,
     buttonClass = 'sbtn icon neutral',
     iconClass = 'h-3.5 w-3.5'
   }: {
     icon: typeof IconType;
     title: string;
-    items: Item[];
-    /** 上方向へ展開（画面下端の操作列）。 */
-    up?: boolean;
+    items: ContextItem[];
     buttonClass?: string;
     iconClass?: string;
   } = $props();
@@ -30,7 +24,6 @@
   let root = $state<HTMLDivElement | null>(null);
   let list = $state<HTMLDivElement | null>(null);
 
-  const isHeading = (i: Item): i is { heading: string; separator?: boolean } => 'heading' in i;
   const buttons = () => [...(list?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)') ?? [])];
 
   async function toggle() {
@@ -47,7 +40,7 @@
 
   async function run(item: ContextItem) {
     close(true);
-    await item.run();
+    await item.run?.();
   }
 
   function onKeyDown(e: KeyboardEvent) {
@@ -85,22 +78,18 @@
     <Icon class={iconClass} />
   </button>
   {#if open}
-    <div class="menu text-sm" class:up role="menu" aria-label={title} bind:this={list}>
-      {#each items as item, i (isHeading(item) ? `h${i}` : item.id)}
+    <div class="menu text-sm" role="menu" aria-label={title} bind:this={list}>
+      {#each items as item (item.id)}
         {#if item.separator}<div class="sep" role="separator"></div>{/if}
-        {#if isHeading(item)}
-          <div class="heading" role="presentation">{item.heading}</div>
-        {:else}
-          <button
-            type="button"
-            role="menuitem"
-            class:danger={item.danger}
-            disabled={item.enabled === false}
-            onclick={() => run(item)}
-          >
-            {item.label}
-          </button>
-        {/if}
+        <button
+          type="button"
+          role="menuitem"
+          class:danger={item.danger}
+          disabled={item.enabled === false}
+          onclick={() => run(item)}
+        >
+          {item.label}
+        </button>
       {/each}
     </div>
   {/if}
@@ -122,10 +111,6 @@
     border-radius: var(--ml-radius-sm);
     box-shadow: var(--ml-shadow);
   }
-  .menu.up {
-    top: auto;
-    bottom: calc(100% + var(--ml-sp-1));
-  }
   button {
     padding: var(--ml-sp-1) var(--ml-sp-4);
     text-align: left;
@@ -141,10 +126,6 @@
     color: var(--ml-px-red, #ef4444);
   }
   button:disabled {
-    color: var(--ml-ink-faint);
-  }
-  .heading {
-    padding: var(--ml-sp-1) var(--ml-sp-4) 0;
     color: var(--ml-ink-faint);
   }
   .sep {

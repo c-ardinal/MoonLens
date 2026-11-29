@@ -1,3 +1,4 @@
-- History: the list now updates by itself when translations are added or removed, so the reload button is gone. "Clear all" moved into a "⋮" menu, and the per-item delete button moved into a right-click menu on the list (copy source / translation / both, then delete; the Delete key also works).
-- History: every kind of entry now shows the same copy buttons under the result (source, translation, both). Audio records add re-translation and one export menu (SRT or text, each as translation, source or both) in place of the separate export buttons and the unlabelled content drop-down.
-- Right-click menus in the main window follow the text size setting.
+- History: the list now updates by itself when translations are added or removed (without a loading flash), so the reload button is gone. "Clear all" moved into a "⋮" menu.
+- History: right-click an entry to copy its source, translation or both, export it as text (any kind) or SRT (audio records), each as translation, source or both, or delete it (the Delete key also works). The bottom action bar of the detail pane is gone, giving the text more room.
+- History: every source and translation in the detail pane has its own copy button, including each line of an audio record. Re-translation from history was removed.
+- Right-click menus in the main window follow the text size setting and support sub-menus.

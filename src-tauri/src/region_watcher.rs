@@ -960,6 +960,7 @@ mod tests {
             lines: vec![],
             row_limits: vec![],
             erase: None,
+            size_group: None,
         }
     }
 

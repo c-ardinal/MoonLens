@@ -39,10 +39,22 @@ struct Piece {
     translated: Option<String>,
 }
 
+/// Ids of subtitle lines, counted up. One window's loops share it: a
+/// video call recognizes each person in a loop of its own, and the
+/// window tells lines (and what a correction replaces) apart by id.
+#[derive(Debug, Clone, Default)]
+pub struct LineIds(std::sync::Arc<std::sync::atomic::AtomicU64>);
+
+impl LineIds {
+    pub fn next(&self) -> u64 {
+        self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1
+    }
+}
+
 /// Joins recognized chunks into sentences.
 #[derive(Default)]
 pub struct Assembler {
-    last_id: u64,
+    ids: LineIds,
     pieces: Vec<Piece>,
     /// Text of the unfinished sentence.
     text: String,
@@ -57,10 +69,17 @@ pub struct Assembler {
 const MAX_OPEN_COST: usize = 600;
 
 impl Assembler {
+    /// An assembler whose lines take their ids from `ids`.
+    pub fn with_ids(ids: LineIds) -> Self {
+        Self {
+            ids,
+            ..Self::default()
+        }
+    }
+
     /// Id for the next subtitle line.
     pub fn next_id(&mut self) -> u64 {
-        self.last_id += 1;
-        self.last_id
+        self.ids.next()
     }
 
     /// Whether part of a sentence is waiting for its end.

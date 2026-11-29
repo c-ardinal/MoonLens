@@ -1064,6 +1064,13 @@ fn copy_dir(src: &std::path::Path, dst: &std::path::Path) -> std::io::Result<()>
     Ok(())
 }
 
+/// The main window's page is built and styled: the window can show
+/// (see [`crate::startup`]).
+#[tauri::command]
+pub fn main_window_ready(app: AppHandle) {
+    crate::startup::main_ready(&app);
+}
+
 #[tauri::command]
 pub async fn show_main(app: AppHandle) -> Result<(), String> {
     if let Some(w) = app.get_webview_window("main") {
@@ -1136,46 +1143,45 @@ pub async fn get_subtitle_record(
     state.storage.subtitle_record(id).map_err(|e| e.to_string())
 }
 
-/// 記録の全行を置換（再翻訳とその取消）。`revision` は行の取得時点の値：
-/// 取得後に記録が変化した場合は失敗（記録中の行を保護）。戻り値は新しい値。
+/// 履歴をテキスト（音声の記録は SRT も）で保存。保存先ダイアログの取消は `None`。
 #[tauri::command]
-pub async fn replace_subtitle_lines(
-    id: i64,
-    revision: i64,
-    lines: Vec<crate::storage::SubtitleLine>,
-    state: State<'_, AppState>,
-) -> Result<i64, String> {
-    state
-        .storage
-        .replace_subtitle_lines(id, revision, &lines)
-        .map_err(|e| format!("{e:#}"))
-}
-
-/// 記録を SRT・テキストで保存。保存先ダイアログの取消は `None`。
-#[tauri::command]
-pub async fn export_subtitle_record(
+pub async fn export_history_entry(
     id: i64,
     format: crate::subtitle_record::ExportFormat,
     content: crate::subtitle_record::ExportContent,
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<Option<String>, String> {
+    use crate::subtitle_record::{self as rec, ExportFormat};
     use tauri_plugin_dialog::DialogExt;
-    let record = state
-        .storage
-        .subtitle_record(id)
-        .map_err(|e| e.to_string())?
-        .ok_or_else(|| crate::tr!("ipc:subtitle_record_not_found"))?;
-    let created_at = state
+    let entry = state
         .storage
         .entry(id)
         .map_err(|e| e.to_string())?
-        .map_or(0, |e| e.created_at);
-    let text = crate::subtitle_record::render(&record, format, content);
-    let name = crate::subtitle_record::export_file_name(created_at, format);
+        .ok_or_else(|| crate::tr!("ipc:history_entry_not_found"))?;
+    let record = state
+        .storage
+        .subtitle_record(id)
+        .map_err(|e| e.to_string())?;
+    let (text, name) = match (&record, format) {
+        (Some(r), _) => (
+            rec::render(r, format, content),
+            rec::export_file_name(entry.created_at, format),
+        ),
+        // SRT needs timed lines.
+        (None, ExportFormat::Srt) => return Err(crate::tr!("ipc:subtitle_record_not_found")),
+        (None, ExportFormat::Txt) => (
+            rec::render_entry(
+                entry.source_text.as_deref(),
+                entry.result_text.as_deref(),
+                content,
+            ),
+            rec::entry_file_name(entry.created_at),
+        ),
+    };
     let label = match format {
-        crate::subtitle_record::ExportFormat::Srt => crate::tr!("ipc:srt_subtitles"),
-        crate::subtitle_record::ExportFormat::Txt => crate::tr!("common:text"),
+        ExportFormat::Srt => crate::tr!("ipc:srt_subtitles"),
+        ExportFormat::Txt => crate::tr!("common:text"),
     };
     let dialog = app.dialog().clone();
     let chosen = tokio::task::spawn_blocking(move || {
@@ -1668,6 +1674,15 @@ pub async fn list_audio_apps() -> Result<crate::audio_apps::AudioApps, String> {
     tauri::async_runtime::spawn_blocking(crate::audio_apps::list)
         .await
         .map_err(|e| e.to_string())
+}
+
+/// Recording devices for the microphone source (settings).
+#[tauri::command]
+pub async fn list_microphones() -> Result<Vec<crate::audio::Microphone>, String> {
+    tauri::async_runtime::spawn_blocking(crate::audio::backend::list_microphones)
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| format!("{e:#}"))
 }
 
 /// Describes which first-run guidance the UI should show. Exposed as a
