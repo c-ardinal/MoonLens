@@ -151,7 +151,7 @@
 
   /**
    * コピー・出力の内容の副メニュー（訳文・原文・併記）。対象の文が 1 件もない内容は無効。
-   * 併記のコピーは原文・訳文の双方が必要（片方のみは訳文・原文のコピーと同一）。
+   * 併記のコピーは選択全体に原文・訳文の双方が必要（片方のみは訳文・原文のコピーと同一）。
    */
   function contentChildren(
     list: HistoryEntry[],
@@ -169,7 +169,7 @@
           : content === 'original'
             ? has((e) => !!e.source_text)
             : bothNeedsBoth
-              ? has((e) => !!e.source_text && !!e.result_text)
+              ? has((e) => !!e.source_text) && has((e) => !!e.result_text)
               : has((e) => !!(e.source_text || e.result_text)),
       run: () => run(content)
     }));
