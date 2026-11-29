@@ -30,7 +30,6 @@ use crate::{
     },
     clipboard,
     conversation::{Pair, Speaker},
-    overlay,
     pipeline::Pipeline,
     providers::{Capability, TaskInput, TaskOutput, TranslateContext},
     settings::{schema::SubtitleSettings, SettingsStore},
@@ -76,6 +75,10 @@ pub enum SubtitleEvent {
         /// the settings when it is saved.
         #[serde(skip)]
         record: Option<(String, String)>,
+        /// Display name of the model that translated it, for the history
+        /// record (`None`: the translation failed or no model is named).
+        #[serde(skip)]
+        model: Option<String>,
     },
     /// A short sentence that keeps coming back: the window asks whether
     /// to block it from now on (see `subtitle_filter`).
@@ -868,8 +871,6 @@ impl SubtitleService {
         for label in labels {
             self.close(app, &label);
         }
-        // Reset overlay context if any.
-        overlay::hide(app).ok();
     }
 
     /// Toggle from a global shortcut or the tray menu, where no window
@@ -1251,14 +1252,14 @@ pub async fn run_loop(
                         context: TranslateContext::of_app(app.as_deref()),
                     },
                 );
-                let translated = match translation.await {
+                let (translated, model) = match translation.await {
                     Ok(t) => match t.output {
-                        TaskOutput::Text(s) => s,
-                        _ => String::new(),
+                        TaskOutput::Text(s) => (s, t.used_model),
+                        _ => (String::new(), None),
                     },
                     Err(e) => {
                         tracing::warn!("subtitle: translation failed: {e}");
-                        String::new()
+                        (String::new(), None)
                     }
                 };
                 // Approved for blocking while it was being translated
@@ -1289,6 +1290,7 @@ pub async fn run_loop(
                         Some(pair) => (pair.partner.clone(), pair.own.clone()),
                         None => (languages.source.clone(), languages.target.clone()),
                     }),
+                    model,
                 });
                 if correcting && flush {
                     pause(&mut lines, &mut reviser, &languages);
@@ -1519,6 +1521,7 @@ mod tests {
                 speaker: None,
                 language: "ja".into(),
                 record: None,
+                model: None,
             },
             SubtitleEvent::Revised(crate::subtitle_revise::Revision {
                 replaces: vec![7],
@@ -1658,6 +1661,7 @@ mod tests {
             speaker: Some(Speaker::Partner),
             language: "ja".into(),
             record: None,
+            model: None,
         };
         assert_eq!(
             serde_json::to_value(&said).unwrap()["speaker"],

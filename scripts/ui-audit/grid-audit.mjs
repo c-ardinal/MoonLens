@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // 4px 格子の監査：`vite build` の出力を IPC モック付きで表示し、余白・項目間隔・垂直中央を計測。
-// 使用法：node scripts/ui-audit/grid-audit.mjs [buildDir] [--json out.json] [--only main|lens|subtitle|overlay] [--sizes medium,...]
+// 使用法：node scripts/ui-audit/grid-audit.mjs [buildDir] [--json out.json] [--only main|lens|subtitle] [--sizes medium,...]
 // 違反が有れば終了コード 1。
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';

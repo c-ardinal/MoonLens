@@ -12,6 +12,8 @@
   import { t } from '$lib/i18n';
   import { holdMotion } from '$lib/pixel/motion.svelte';
   import PixelTitle from '$lib/components/PixelTitle.svelte';
+  import InfoButton from '$lib/components/InfoButton.svelte';
+  import { resultInfo } from '$lib/info-rows';
   import { onDestroy, onMount, untrack, type Snippet } from 'svelte';
   import { goto } from '$app/navigation';
   import { Copy, Eye, EyeOff, FolderOpen, Loader2 } from 'lucide-svelte';
@@ -19,7 +21,7 @@
     getSettings,
     onImageAnalysis,
     onImageProgress,
-    onOverlay,
+    onTranslateChunk,
     translateImage,
     type LensBlock
   } from '$lib/ipc';
@@ -258,8 +260,8 @@
         })
       );
       unlisteners.push(
-        await onOverlay((ev) => {
-          if (ev.kind !== 'chunk' || !busy || phase !== 'translate' || streamBase.length === 0) return;
+        await onTranslateChunk((ev) => {
+          if (!busy || phase !== 'translate' || streamBase.length === 0) return;
           streamed += ev.delta;
           blocks = applyStreaming(streamBase, streamed, streamInto);
         })
@@ -408,9 +410,10 @@
     </section>
 
     <aside class="flex min-h-0 flex-col rounded-ml border border-border bg-surface-elevated shadow-ml">
-      <div class="flex items-center justify-between gap-4 border-b border-border px-4 py-2.5 text-sm whitespace-nowrap">
-        <span class="font-medium">{t('image:recognized_text')}</span>
-        <span class="text-xs text-ink-faint">{t('image:length_blocks', { length: blocks.length })}</span>
+      <div class="flex items-center gap-2 border-b border-border px-4 py-2.5 text-sm whitespace-nowrap">
+        <span class="min-w-0 truncate font-medium">{t('image:recognized_text')}</span>
+        <span class="ml-auto text-xs text-ink-faint">{t('image:length_blocks', { length: blocks.length })}</span>
+        {#if result && !busy}<InfoButton rows={resultInfo(result.result.used_model, result.result.latency_ms)} />{/if}
       </div>
       <ol class="min-h-0 flex-1 divide-y divide-border overflow-y-auto">
         {#each blocks as b, i (i)}
@@ -433,11 +436,6 @@
           </li>
         {/each}
       </ol>
-      {#if result && !busy}
-        <p class="border-t border-border px-4 py-2 text-xs text-ink-faint">
-          {result.result.used_provider}・{result.result.latency_ms} ms
-        </p>
-      {/if}
     </aside>
   </div>
 </main>

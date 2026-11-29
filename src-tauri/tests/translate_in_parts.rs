@@ -95,6 +95,7 @@ fn bundle(texts: &[String]) -> CaptureFlowResult {
             task: "ocr".into(),
             output: TaskOutput::Empty,
             used_provider: String::new(),
+            used_model: None,
             via_cloud: false,
             latency_ms: 0,
             fallback_reasons: vec![],
