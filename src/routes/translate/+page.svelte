@@ -273,7 +273,10 @@
       [sourceLang, targetLang] = [written, sourceLang];
     }
     if (resultText) {
+      // 未編集の組（原文・訳文が対応）は入替後も語句対応を維持
+      const paired = resultSource === inputText;
       [inputText, resultText] = [resultText, inputText];
+      resultSource = paired ? inputText : '';
       resultLang = targetLang;
       model = null;
       latencyMs = null;
