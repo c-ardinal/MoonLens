@@ -498,6 +498,18 @@ const ALL_SECTIONS: Section[] = [
       },
       {
         kind: 'select',
+        path: 'appearance.date_format',
+        label: 'settings:date_format',
+        help: 'settings:date_format_help',
+        options: [
+          { value: 'ymd_slash', label: 'settings:date_format_ymd_slash' },
+          { value: 'ymd_dash', label: 'settings:date_format_ymd_dash' },
+          { value: 'mdy', label: 'settings:date_format_mdy' },
+          { value: 'dmy', label: 'settings:date_format_dmy' }
+        ]
+      },
+      {
+        kind: 'select',
         path: 'appearance.theme',
         label: 'settings:theme',
         help: 'settings:main_window_colors_system_setting_follows',

@@ -20,14 +20,15 @@
   import { offerContextItems, type ContextItem } from '$lib/context-menu';
   import { close as closeToast, copyText, notify, notifyError, undoable } from '$lib/toast.svelte';
   import { errorText } from '$lib/errors';
+  import { formatDate } from '$lib/date-format.svelte';
   import {
     HISTORY_FILTERS,
     applyFilter,
     bothText,
     countByFilter,
-    dateLabel,
     kindLabel,
     nextSelection,
+    relativeLabel,
     type HistoryFilter
   } from '$lib/history';
   import {
@@ -69,19 +70,21 @@
     } else {
       // 字幕記録：行単位で原文・訳文を交互に配置
       const lines = entry.kind === 'subtitle' ? (await getSubtitleRecord(entry.id).catch(() => null))?.lines : undefined;
-      void copyText(bothText(entry, lines), t('history:both_texts'));
+      void copyText(bothText(entry, lines), t('common:both'));
     }
   }
 
   /** 結果欄の名称（QR は翻訳なし）。 */
   const resultLabel = (e: HistoryEntry) => (e.kind === 'qr' ? t('history:content') : t('common:translated_text'));
-  const resultCopyLabel = (e: HistoryEntry) => (e.kind === 'qr' ? t('history:copy_content') : t('history:copy_translated_text'));
+  const resultCopyLabel = (e: HistoryEntry) => (e.kind === 'qr' ? t('history:copy_content') : t('common:copy_translation'));
 
+  /** 内容の選択肢（コピー・出力で共通の順序：訳文・原文・併記）。 */
   const CONTENTS: [SubtitleExportContent, string][] = [
     ['translated', 'common:translated_text'],
     ['original', 'common:source'],
-    ['both', 'history:both_texts']
+    ['both', 'common:both']
   ];
+  const COPY_OF: Record<SubtitleExportContent, CopyWhich> = { translated: 'result', original: 'source', both: 'both' };
 
   async function save(e: HistoryEntry, format: SubtitleExportFormat, content: SubtitleExportContent) {
     const label = format === 'srt' ? 'SRT' : t('common:text');
@@ -93,26 +96,45 @@
     }
   }
 
-  /** 出力の内容（訳文・原文・両文）。対象の文がない内容は無効。 */
-  const exportChildren = (e: HistoryEntry, format: SubtitleExportFormat): ContextItem[] =>
-    CONTENTS.map(([content, label]) => ({
-      id: `${format}-${content}`,
+  /**
+   * コピー・出力の内容の副メニュー（訳文・原文・併記）。対象の文がない内容は無効。
+   * 併記のコピーは原文・訳文の双方が必要（片方のみは訳文・原文のコピーと同一）。
+   */
+  function contentChildren(
+    e: HistoryEntry,
+    prefix: string,
+    run: (content: SubtitleExportContent) => void,
+    bothNeedsBoth: boolean
+  ): ContextItem[] {
+    return CONTENTS.map(([content, label]) => ({
+      id: `${prefix}-${content}`,
       label: content === 'translated' ? resultLabel(e) : t(label),
-      enabled: content === 'translated' ? !!e.result_text : content === 'original' ? !!e.source_text : !!(e.source_text || e.result_text),
-      run: () => save(e, format, content)
+      enabled:
+        content === 'translated'
+          ? !!e.result_text
+          : content === 'original'
+            ? !!e.source_text
+            : bothNeedsBoth
+              ? !!e.source_text && !!e.result_text
+              : !!(e.source_text || e.result_text),
+      run: () => run(content)
     }));
+  }
 
-  /** 一覧の右クリック：一括コピー・出力・削除。 */
+  /** 一覧の右クリック：コピー・出力（各内容の副メニュー）・削除。 */
   function onItemMenu(e: HistoryEntry) {
     selectedId = e.id;
     const items: ContextItem[] = [
-      { id: 'source', label: t('history:copy_source_text'), enabled: !!e.source_text, run: () => copy(e, 'source') },
-      { id: 'result', label: resultCopyLabel(e), enabled: !!e.result_text, run: () => copy(e, 'result') },
-      { id: 'both', label: t('history:copy_both'), enabled: !!e.source_text && !!e.result_text, run: () => copy(e, 'both') },
-      { id: 'txt', label: t('history:export_text'), separator: true, children: exportChildren(e, 'txt') }
+      { id: 'copy', label: t('common:copy'), children: contentChildren(e, 'copy', (c) => copy(e, COPY_OF[c]), true) },
+      {
+        id: 'txt',
+        label: t('common:export_text'),
+        separator: true,
+        children: contentChildren(e, 'txt', (c) => save(e, 'txt', c), false)
+      }
     ];
     if (e.kind === 'subtitle') {
-      items.push({ id: 'srt', label: t('history:export_srt'), children: exportChildren(e, 'srt') });
+      items.push({ id: 'srt', label: t('common:export_srt'), children: contentChildren(e, 'srt', (c) => save(e, 'srt', c), false) });
     }
     items.push({ id: 'delete', label: t('common:delete'), danger: true, separator: true, run: () => remove(e) });
     offerContextItems(items);
@@ -210,14 +232,6 @@
       confirmClear = false;
       error = String(e);
     }
-  }
-
-  function when(created: number): string {
-    const delta = Date.now() / 1000 - created;
-    if (delta < 60) return t('history:n_s_ago', { n: Math.floor(delta) });
-    if (delta < 3600) return t('history:n_m_ago', { n: Math.floor(delta / 60) });
-    if (delta < 86_400) return t('history:n_h_ago', { n: Math.floor(delta / 3600) });
-    return t('history:n_d_ago', { n: Math.floor(delta / 86_400) });
   }
 
   /** 種別の切替演出：タブの並び順で左右。 */
@@ -334,7 +348,7 @@
             >
               <span class="flex items-center gap-2 text-xs text-ink-faint">
                 <span class="rounded-full bg-surface-muted px-2 py-0.5">{kindLabel(e.kind)}</span>
-                <time datetime={new Date(e.created_at * 1000).toISOString()}>{when(e.created_at)}</time>
+                <time datetime={new Date(e.created_at * 1000).toISOString()}>{relativeLabel(e.created_at)}</time>
               </span>
               <span class="mt-1 line-clamp-2 break-words text-sm leading-snug">
                 {e.result_text ?? e.source_text ?? ''}
@@ -358,7 +372,7 @@
         {/snippet}
         {#snippet plain()}
           {#if current.source_text}
-            {@render section(t('common:source'), t('history:copy_source_text'), current.source_text, 'font-mono text-xs text-ink-muted')}
+            {@render section(t('common:source'), t('common:copy_source'), current.source_text, 'font-mono text-xs text-ink-muted')}
           {/if}
           {#if current.result_text}
             {@render section(resultLabel(current), resultCopyLabel(current), current.result_text, 'text-sm')}
@@ -374,8 +388,7 @@
             <SubtitleRecordDetail entry={current} {plain} />
           {:else}
             <div class="flex flex-wrap items-center gap-2 border-b border-border px-4 py-3 text-xs text-ink-faint">
-              <span class="rounded-full bg-surface-muted px-2 py-0.5">{kindLabel(current.kind)}</span>
-              <time datetime={new Date(current.created_at * 1000).toISOString()}>{dateLabel(current.created_at)}</time>
+              <time datetime={new Date(current.created_at * 1000).toISOString()}>{formatDate(current.created_at)}</time>
               {#if current.provider}
                 <span class="inline-flex items-center gap-1 font-mono">
                   {#if current.via_cloud}
@@ -414,18 +427,8 @@
       <h2 class="text-base font-semibold">{t('history:delete_all_history')}</h2>
       <p class="mt-1 text-sm text-ink-muted">{t('history:this_cannot_be_undone')}</p>
       <div class="mt-4 flex justify-end gap-2">
-        <button
-          class="rounded-ml-sm border border-border bg-surface px-3 py-1.5 text-sm"
-          onclick={() => (confirmClear = false)}
-        >
-          {t('history:cancel')}
-        </button>
-        <button
-          class="rounded-ml-sm bg-red-500 px-3 py-1.5 text-sm font-medium text-white"
-          onclick={wipe}
-        >
-          {t('common:delete')}
-        </button>
+        <button class="sbtn" onclick={() => (confirmClear = false)}>{t('common:cancel')}</button>
+        <button class="sbtn danger" onclick={wipe}>{t('common:delete')}</button>
       </div>
     </div>
   </div>

@@ -35,6 +35,7 @@
   import type { DialItem } from '$lib/pixel/dial';
   import type { HomeRegion } from '$lib/pixel/home';
   import { listHistory } from '$lib/ipc';
+  import { kindLabel, relativeLabel } from '$lib/history';
 
   let lastError = $state<string | null>(null);
   let subtitleRunning = $state(false);
@@ -173,9 +174,10 @@
     try {
       const [e] = await listHistory({ limit: 1 });
       if (!e) return (recent = null);
-      const d = new Date(e.created_at * 1000);
       const text = (e.result_text || e.source_text || '').replace(/\s+/g, ' ').trim();
-      recent = { text: text || t('home:image'), time: `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}` };
+      // 履歴一覧と同一の表示：種別＋相対時刻
+      const kind = kindLabel(e.kind);
+      recent = { text: text ? t('home:recent_item', { kind, text }) : kind, time: relativeLabel(e.created_at) };
     } catch {
       recent = null;
     }

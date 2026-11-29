@@ -32,18 +32,25 @@ describe('history filter', () => {
     expect(kindLabel('translate')).toBe('ウィンドウ翻訳');
   });
 
+  it('labels one-off and continuous window rows alike, image rows as files', () => {
+    expect(kindLabel('lens')).toBe(kindLabel('capture'));
+    expect(kindLabel('live')).toBe(kindLabel('capture'));
+    expect(kindLabel('image')).toBe('ファイル翻訳');
+    expect(filterOf('image')).toBe('file');
+  });
+
   it('filters by kind', () => {
     expect(applyFilter(rows, 'all')).toHaveLength(10);
     // One-off, continuous and pre-merge live rows share the window tab.
     expect(applyFilter(rows, 'window').map((e) => e.id)).toEqual([1, 2, 3, 4]);
-    expect(applyFilter(rows, 'image').map((e) => e.id)).toEqual([8]);
+    expect(applyFilter(rows, 'file').map((e) => e.id)).toEqual([8]);
     expect(applyFilter(rows, 'text').map((e) => e.id)).toEqual([5]);
     expect(applyFilter(rows, 'qr').map((e) => e.id)).toEqual([6]);
     expect(applyFilter(rows, 'audio').map((e) => e.id)).toEqual([9, 10]);
   });
 
   it('counts rows per filter; uncovered kinds count only in "all"', () => {
-    expect(countByFilter(rows)).toEqual({ all: 10, window: 4, image: 1, text: 1, qr: 1, audio: 2 });
+    expect(countByFilter(rows)).toEqual({ all: 10, window: 4, file: 1, text: 1, qr: 1, audio: 2 });
   });
 
   it('labels subtitle rows as audio translation', () => {
@@ -62,7 +69,7 @@ describe('nextSelection', () => {
     expect(nextSelection(rows, 3)).toBe(3);
   });
   it('falls back to the first visible row', () => {
-    expect(nextSelection(applyFilter(rows, 'image'), 1)).toBe(8);
+    expect(nextSelection(applyFilter(rows, 'file'), 1)).toBe(8);
     expect(nextSelection(rows, null)).toBe(1);
   });
   it('is null for an empty list', () => {
