@@ -1,1 +1,2 @@
-語句対応：長文で無関係な語・別の文の同一語が強調される不具合を修正（文単位の照合）。履歴の照合結果を記録し、再表示時の再計算を省略。
+- Phrase links: long texts no longer highlight unrelated words or the same word in another sentence; links are now matched sentence by sentence.
+- Phrase links: links for History entries are saved with the entry and reused instead of being computed again.
