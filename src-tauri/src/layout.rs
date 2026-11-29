@@ -206,25 +206,68 @@ pub fn group_lines(lines: &[OcrLine]) -> Vec<TextBlock> {
         vertical: true,
         ..b
     }));
-    out.sort_by(|a, b| {
-        a.bbox[1]
-            .partial_cmp(&b.bbox[1])
-            .unwrap_or(std::cmp::Ordering::Equal)
-            .then(
-                a.bbox[0]
-                    .partial_cmp(&b.bbox[0])
-                    .unwrap_or(std::cmp::Ordering::Equal),
-            )
-    });
+    sort_reading_order(&mut out);
     out
+}
+
+/// Reading order: horizontal blocks top to bottom, then left to right;
+/// vertical blocks whose heights overlap (a band of columns, a row of
+/// balloons) right to left, the band placed by its top.
+fn sort_reading_order(blocks: &mut [TextBlock]) {
+    let mut band_top: Vec<f32> = blocks.iter().map(|b| b.bbox[1]).collect();
+    let mut band_bottom: Vec<f32> = blocks.iter().map(bottom_of).collect();
+    // Grow each vertical block's band over the vertical blocks it
+    // overlaps until nothing changes (bands are few and small).
+    let vertical: Vec<usize> = (0..blocks.len()).filter(|&i| blocks[i].vertical).collect();
+    let mut changed = true;
+    while changed {
+        changed = false;
+        for &i in &vertical {
+            for &j in &vertical {
+                let overlap = band_top[i] < band_bottom[j] && band_top[j] < band_bottom[i];
+                if overlap && (band_top[j] < band_top[i] || band_bottom[j] > band_bottom[i]) {
+                    band_top[i] = band_top[i].min(band_top[j]);
+                    band_bottom[i] = band_bottom[i].max(band_bottom[j]);
+                    changed = true;
+                }
+            }
+        }
+    }
+    let key = |i: usize| -> (f32, f32) {
+        let b = &blocks[i];
+        if b.vertical {
+            (band_top[i], -right(&b.bbox))
+        } else {
+            (b.bbox[1], b.bbox[0])
+        }
+    };
+    let mut order: Vec<usize> = (0..blocks.len()).collect();
+    order.sort_by(|&a, &b| {
+        key(a)
+            .partial_cmp(&key(b))
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+    let sorted: Vec<TextBlock> = order.iter().map(|&i| blocks[i].clone()).collect();
+    blocks.clone_from_slice(&sorted);
+}
+
+fn bottom_of(b: &TextBlock) -> f32 {
+    bottom(&b.bbox)
 }
 
 /// A line box at least this many times as tall as wide is a column of
 /// vertical text (the reading turns such crops, see `ocr_ppocr`).
 const COLUMN_RATIO: f32 = 1.5;
 
-fn is_column(b: &BBox) -> bool {
+/// A column of vertical text: a tall box holding at least two
+/// characters, CJK or marks (`！？`). A lone narrow glyph (`1`, `l`) or a
+/// Latin word is not.
+fn is_column(l: &OcrLine) -> bool {
+    let b = l.bbox;
+    let chars: Vec<char> = l.text.chars().filter(|c| !c.is_whitespace()).collect();
     b[3] >= b[2] * COLUMN_RATIO
+        && chars.len() >= 2
+        && (chars.iter().any(|&c| is_cjk(c)) || chars.iter().all(|c| !c.is_alphanumeric()))
 }
 
 /// A column turned into a row, and back: `[x, y, w, h]` →
@@ -241,7 +284,11 @@ fn from_rows(t: BBox) -> BBox {
 /// column when it stands right beside a column of the same width (the
 /// last column of a paragraph, `か。`).
 fn split_columns(lines: Vec<OcrLine>) -> (Vec<OcrLine>, Vec<OcrLine>) {
-    let tall: Vec<BBox> = lines.iter().map(|l| l.bbox).filter(is_column).collect();
+    let tall: Vec<BBox> = lines
+        .iter()
+        .filter(|l| is_column(l))
+        .map(|l| l.bbox)
+        .collect();
     if tall.is_empty() {
         return (vec![], lines);
     }
@@ -258,7 +305,7 @@ fn split_columns(lines: Vec<OcrLine>) -> (Vec<OcrLine>, Vec<OcrLine>) {
     };
     lines
         .into_iter()
-        .partition(|l| is_column(&l.bbox) || beside_column(l))
+        .partition(|l| is_column(l) || beside_column(l))
 }
 
 /// Group rows into paragraph blocks (see [`group_lines`]). `columns`:
@@ -1662,15 +1709,16 @@ mod tests {
             line("もあとで聞くとそれは書生という", 301.0, 32.0, 22.0, 300.0),
         ];
         let blocks = group_lines(&lines);
-        let mut texts: Vec<&str> = blocks.iter().map(|b| b.text.as_str()).collect();
-        texts.sort_unstable();
-        let mut want = [
-            "第一章",
-            "吾輩は猫である。名前はまだ無い。どこで生れたかとんと見当がつかぬ。何でも薄暗いじめじめしいる。",
-            "吾輩はここで始めて人間というものを見た。しかもあとで聞くとそれは書生という",
-        ];
-        want.sort_unstable();
-        assert_eq!(texts, want);
+        let texts: Vec<&str> = blocks.iter().map(|b| b.text.as_str()).collect();
+        // Right to left: the heading, then the paragraphs in order.
+        assert_eq!(
+            texts,
+            [
+                "第一章",
+                "吾輩は猫である。名前はまだ無い。どこで生れたかとんと見当がつかぬ。何でも薄暗いじめじめしいる。",
+                "吾輩はここで始めて人間というものを見た。しかもあとで聞くとそれは書生という",
+            ]
+        );
         assert!(blocks.iter().all(|b| b.vertical));
         let body = blocks
             .iter()
@@ -1758,6 +1806,25 @@ mod tests {
     fn a_lone_square_label_is_not_a_column() {
         let blocks = group_lines(&[line("決", 10.0, 10.0, 20.0, 20.0)]);
         assert!(!blocks[0].vertical);
+        // A narrow digit or a Latin word set tall is no column either.
+        let blocks = group_lines(&[
+            line("1", 10.0, 10.0, 8.0, 20.0),
+            line("ill", 100.0, 10.0, 12.0, 20.0),
+        ]);
+        assert!(blocks.iter().all(|b| !b.vertical && b.line_height == 20.0));
+    }
+
+    // Two balloons side by side and one below: right to left in the
+    // upper band, then the lower one.
+    #[test]
+    fn vertical_blocks_read_right_to_left_by_band() {
+        let lines = vec![
+            line("左の吹出し", 100.0, 40.0, 20.0, 100.0),
+            line("右の吹出し", 300.0, 60.0, 20.0, 100.0),
+            line("下の吹出し", 200.0, 300.0, 20.0, 100.0),
+        ];
+        let texts: Vec<String> = group_lines(&lines).into_iter().map(|b| b.text).collect();
+        assert_eq!(texts, ["右の吹出し", "左の吹出し", "下の吹出し"]);
     }
 
     #[test]
