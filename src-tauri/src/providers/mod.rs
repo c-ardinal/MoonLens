@@ -216,6 +216,11 @@ pub trait Provider: Send + Sync {
     fn takes_translation_context(&self) -> Option<bool> {
         Some(false)
     }
+    /// Display name of the model this instance runs (history, result
+    /// footers). `None` for providers without one worth naming.
+    fn model_label(&self) -> Option<&str> {
+        None
+    }
 }
 
 pub type ProviderHandle = Arc<dyn Provider>;

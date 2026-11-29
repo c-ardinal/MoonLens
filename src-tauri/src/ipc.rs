@@ -125,6 +125,9 @@ pub struct RecordTranslationArgs {
     pub source_text: String,
     pub result_text: String,
     pub provider: Option<String>,
+    /// `TaskResult.used_model` of the translation.
+    #[serde(default)]
+    pub model: Option<String>,
     #[serde(default)]
     pub via_cloud: bool,
 }
@@ -146,6 +149,7 @@ pub async fn record_translation(
         Some(source),
         Some(result),
         args.provider.as_deref(),
+        args.model.as_deref(),
         args.via_cloud,
     );
     Ok(())

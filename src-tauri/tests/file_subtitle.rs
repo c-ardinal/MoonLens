@@ -18,7 +18,7 @@ use std::{
 
 use async_trait::async_trait;
 use moonlens_lib::{
-    file_subtitle::{Engine, FileSubtitleService, Phase, Status, Update, WINDOW},
+    file_subtitle::{Engine, FileSubtitleService, Phase, Status, Translated, Update, WINDOW},
     media_audio::{MediaAudio, OpenError, MAX_BLOCK, RATE},
     pipeline::Pipeline,
     providers::TranscriptSegment,
@@ -143,8 +143,11 @@ impl Engine for Stub {
         }])
     }
 
-    async fn translate(&self, text: &str, _history: &[(String, String)]) -> Option<String> {
-        Some(format!("訳：{text}"))
+    async fn translate(&self, text: &str, _history: &[(String, String)]) -> Option<Translated> {
+        Some(Translated {
+            text: format!("訳：{text}"),
+            model: None,
+        })
     }
 }
 
@@ -373,8 +376,11 @@ impl Engine for Slow {
         }])
     }
 
-    async fn translate(&self, text: &str, _history: &[(String, String)]) -> Option<String> {
-        Some(format!("訳：{text}"))
+    async fn translate(&self, text: &str, _history: &[(String, String)]) -> Option<Translated> {
+        Some(Translated {
+            text: format!("訳：{text}"),
+            model: None,
+        })
     }
 }
 

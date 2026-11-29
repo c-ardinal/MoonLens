@@ -40,6 +40,9 @@ pub struct TaskResult {
     pub task: String,
     pub output: TaskOutput,
     pub used_provider: String,
+    /// Display name of the model `used_provider` ran (see
+    /// [`crate::providers::Provider::model_label`]).
+    pub used_model: Option<String>,
     pub via_cloud: bool,
     pub latency_ms: u64,
     pub fallback_reasons: Vec<String>,
@@ -484,6 +487,9 @@ impl Pipeline {
                     return Ok(TaskResult {
                         task: format!("{capability:?}").to_lowercase(),
                         output: out,
+                        // The instance that ran it: a model switched
+                        // during the request is not the one that answered.
+                        used_model: prov.model_label().map(str::to_string),
                         used_provider: id,
                         via_cloud: !prov.is_local(),
                         latency_ms: started.elapsed().as_millis() as u64,
@@ -651,6 +657,7 @@ impl Pipeline {
             None,
             Some(payload),
             Some(&res.used_provider),
+            res.used_model.as_deref(),
             res.via_cloud,
         );
         Some(CaptureFlowResult {
@@ -815,6 +822,7 @@ impl Pipeline {
                     task: "capture".into(),
                     output: TaskOutput::Intent(intent),
                     used_provider: BUILTIN_INTENT_ID.into(),
+                    used_model: None,
                     via_cloud: false,
                     latency_ms: 0,
                     fallback_reasons: vec![],
@@ -927,6 +935,7 @@ impl Pipeline {
                 task: "ocr".into(),
                 output: TaskOutput::Empty,
                 used_provider: String::new(),
+                used_model: None,
                 via_cloud: false,
                 latency_ms: 0,
                 fallback_reasons: vec![],
@@ -1091,6 +1100,13 @@ impl Pipeline {
             bundle.result = TaskResult {
                 task: "translate".into(),
                 output: TaskOutput::Text(text),
+                // The cache key holds the engine configuration: an entry
+                // comes from the model its provider runs now.
+                used_model: cached.first().and_then(|c| {
+                    let providers = self.providers.read();
+                    let label = providers.get(&c.provider)?.model_label();
+                    label.map(str::to_string)
+                }),
                 used_provider: cached
                     .first()
                     .map(|c| c.provider.clone())
@@ -1289,6 +1305,7 @@ impl Pipeline {
             Some(&sources.join(layout::BLOCK_SEPARATOR)),
             Some(whole.as_str()).filter(|t| !t.is_empty()),
             Some(&first.used_provider),
+            first.used_model.as_deref(),
             first.via_cloud,
         );
         // The capture's text in reading order, including blocks served
@@ -1374,16 +1391,22 @@ impl Pipeline {
         source_text: Option<&str>,
         result_text: Option<&str>,
         provider: Option<&str>,
+        model: Option<&str>,
         via_cloud: bool,
     ) {
         let s = self.settings.snapshot();
         if !s.storage.keep_history {
             return;
         }
-        if let Err(e) =
-            self.storage
-                .append(kind, source_text, result_text, provider, via_cloud, None)
-        {
+        if let Err(e) = self.storage.append_with_model(
+            kind,
+            source_text,
+            result_text,
+            provider,
+            model,
+            via_cloud,
+            None,
+        ) {
             tracing::warn!("history append failed: {e}");
         }
         // Settings → 履歴: retention period and entry cap.
@@ -1413,6 +1436,8 @@ pub mod history_kind {
     pub const QR: &str = "qr";
     /// One live-subtitle run (音声翻訳), with its timed lines.
     pub const SUBTITLE: &str = "subtitle";
+    /// Subtitles of a video / audio file (ファイル翻訳), with timed lines.
+    pub const FILE_SUBTITLE: &str = "file_subtitle";
 }
 
 /// Output of [`Pipeline::run_capture_flow`]. The frontend renders `result`

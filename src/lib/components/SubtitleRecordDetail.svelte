@@ -5,7 +5,9 @@
    * 履歴詳細の枠内へ配置（見出し・本文の 2 部）。記録なしの履歴は `plain`（原文・訳文）を表示。
    */
   import type { Snippet } from 'svelte';
-  import { Copy, Cpu, Cloud } from 'lucide-svelte';
+  import { Copy } from 'lucide-svelte';
+  import InfoButton from '$lib/components/InfoButton.svelte';
+  import { historyInfo } from '$lib/info-rows';
   import { copyText } from '$lib/toast.svelte';
   import { formatDate } from '$lib/date-format.svelte';
   import { getSubtitleRecord, type HistoryEntry, type SubtitleRecord } from '$lib/ipc';
@@ -49,19 +51,10 @@
 <div class="flex flex-wrap items-center gap-2 border-b border-border px-4 py-3 text-xs text-ink-faint">
   <time datetime={new Date(entry.created_at * 1000).toISOString()}>{formatDate(entry.created_at)}</time>
   {#if record}
-    <span class="min-w-0 break-words rounded-full bg-surface-muted px-2 py-0.5">{t('subtitle-record-detail:audio_source', { source: record.source })}</span>
+    <span class="min-w-0 break-words rounded-full bg-surface-muted px-2 py-0.5">{t(entry.kind === 'file_subtitle' ? 'subtitle-record-detail:file_source' : 'subtitle-record-detail:audio_source', { source: record.source })}</span>
     <span class="tabular-nums">{durationLabel(record.lines)}</span>
   {/if}
-  {#if entry.provider}
-    <span class="inline-flex items-center gap-1 font-mono">
-      {#if entry.via_cloud}
-        <Cloud class="h-3 w-3 text-accent" />
-      {:else}
-        <Cpu class="h-3 w-3" />
-      {/if}
-      {entry.provider}
-    </span>
-  {/if}
+  <span class="ml-auto"><InfoButton rows={historyInfo(entry, record)} /></span>
 </div>
 
 {#snippet lineText(text: string, label: string, title: string, cls: string)}

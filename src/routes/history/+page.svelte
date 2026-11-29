@@ -16,7 +16,9 @@
   import MenuButton from '$lib/components/MenuButton.svelte';
   import { onDestroy, onMount, untrack } from 'svelte';
   import { replay, type Effect } from '$lib/pixel/transition';
-  import { Search, Cloud, Cpu, Copy, EllipsisVertical } from 'lucide-svelte';
+  import { Search, Copy, EllipsisVertical } from 'lucide-svelte';
+  import InfoButton from '$lib/components/InfoButton.svelte';
+  import { historyInfo } from '$lib/info-rows';
   import { offerContextItems, type ContextItem } from '$lib/context-menu';
   import { close as closeToast, copyText, notify, notifyError, undoable } from '$lib/toast.svelte';
   import { errorText } from '$lib/errors';
@@ -26,6 +28,7 @@
     applyFilter,
     bothText,
     countByFilter,
+    hasRecord,
     kindLabel,
     nextSelection,
     rangeIds,
@@ -112,7 +115,7 @@
         if (which === 'source') return e.source_text ?? '';
         if (which === 'result') return e.result_text ?? '';
         // 字幕記録：行単位で原文・訳文を交互に配置
-        const lines = e.kind === 'subtitle' ? (await getSubtitleRecord(e.id).catch(() => null))?.lines : undefined;
+        const lines = hasRecord(e.kind) ? (await getSubtitleRecord(e.id).catch(() => null))?.lines : undefined;
         return bothText(e, lines);
       })
     );
@@ -191,7 +194,7 @@
         children: contentChildren(list, 'txt', (c) => save(list, 'txt', c), false)
       }
     ];
-    if (list.some((x) => x.kind === 'subtitle')) {
+    if (list.some((x) => hasRecord(x.kind))) {
       items.push({
         id: 'srt',
         label: t('common:export_srt'),
@@ -469,21 +472,12 @@
           aria-label={t('history:history_details')}
           use:replay={{ key: current.id, effect: 'open' }}
         >
-          {#if current.kind === 'subtitle'}
+          {#if hasRecord(current.kind)}
             <SubtitleRecordDetail entry={current} {plain} />
           {:else}
             <div class="flex flex-wrap items-center gap-2 border-b border-border px-4 py-3 text-xs text-ink-faint">
               <time datetime={new Date(current.created_at * 1000).toISOString()}>{formatDate(current.created_at)}</time>
-              {#if current.provider}
-                <span class="inline-flex items-center gap-1 font-mono">
-                  {#if current.via_cloud}
-                    <Cloud class="h-3 w-3 text-accent" />
-                  {:else}
-                    <Cpu class="h-3 w-3" />
-                  {/if}
-                  {current.provider}
-                </span>
-              {/if}
+              <span class="ml-auto"><InfoButton rows={historyInfo(current)} /></span>
             </div>
             <div class="scrollbar-minimal flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-4">
               {@render plain()}

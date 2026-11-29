@@ -27,6 +27,8 @@ pub struct Recorder {
     /// per person) and finish in any order: each keeps the time it was
     /// heard at, and may overlap the line before.
     concurrent: bool,
+    /// History kind of the record (`pipeline::history_kind`).
+    kind: &'static str,
     state: Mutex<State>,
 }
 
@@ -43,6 +45,9 @@ struct State {
     /// [`SubtitleEvent::Revised`] finds the lines it replaces. `None`
     /// for a line this run no longer knows (see [`State::forget`]).
     line_ids: Vec<Option<u64>>,
+    /// The record names the model that translated it: the first line
+    /// translated by a named model sets it.
+    has_model: bool,
 }
 
 impl State {
@@ -62,6 +67,7 @@ impl Recorder {
             conversation: false,
             fixed: None,
             concurrent: false,
+            kind: crate::pipeline::history_kind::SUBTITLE,
             state: Mutex::new(State::default()),
         }
     }
@@ -76,6 +82,12 @@ impl Recorder {
     /// [`Recorder::concurrent`]'s field).
     pub fn concurrent(mut self, concurrent: bool) -> Self {
         self.concurrent = concurrent;
+        self
+    }
+
+    /// The record's history kind (a file job: `FILE_SUBTITLE`).
+    pub fn kind(mut self, kind: &'static str) -> Self {
+        self.kind = kind;
         self
     }
 
@@ -128,14 +140,15 @@ impl Recorder {
                 at_ms,
                 duration_ms,
                 record,
+                model,
                 ..
             } => self.record_chunk(
                 *id,
-                original,
-                translated,
+                (original, translated),
                 *at_ms,
                 *duration_ms,
                 record.as_ref(),
+                model.as_deref(),
             ),
             SubtitleEvent::Revised(revision) => self.record_revision(revision),
             SubtitleEvent::Stopped
@@ -206,11 +219,11 @@ impl Recorder {
     fn record_chunk(
         &self,
         event: u64,
-        original: &str,
-        translated: &str,
+        (original, translated): (&str, &str),
         at_ms: u64,
         duration_ms: u64,
         record: Option<&(String, String)>,
+        model: Option<&str>,
     ) {
         // Checked for every line, like every other history write:
         // turning history off stops the run in progress from saving too.
@@ -226,9 +239,20 @@ impl Recorder {
             st.id = None;
             st.line_ids.clear();
         }
-        let Some(id) = st.id.or_else(|| self.begin(&mut st, &settings, languages)) else {
+        let Some(id) = st
+            .id
+            .or_else(|| self.begin(&mut st, &settings, languages, model))
+        else {
             return;
         };
+        // The model of the translation that came back, not the first of
+        // the configured chain (a fallback may have translated it).
+        if let (false, Some(model)) = (st.has_model, model) {
+            match self.storage.set_record_model(id, model) {
+                Ok(()) => st.has_model = true,
+                Err(e) => tracing::warn!("subtitle history: saving the model failed: {e:#}"),
+            }
+        }
         let end = i64::try_from(at_ms).unwrap_or(i64::MAX);
         let heard = end.saturating_sub(i64::try_from(duration_ms).unwrap_or(i64::MAX));
         let start = if self.concurrent {
@@ -259,13 +283,16 @@ impl Recorder {
         st: &mut State,
         s: &crate::settings::Settings,
         languages: (String, String),
+        model: Option<&str>,
     ) -> Option<i64> {
-        let id = match self.storage.begin_subtitle_record_of(
-            &st.source,
-            &languages.0,
-            &languages.1,
-            self.conversation,
-        ) {
+        let id = match self.storage.begin_record(&crate::storage::RecordStart {
+            kind: self.kind,
+            model,
+            source: &st.source,
+            source_language: &languages.0,
+            target_language: &languages.1,
+            conversation: self.conversation,
+        }) {
             Ok(id) => id,
             Err(e) => {
                 tracing::warn!("subtitle history: creating the record failed: {e:#}");
@@ -274,6 +301,7 @@ impl Recorder {
         };
         st.id = Some(id);
         st.languages = languages;
+        st.has_model = model.is_some();
         if let Err(e) = self
             .storage
             .apply_retention(s.storage.retention_days, s.storage.max_entries)
@@ -513,6 +541,7 @@ mod tests {
             speaker: None,
             language: "ja".into(),
             record: None,
+            model: None,
         }
     }
 
@@ -540,6 +569,37 @@ mod tests {
         let rows = storage.recent(10).unwrap();
         assert_eq!(rows.len(), 1, "exactly one history row");
         storage.subtitle_record(rows[0].id).unwrap().unwrap()
+    }
+
+    #[test]
+    fn the_record_names_the_model_that_translated_its_lines() {
+        let f = fixture();
+        let with_model = |id, original: &str, translated: &str, at, model: Option<&str>| {
+            let mut ev = numbered(id, original, translated, at, 2_000);
+            if let SubtitleEvent::Chunk { model: m, .. } = &mut ev {
+                *m = model.map(str::to_string);
+            }
+            ev
+        };
+        f.recorder.observe(&SubtitleEvent::Started {
+            device: "mic".into(),
+            source: AudioSource::System,
+        });
+        // The first translation failed: no model is known yet.
+        f.recorder
+            .observe(&with_model(0, "Hello.", "", 2_000, None));
+        let id = f.storage.recent(1).unwrap()[0].id;
+        assert_eq!(f.storage.entry(id).unwrap().unwrap().model, None);
+        // The model that answered (a fallback, say) is the one recorded,
+        // and later lines do not change it.
+        f.recorder
+            .observe(&with_model(1, "Bye.", "さようなら。", 4_000, Some("B")));
+        f.recorder
+            .observe(&with_model(2, "Yes.", "はい。", 6_000, Some("C")));
+        assert_eq!(
+            f.storage.entry(id).unwrap().unwrap().model.as_deref(),
+            Some("B")
+        );
     }
 
     #[test]

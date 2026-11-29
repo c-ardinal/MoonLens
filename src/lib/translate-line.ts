@@ -57,6 +57,8 @@ export interface LineTranslation {
   provider: string | null;
   /** Whether this line went through a cloud provider. */
   viaCloud: boolean;
+  /** Display name of the model that translated this line, if known. */
+  model?: string | null;
 }
 
 /** Aggregate result of `translateLines`. */
@@ -72,6 +74,8 @@ export interface LinesResult {
   /** Cloud flag from the first non-bypassed line, matching
    *  `firstProvider`. */
   firstViaCloud: boolean;
+  /** Model of the first non-bypassed line, matching `firstProvider`. */
+  firstModel: string | null;
   /** Number of lines that were actually sent to the translator
    *  (after bypass filtering). Caller can use this for analytics
    *  or to decide whether to record history. */
@@ -218,6 +222,7 @@ export async function translateLines(
   let lineCount = 0;
   let firstProvider: string | null = null;
   let firstViaCloud = false;
+  let firstModel: string | null = null;
   let firstSet = false;
   let firstError: unknown = null;
   const history: Array<readonly [string, string]> = [];
@@ -243,6 +248,7 @@ export async function translateLines(
         if (!firstSet) {
           firstProvider = translation.provider;
           firstViaCloud = translation.viaCloud;
+          firstModel = translation.model ?? null;
           firstSet = true;
         }
       } catch (e) {
@@ -264,6 +270,7 @@ export async function translateLines(
     output: out.join('\n'),
     firstProvider,
     firstViaCloud,
+    firstModel,
     translatedCount: lineCount,
   };
 }
