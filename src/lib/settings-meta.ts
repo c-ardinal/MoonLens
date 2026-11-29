@@ -14,6 +14,7 @@ import { compactGlossary } from './glossary';
 import { LANGUAGES, SOURCE_LANGUAGES } from './lens-overlay';
 import { LOCALES, t } from './i18n';
 import { FONT_FAMILIES } from './window-text';
+import type { SettingValue, Settings } from './ipc';
 
 export type Option = { value: string; label: string };
 
@@ -662,12 +663,12 @@ export function groupOf(sectionId: string): Group | undefined {
 
 /* ------------------------------ value helpers ----------------------------- */
 
-export function getPath(obj: any, path: string): any {
+export function getPath(obj: SettingValue, path: string): SettingValue {
   return path.split('.').reduce((o, k) => (o == null ? undefined : o[k]), obj);
 }
 
 /** Immutable set: returns a copy of `obj` with `path` replaced. */
-export function setPath(obj: any, path: string, value: any): any {
+export function setPath(obj: SettingValue, path: string, value: SettingValue): SettingValue {
   const [head, ...rest] = path.split('.');
   const base = obj ?? {};
   return {
@@ -693,13 +694,13 @@ export function fieldMatches(field: Field, section: Section, query: string): boo
 }
 
 // f32 values come back as 0.10000000149011612: not a change.
-const sameValue = (a: any, b: any) =>
+const sameValue = (a: SettingValue, b: SettingValue) =>
   typeof a === 'number' && typeof b === 'number'
     ? Math.abs(a - b) < 1e-6
     : JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 
 /** Paths whose value differs between two settings objects. */
-export function changedPaths(a: any, b: any): string[] {
+export function changedPaths(a: Settings | null, b: Settings | null): string[] {
   return allFields()
     .map((f) => f.path)
     .filter((p) => !sameValue(getPath(a, p), getPath(b, p)));
@@ -710,7 +711,7 @@ export function changedPaths(a: any, b: any): string[] {
  * 重複に関与する変更済ショートカットは保存済の値を維持、用語集の空行は除去。
  * 復元後の値と新規に重複する変更も同様に除外（保存結果に重複を残さない）。
  */
-export function savable<T>(saved: T, draft: T): T {
+export function savable<T extends Settings>(saved: T, draft: T): T {
   let next = draft;
   for (;;) {
     const held = duplicateHotkeys(next).filter((p) => !sameValue(getPath(next, p), getPath(saved, p)));
@@ -729,7 +730,7 @@ export function savable<T>(saved: T, draft: T): T {
 }
 
 /** 保存対象外のショートカット（重複の解消まで保存済の値を維持する項目）。 */
-export function heldHotkeys(saved: any, draft: any): string[] {
+export function heldHotkeys(saved: Settings, draft: Settings): string[] {
   const next = savable(saved, draft);
   return allFields()
     .filter((f) => (f.kind === 'hotkey' || f.kind === 'trigger') && !sameValue(getPath(next, f.path), getPath(draft, f.path)))
@@ -749,7 +750,7 @@ export function saveDelay(path: string): number {
  * triggers are held to the same rule: one input, one action.
  * Returns the paths involved (empty when all are distinct).
  */
-export function duplicateHotkeys(settings: any): string[] {
+export function duplicateHotkeys(settings: Settings): string[] {
   const seen = new Map<string, string[]>();
   for (const f of allFields()) {
     if (f.kind !== 'hotkey' && f.kind !== 'trigger') continue;
@@ -770,7 +771,7 @@ export function duplicateHotkeys(settings: any): string[] {
 }
 
 /** The schema's default for a field (from the section's `default` block). */
-export function schemaDefault(schema: any, path: string): any {
+export function schemaDefault(schema: Settings | null, path: string): SettingValue {
   const [head, ...rest] = path.split('.');
   const section = schema?.properties?.[head];
   return rest.length ? getPath(section?.default, rest.join('.')) : section?.default;

@@ -95,6 +95,11 @@ jobs:
           node --test scripts/i18n-lint.test.mjs
           npm run lint:i18n
 
+      # Static analysis (CLAUDE.md): ESLint recommended rules for TS / Svelte /
+      # scripts; any finding fails the job.
+      - name: ESLint
+        run: npm run lint
+
       - name: Typecheck (svelte-check)
         run: npm run check
 

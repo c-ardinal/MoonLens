@@ -35,7 +35,7 @@
   for (const e of document.querySelectorAll('body *')) {
     if (e.closest('svg') && e.tagName.toLowerCase() !== 'svg') continue;
     if (!visible(e) || e.closest('[data-overflow-exempt]')) continue;
-    const s = getComputedStyle(e), b = e.getBoundingClientRect();
+    const s = getComputedStyle(e);
 
     // 規則 1：横スクロールの発生（スクロール領域の内容幅が表示幅を超過）
     if (/auto|scroll/.test(s.overflowX) && e.scrollWidth > e.clientWidth + TOL) add('h-scroll', e, '内容幅 − 表示幅', e.scrollWidth - e.clientWidth);

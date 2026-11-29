@@ -3,7 +3,7 @@ import { breakLines, flowLayout, tokenize } from './flow-layout';
 
 // Monospace stand-in: CJK = 1 em, everything else = 0.5 em.
 const measure = (t: string) =>
-  Array.from(t).reduce((w, c) => w + (/[　-鿿＀-￯]/.test(c) ? 1 : 0.5), 0);
+  Array.from(t).reduce((w, c) => w + (/[\u3000-鿿＀-￯]/.test(c) ? 1 : 0.5), 0);
 
 const rows = (n: number, pitch = 28, h = 20, left = 0, width = 400) =>
   Array.from({ length: n }, (_, i) => ({ left, top: i * pitch, width, height: h }));

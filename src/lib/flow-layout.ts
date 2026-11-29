@@ -79,7 +79,7 @@ const FILL_MAX_LINE_HEIGHT = 2.5;
 
 const isSpace = (s: string) => /^\s+$/.test(s);
 const isCjk = (c: string) =>
-  /[　-ヿ㐀-䶿一-鿿豈-﫿＀-￯가-힯]/.test(c);
+  /[\u3000-ヿ㐀-䶿一-鿿豈-﫿＀-￯가-힯]/.test(c);
 
 /**
  * Break opportunities: words for spaced scripts, single characters for
@@ -93,7 +93,7 @@ export function tokenize(text: string): string[] {
     const seg = new Seg('ja', { granularity: 'word' });
     for (const s of seg.segment(text)) raw.push(s.segment);
   } else {
-    for (const m of text.matchAll(/\s+|[A-Za-z0-9À-ɏ'’\-]+|./gsu)) raw.push(m[0]);
+    for (const m of text.matchAll(/\s+|[A-Za-z0-9À-ɏ'’-]+|./gsu)) raw.push(m[0]);
   }
   // Split long CJK words so they can wrap like running text would.
   const split: string[] = [];
