@@ -389,12 +389,13 @@
         onkeydown={onKeyDown}
       ></textarea>
       {#if showOverlay}
-        <!-- 原文の語句対応：入力欄と同一配置の表示層（クリックで該当位置から編集） -->
+        <!-- 原文の語句対応：入力欄と同一配置の表示層（クリックで該当位置から編集）。寸法は入力欄へ追従するため格子監査の対象外 -->
         <div
           bind:this={overlayEl}
           class="src-overlay p-3 text-sm leading-relaxed"
           style:padding-right="calc(0.75rem + {scrollbarWidth}px)"
           aria-hidden="true"
+          data-grid-exempt
           onclick={editAt}
           onwheel={(e) => inputEl && (inputEl.scrollTop += e.deltaY)}
         >

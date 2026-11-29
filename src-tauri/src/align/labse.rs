@@ -34,7 +34,11 @@ impl Labse {
         let vocab = WordPiece::from_vocab(&vocab)?;
         let rel = format!("align/{}", model::ENCODER.file);
         let session = runtime::cpu_session(models_dir, &rel, THREADS)?;
-        let inputs = session.inputs().iter().map(|i| i.name().to_string()).collect();
+        let inputs = session
+            .inputs()
+            .iter()
+            .map(|i| i.name().to_string())
+            .collect();
         Ok(Self {
             session: Mutex::new(session),
             vocab,
@@ -120,15 +124,23 @@ mod tests {
         );
         assert_eq!(
             ids("She didn't know—where «to» put it… 1,234 €"),
-            [20677, 24050, 112, 189, 16989, 2971, 17425, 211, 14986, 226, 18316, 15096, 2989, 122, 117, 49205, 3030]
+            [
+                20677, 24050, 112, 189, 16989, 2971, 17425, 211, 14986, 226, 18316, 15096, 2989,
+                122, 117, 49205, 3030
+            ]
         );
-        let (a, b) = ("I study English every day.", "私は毎日英語を勉強しています。");
+        let (a, b) = (
+            "I study English every day.",
+            "私は毎日英語を勉強しています。",
+        );
         let started = std::time::Instant::now();
         let links = m.align(a, b).expect("align");
         eprintln!("aligned in {:?}", started.elapsed());
         for l in &links {
             eprintln!("{} ↔ {}", &a[l.a.clone()], &b[l.b.clone()]);
         }
-        assert!(links.iter().any(|l| &a[l.a.clone()] == "study" && b[l.b.clone()].contains('勉')));
+        assert!(links
+            .iter()
+            .any(|l| &a[l.a.clone()] == "study" && b[l.b.clone()].contains('勉')));
     }
 }

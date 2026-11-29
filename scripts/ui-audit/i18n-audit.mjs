@@ -37,7 +37,7 @@ const MEASURE = ([keys, lang]) => {
   const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
   for (let n = walker.nextNode(); n; n = walker.nextNode()) {
     const el = n.parentElement;
-    if (!el || el.closest('script, style')) continue;
+    if (!el || el.closest('script, style, [data-user-text]')) continue;
     const v = leak(n.nodeValue);
     if (v) out.push({ rule: v[0], where: where(el), detail: v[1], value: 0 });
   }

@@ -1163,9 +1163,8 @@ pub async fn delete_align_model(app: AppHandle) -> Result<(), String> {
 pub async fn align_texts(source: String, target: String) -> Result<Option<Vec<[u32; 4]>>, String> {
     let dir = models_dir()?;
     tokio::task::spawn_blocking(move || {
-        crate::align::align(&dir, &source, &target).map(|links| {
-            links.map(|l| crate::align::utf16_ranges(&source, &l, &target))
-        })
+        crate::align::align(&dir, &source, &target)
+            .map(|links| links.map(|l| crate::align::utf16_ranges(&source, &l, &target)))
     })
     .await
     .map_err(|e| e.to_string())?

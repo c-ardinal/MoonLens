@@ -134,7 +134,9 @@ pub fn words(text: &str) -> Vec<(usize, usize)> {
 }
 
 fn is_control(c: char) -> bool {
-    c == '\0' || c == '\u{fffd}' || (c.is_control() && !matches!(c, '\t' | '\n' | '\r'))
+    c == '\0'
+        || c == '\u{fffd}'
+        || (c.is_control() && !matches!(c, '\t' | '\n' | '\r'))
         || matches!(c, '\u{200b}'..='\u{200f}' | '\u{2060}'..='\u{2064}' | '\u{feff}')
 }
 
@@ -175,8 +177,8 @@ mod tests {
 
     fn wp() -> WordPiece {
         let vocab = [
-            "[PAD]", "[UNK]", "[CLS]", "[SEP]", "I", "study", "Eng", "##lish", "every", "day",
-            ".", "勉", "強", "して", "##い", "##ます", "。", "un", "##aff", "##able",
+            "[PAD]", "[UNK]", "[CLS]", "[SEP]", "I", "study", "Eng", "##lish", "every", "day", ".",
+            "勉", "強", "して", "##い", "##ます", "。", "un", "##aff", "##able",
         ];
         WordPiece::from_vocab(&vocab.join("\n")).unwrap()
     }

@@ -35,8 +35,12 @@
 </script>
 
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+<!-- 語句の span は利用者の文字列の分割（UI 部品ではない）：画面監査の対象外 -->
 <span
   class="aligned"
+  data-user-text
+  data-grid-exempt
+  data-overflow-exempt
   onpointerenter={() => alignment?.load()}
   onpointerover={over}
   onpointerleave={() => alignment?.hover(side, null)}
