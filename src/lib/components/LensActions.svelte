@@ -25,13 +25,13 @@
     X
   } from 'lucide-svelte';
   import { LANGUAGES, languageLabel } from '$lib/lens-overlay';
-  import { fitCount } from '$lib/lens-bar';
+  import { planBar, type BarPlan } from '$lib/lens-bar';
   import { FIT_TO_SUBTITLES_ENABLED } from '$lib/lens-fit';
   import type { LensReadMode } from '$lib/ipc';
 
   /**
-   * ウィンドウ翻訳のタイトルバー。左端：ウィンドウ追加・見出し（lead）、右端：最大化・閉じる（常時表示）。
-   * 中間の操作項目は幅へ収納可能な数のみ表示し、残余は縦メニューへ収納。
+   * ウィンドウ翻訳のタイトルバー。左寄せ：操作、中央：見出し（lead）、右寄せ：設定・最大化・閉じる。
+   * 各側は分類単位で整列し、分類の境界へ区切り線。幅の不足時は保持順位の低い項目から縦メニューへ収納。
    * 配色は親要素の CSS 変数（--la-hover・--la-pressed・--la-bg）で指定。
    */
   let {
@@ -92,7 +92,7 @@
     fit?: 'idle' | 'observing' | 'fitted';
     /** 縦メニューの表示中（表示中はウィンドウ本体でのマウス操作の受付が必要）。 */
     menuOpen?: boolean;
-    /** 見出し（ウィンドウ追加ボタンの右隣）。 */
+    /** 見出し（タイトルバー中央）。 */
     lead?: Snippet;
     oncontinuous: () => void;
     onrefresh: () => void;
@@ -123,144 +123,216 @@
     run: () => void;
   }
 
-  /** 操作項目（表示順 = 収納の優先順：後方から縦メニューへ収納）。 */
-  const actions = $derived<(Action | 'language')[]>([
-    {
-      key: 'continuous',
-      icon: Radio,
-      label: t('common:continuous'),
-      title: continuous
-        ? t('lens-actions:continuous_on_retranslates_when_the_screen')
-        : t('lens-actions:continuous_off_click_to_follow_screen'),
-      pressed: continuous,
-      run: oncontinuous
-    },
-    {
-      key: 'operate',
-      icon: operate ? MousePointerClick : MousePointerBan,
-      label: operate ? t('lens-actions:interact_mode') : t('lens-actions:click_through_mode'),
-      title:
-        (operate
-          ? t('lens-actions:interact_mode_select_and_copy_translations')
-          : t('lens-actions:click_through_mode_clicks_pass_to_what')) +
-        (operateKey ? ` (${operateKey})` : ''),
-      pressed: operate,
-      run: onoperate
-    },
-    {
-      key: 'attach',
-      icon: Magnet,
-      label: t('common:attach'),
-      title: attachedTo
-        ? t('lens-actions:attached_name_follows_moves_and_resizes', { name: attachedTo })
-        : t('lens-actions:attach_follow_another_apps_window'),
-      pressed: !!attachedTo || attachOpen,
-      run: onattach
-    },
-    {
-      key: 'refresh',
-      icon: RefreshCw,
-      label: t('lens-actions:recapture'),
-      title: t('lens-actions:recapture'),
-      disabled: busy,
-      spin: busy,
-      run: onrefresh
-    },
-    {
-      key: 'original',
-      icon: showOriginal ? Eye : EyeOff,
-      label: showOriginal ? t('common:show_translation') : t('common:show_source'),
-      title: t('lens-actions:toggle_source_translation'),
-      pressed: showOriginal,
-      disabled: !hasText,
-      run: onoriginal
-    },
-    'language',
-    {
-      key: 'readmode',
-      icon: readMode === 'ui' ? AppWindow : Captions,
-      label: readMode === 'ui' ? t('lens-actions:read_mode_ui') : t('lens-actions:read_mode_subtitles'),
-      title:
-        readMode === 'ui'
-          ? t('lens-actions:read_mode_ui_translates_each_read_on')
-          : t('lens-actions:read_mode_subtitles_translates_once_the_text'),
-      run: () => onreadmode?.(readMode === 'ui' ? 'subtitle' : 'ui')
-    },
-    {
-      key: 'speak',
-      icon: speak ? Volume2 : VolumeX,
-      label: t('speech:read_aloud'),
-      title: speak ? t('speech:read_aloud_on_window') : t('speech:read_aloud_off_window'),
-      pressed: speak,
-      run: () => onspeak?.()
-    },
-    {
-      key: 'copy',
-      icon: ClipboardCopy,
-      label: t('common:copy'),
-      title: t('lens-actions:copy_ctrl_c'),
-      disabled: !hasText,
-      run: oncopy
-    },
-    {
-      key: 'text',
-      icon: TextSelect,
-      label: t('lens-actions:show_text'),
-      title: t('lens-actions:show_text'),
-      pressed: showText,
-      run: ontext
-    },
-    // 字幕領域へ整形：無効化中は項目自体を非表示（FIT_TO_SUBTITLES_ENABLED）
-    ...(!FIT_TO_SUBTITLES_ENABLED ? [] : [{
-      key: 'fit',
-      icon: ScanText,
-      label: fit === 'observing' ? t('lens-actions:stop_observing_action') : fit === 'fitted' ? t('lens-actions:restore_before_reflow') : t('lens-actions:fit_to_subtitles'),
-      title:
-        fit === 'observing'
-          ? t('lens-actions:observing_the_subtitle_area_click_to_stop')
-          : fit === 'fitted'
-            ? t('lens-actions:restore_the_position_and_size_from_before')
-            : t('lens-actions:fit_to_subtitles_observes_where_text_appears'),
-      pressed: fit === 'observing',
-      run: onfit
-    } satisfies Action]),
-    {
-      key: 'explain',
-      icon: Languages,
-      label: t('lens-actions:explain'),
-      title: t('lens-actions:explain'),
-      disabled: !hasText,
-      run: onexplain
-    }
+  /**
+   * タイトルバーの項目（表示順）。side 0：左側（操作）、1：右側（設定・ウィンドウ操作）。
+   * group：分類（境界へ区切り線）。keep：保持順位（小さい順に縦メニューへ収納）。
+   */
+  interface Slot {
+    side: 0 | 1;
+    group: number;
+    keep: number;
+    item: Action | 'language' | 'more';
+  }
+
+  const add = $derived<Action>({
+    key: 'add',
+    icon: Plus,
+    label: t('lens-actions:add_window_same_size_placed_alongside'),
+    title: t('lens-actions:add_window_same_size_placed_alongside'),
+    run: onadd
+  });
+  const refresh = $derived<Action>({
+    key: 'refresh',
+    icon: RefreshCw,
+    label: t('lens-actions:recapture'),
+    title: t('lens-actions:recapture'),
+    disabled: busy,
+    spin: busy,
+    run: onrefresh
+  });
+  const copy = $derived<Action>({
+    key: 'copy',
+    icon: ClipboardCopy,
+    label: t('common:copy'),
+    title: t('lens-actions:copy_ctrl_c'),
+    disabled: !hasText,
+    run: oncopy
+  });
+  const explainAction = $derived<Action>({
+    key: 'explain',
+    icon: Languages,
+    label: t('lens-actions:explain'),
+    title: t('lens-actions:explain'),
+    disabled: !hasText,
+    run: onexplain
+  });
+  // 字幕領域へ整形：無効化中は項目自体を非表示（FIT_TO_SUBTITLES_ENABLED）
+  const fitAction = $derived<Action>({
+    key: 'fit',
+    icon: ScanText,
+    label: fit === 'observing' ? t('lens-actions:stop_observing_action') : fit === 'fitted' ? t('lens-actions:restore_before_reflow') : t('lens-actions:fit_to_subtitles'),
+    title:
+      fit === 'observing'
+        ? t('lens-actions:observing_the_subtitle_area_click_to_stop')
+        : fit === 'fitted'
+          ? t('lens-actions:restore_the_position_and_size_from_before')
+          : t('lens-actions:fit_to_subtitles_observes_where_text_appears'),
+    pressed: fit === 'observing',
+    run: onfit
+  });
+  const continuousAction = $derived<Action>({
+    key: 'continuous',
+    icon: Radio,
+    label: t('common:continuous'),
+    title: continuous
+      ? t('lens-actions:continuous_on_retranslates_when_the_screen')
+      : t('lens-actions:continuous_off_click_to_follow_screen'),
+    pressed: continuous,
+    run: oncontinuous
+  });
+  const readModeAction = $derived<Action>({
+    key: 'readmode',
+    icon: readMode === 'ui' ? AppWindow : Captions,
+    label: readMode === 'ui' ? t('lens-actions:read_mode_ui') : t('lens-actions:read_mode_subtitles'),
+    title:
+      readMode === 'ui'
+        ? t('lens-actions:read_mode_ui_translates_each_read_on')
+        : t('lens-actions:read_mode_subtitles_translates_once_the_text'),
+    run: () => onreadmode?.(readMode === 'ui' ? 'subtitle' : 'ui')
+  });
+  const originalAction = $derived<Action>({
+    key: 'original',
+    icon: showOriginal ? Eye : EyeOff,
+    label: showOriginal ? t('common:show_translation') : t('common:show_source'),
+    title: t('lens-actions:toggle_source_translation'),
+    pressed: showOriginal,
+    disabled: !hasText,
+    run: onoriginal
+  });
+  const textAction = $derived<Action>({
+    key: 'text',
+    icon: TextSelect,
+    label: t('lens-actions:show_text'),
+    title: t('lens-actions:show_text'),
+    pressed: showText,
+    run: ontext
+  });
+  const speakAction = $derived<Action>({
+    key: 'speak',
+    icon: speak ? Volume2 : VolumeX,
+    label: t('speech:read_aloud'),
+    title: speak ? t('speech:read_aloud_on_window') : t('speech:read_aloud_off_window'),
+    pressed: speak,
+    run: () => onspeak?.()
+  });
+  const operateAction = $derived<Action>({
+    key: 'operate',
+    icon: operate ? MousePointerClick : MousePointerBan,
+    label: operate ? t('lens-actions:interact_mode') : t('lens-actions:click_through_mode'),
+    title:
+      (operate
+        ? t('lens-actions:interact_mode_select_and_copy_translations')
+        : t('lens-actions:click_through_mode_clicks_pass_to_what')) +
+      (operateKey ? ` (${operateKey})` : ''),
+    pressed: operate,
+    run: onoperate
+  });
+  const attachAction = $derived<Action>({
+    key: 'attach',
+    icon: Magnet,
+    label: t('common:attach'),
+    title: attachedTo
+      ? t('lens-actions:attached_name_follows_moves_and_resizes', { name: attachedTo })
+      : t('lens-actions:attach_follow_another_apps_window'),
+    pressed: !!attachedTo || attachOpen,
+    run: onattach
+  });
+  const maximizeAction = $derived<Action>({
+    key: 'maximize',
+    icon: maximized ? Minimize2 : Maximize2,
+    label: maximized ? t('lens-actions:restore_size') : t('lens-actions:maximize_full_screen_translation'),
+    title: maximized ? t('lens-actions:restore_size') : t('lens-actions:maximize_full_screen_translation'),
+    run: onmaximize
+  });
+  const closeAction = $derived<Action>({
+    key: 'close',
+    icon: X,
+    label: t('lens-actions:close_esc'),
+    title: t('lens-actions:close_esc'),
+    run: onclose
+  });
+
+  const ALWAYS = Number.POSITIVE_INFINITY;
+  /**
+   * 左側：ウィンドウ追加 | 読取・訳文の操作。右側：読取設定 | 表示設定 | ウィンドウの挙動 | 最大化・閉じる。
+   * 保持順位は従来の収納順（連続翻訳・操作モード・吸着を最優先）を踏襲。
+   */
+  const slots = $derived<Slot[]>([
+    { side: 0, group: 0, keep: ALWAYS, item: add },
+    ...(FIT_TO_SUBTITLES_ENABLED ? [{ side: 0, group: 0, keep: 2, item: fitAction } satisfies Slot] : []),
+    { side: 0, group: 1, keep: 9, item: refresh },
+    { side: 0, group: 1, keep: 3, item: copy },
+    { side: 0, group: 1, keep: 1, item: explainAction },
+    { side: 1, group: 2, keep: 12, item: continuousAction },
+    { side: 1, group: 2, keep: 5, item: readModeAction },
+    { side: 1, group: 2, keep: 6, item: 'language' },
+    { side: 1, group: 3, keep: 8, item: originalAction },
+    { side: 1, group: 3, keep: 2.5, item: textAction },
+    { side: 1, group: 3, keep: 4, item: speakAction },
+    { side: 1, group: 4, keep: 11, item: operateAction },
+    { side: 1, group: 4, keep: 10, item: attachAction },
+    { side: 1, group: 4, keep: ALWAYS, item: 'more' },
+    { side: 1, group: 5, keep: ALWAYS, item: maximizeAction },
+    { side: 1, group: 5, keep: ALWAYS, item: closeAction }
   ]);
+  const slotKey = (s: Slot) => (typeof s.item === 'string' ? s.item : s.item.key);
 
-  /** 項目間隔・縦メニューボタンの占有幅（px、CSS の .fit の gap・.tb の寸法・.bar の gap と同値）。 */
-  const GAP = 0;
-  const MORE = 24 + 4;
+  /** 区切り線の占有幅（px、CSS の .sep の幅・左右余白と同値）。 */
+  const SEP = 1 + 4 * 2;
+  /** 見出し欄の最小幅（ドラッグ領域の確保、CSS の .mid の min-width と同値）。 */
+  const MID = 16;
 
-  let fitEl: HTMLDivElement;
-  /** バーへ表示する項目数（先頭から）。 */
-  let shown = $state(Number.MAX_SAFE_INTEGER);
-  const overflow = $derived(shown < actions.length);
+  let rootEl: HTMLDivElement;
+  let plan = $state<BarPlan>({ visible: [], sepBefore: [] });
+  const shownAt = (i: number) => plan.visible[i] ?? !(slots[i]?.item === 'more');
+  /** 縦メニューへ収納中の項目（表示順）と、直前の区切り線の有無。 */
+  const hiddenItems = $derived.by(() => {
+    const out: { slot: Slot; sep: boolean }[] = [];
+    let group: number | null = null;
+    slots.forEach((s, i) => {
+      if (s.item === 'more' || shownAt(i)) return;
+      out.push({ slot: s, sep: group !== null && group !== s.group });
+      group = s.group;
+    });
+    return out;
+  });
+  const overflow = $derived(hiddenItems.length > 0);
 
   function measure() {
-    if (!fitEl) return;
-    const widths = [...fitEl.querySelectorAll<HTMLElement>(':scope > [data-item]')].map(
-      (el) => el.offsetWidth
+    if (!rootEl) return;
+    const widths = [...rootEl.querySelectorAll<HTMLElement>('[data-slot]')].map((el) => el.offsetWidth);
+    if (widths.length !== slots.length) return;
+    const next = planBar(
+      slots.map((s, i) => ({ width: widths[i], side: s.side, group: s.group, keep: s.keep, more: s.item === 'more' })),
+      rootEl.clientWidth - MID,
+      SEP
     );
-    // 縦メニューボタンの表示中は、その占有幅も収納可能な幅へ算入（表示有無による振動の防止）
-    const available = fitEl.clientWidth + (overflow ? MORE : 0);
-    shown = fitCount(widths, GAP, available, MORE);
+    if (
+      next.visible.some((v, i) => v !== plan.visible[i]) ||
+      next.sepBefore.some((v, i) => v !== plan.sepBefore[i]) ||
+      next.visible.length !== plan.visible.length
+    )
+      plan = next;
   }
 
   onMount(() => {
     const ro = new ResizeObserver(measure);
-    ro.observe(fitEl);
+    ro.observe(rootEl);
     return () => ro.disconnect();
   });
   // 項目の幅が変化する更新（言語名など）の後に再計測
   $effect(() => {
-    void actions;
+    void slots;
     void targetLanguage;
     measure();
   });
@@ -302,55 +374,62 @@
   </label>
 {/snippet}
 
-<button class="tb" onclick={onadd} title={t('lens-actions:add_window_same_size_placed_alongside')}>
-  <Plus class="h-4 w-4" />
-</button>
-{@render lead?.()}
+{#snippet slot(s: Slot, i: number)}
+  {#if plan.sepBefore[i]}<span class="sep" aria-hidden="true"></span>{/if}
+  {#if s.item === 'language'}
+    <span class="item" class:off={!shownAt(i)} data-slot>{@render language(false)}</span>
+  {:else if s.item === 'more'}
+    <button
+      class="tb more"
+      class:off={!shownAt(i)}
+      data-slot
+      aria-haspopup="menu"
+      aria-expanded={menuOpen}
+      aria-pressed={menuOpen}
+      onclick={() => (menuOpen = !menuOpen)}
+      title={t('lens-actions:more_actions')}
+    >
+      <EllipsisVertical class="h-4 w-4" />
+    </button>
+  {:else}
+    {@const a = s.item}
+    <button
+      class="tb"
+      class:off={!shownAt(i)}
+      data-slot
+      data-action={a.key}
+      aria-pressed={a.pressed}
+      disabled={a.disabled}
+      onclick={() => run(a, false)}
+      title={a.title}
+    >
+      <a.icon class="h-4 w-4 {a.spin ? 'animate-spin' : ''}" />
+    </button>
+  {/if}
+{/snippet}
 
-<div class="fit" bind:this={fitEl} role="group" aria-label={t('lens-actions:window_translation_controls')} data-tauri-drag-region>
-  {#each actions as a, i (a === 'language' ? a : a.key)}
-    {#if a === 'language'}
-      <span class="item" class:off={i >= shown} data-item>{@render language(false)}</span>
-    {:else}
-      <button
-        class="tb"
-        class:off={i >= shown}
-        data-item
-        data-action={a.key}
-        aria-pressed={a.pressed}
-        disabled={a.disabled}
-        onclick={() => run(a, false)}
-        title={a.title}
-      >
-        <a.icon class="h-4 w-4 {a.spin ? 'animate-spin' : ''}" />
-      </button>
-    {/if}
-  {/each}
+<div class="la" bind:this={rootEl} role="group" aria-label={t('lens-actions:window_translation_controls')} data-tauri-drag-region>
+  <div class="side left" data-tauri-drag-region>
+    {#each slots as s, i (slotKey(s))}
+      {#if s.side === 0}{@render slot(s, i)}{/if}
+    {/each}
+  </div>
+  <div class="mid" data-tauri-drag-region>{@render lead?.()}</div>
+  <div class="side right" data-tauri-drag-region>
+    {#each slots as s, i (slotKey(s))}
+      {#if s.side === 1}{@render slot(s, i)}{/if}
+    {/each}
+  </div>
 </div>
-
-{#if overflow}
-  <button
-    class="tb more"
-    aria-haspopup="menu"
-    aria-expanded={menuOpen}
-    aria-pressed={menuOpen}
-    onclick={() => (menuOpen = !menuOpen)}
-    title={t('lens-actions:more_actions')}
-  >
-    <EllipsisVertical class="h-4 w-4" />
-  </button>
-{/if}
-<button class="tb" onclick={onmaximize} title={maximized ? t('lens-actions:restore_size') : t('lens-actions:maximize_full_screen_translation')}>
-  {#if maximized}<Minimize2 class="h-4 w-4" />{:else}<Maximize2 class="h-4 w-4" />{/if}
-</button>
-<button class="tb" onclick={onclose} title={t('lens-actions:close_esc')}><X class="h-4 w-4" /></button>
 
 {#if menuOpen && overflow}
   <div class="menu" role="menu" aria-label={t('lens-actions:more_actions')}>
-    {#each actions.slice(shown) as a (a === 'language' ? a : a.key)}
-      {#if a === 'language'}
+    {#each hiddenItems as { slot: s, sep } (slotKey(s))}
+      {#if sep}<span class="msep" role="separator"></span>{/if}
+      {#if s.item === 'language'}
         {@render language(true)}
-      {:else}
+      {:else if s.item !== 'more'}
+        {@const a = s.item}
         <button
           class="mi"
           data-action={a.key}
@@ -368,16 +447,45 @@
 {/if}
 
 <style>
-  /* 収納可能な項目の表示域。余白はウィンドウのドラッグ領域。 */
-  .fit {
-    position: relative;
+  /* 左側・見出し・右側の 3 列。左右の列は同幅を優先し、見出しを中央へ配置
+     （片側の項目が多い場合は見出しを残余幅の中央へ配置）。余白はウィンドウのドラッグ領域。 */
+  .la {
     flex: 1 1 0;
     min-width: 0;
     align-self: stretch;
+    display: grid;
+    grid-template-columns: 1fr minmax(0, auto) 1fr;
+    align-items: center;
+  }
+  .side {
+    position: relative;
+    align-self: stretch;
     display: flex;
     align-items: center;
+  }
+  .side.right {
     justify-content: flex-end;
+  }
+  .mid {
+    min-width: 16px;
     overflow: hidden;
+    display: flex;
+    justify-content: center;
+    padding: 0 4px;
+  }
+  /* 分類の境界 */
+  .sep {
+    flex: none;
+    width: 1px;
+    height: 16px;
+    margin: 0 4px;
+    background: rgba(255, 255, 255, 0.18);
+  }
+  .msep {
+    flex: none;
+    height: 1px;
+    margin: 4px;
+    background: rgba(255, 255, 255, 0.14);
   }
   .item {
     flex: none;

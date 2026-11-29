@@ -152,15 +152,8 @@ function saysOnly(text: string, key: string): boolean {
   return key !== '' && said !== '' && said.length % key.length === 0 && said === key.repeat(said.length / key.length);
 }
 
-/** タイトルバーの状態表記。音声待機中は入力状態を表示。 */
-export function statusLabel(view: SubtitleView, input: InputState = 'none'): string {
-  if (!view.running) return view.error ? t('subtitle:stopped_error') : t('common:stopped');
-  if (view.phase === 'recognizing') return t('subtitle:listening');
-  if (view.phase === 'translating') return t('common:translating');
-  if (view.phase === 'revising') return t('subtitle:correcting');
-  if (input === 'ok') return t('subtitle:audio_detected');
-  return input === 'low' ? t('subtitle:below_threshold') : t('subtitle:no_input');
-}
+/** 処理中（認識・翻訳・補正）。音声待機中・停止中は false。 */
+export const isBusy = (view: SubtitleView): boolean => view.running && view.phase !== 'waiting';
 
 /** 会話（対面・ビデオ通話）の音源。 */
 export const isConversation = (source: AudioSource): boolean =>
