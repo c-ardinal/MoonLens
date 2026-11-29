@@ -1,9 +1,20 @@
 <script lang="ts">
-  import { t, textEm } from '$lib/i18n';
+  import { t } from '$lib/i18n';
   import { onDestroy, onMount, tick } from 'svelte';
   import { type UnlistenFn } from '@tauri-apps/api/event';
   import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
-  import { AppWindow, ArrowLeftRight, Check, ChevronDown, Eraser, Eye, EyeOff, Magnet, Mic, Monitor, MousePointerBan, MousePointerClick, Plus, RotateCw, Video, Volume2, VolumeX, X } from 'lucide-svelte';
+  import { AppWindow, ArrowLeftRight, Check, ClipboardCopy, Eraser, Mic, Monitor, RotateCw, Video } from 'lucide-svelte';
+  import WindowTitleBar from '$lib/components/WindowTitleBar.svelte';
+  import {
+    addItem,
+    attachItem,
+    languageItem,
+    operateItem,
+    originalItem,
+    speakItem,
+    windowItems,
+    type BarItem
+  } from '$lib/title-bar-items';
   import { displayAccelerator } from '$lib/hotkey';
   import {
     blockSubtitlePhrase,
@@ -31,7 +42,7 @@
     SUBTITLE_DOCKS,
     SourceLinker
   } from '$lib/subtitle-attach';
-  import { LANGUAGES, languageLabel, SOURCE_LANGUAGES } from '$lib/lens-overlay';
+  import { SOURCE_LANGUAGES } from '$lib/lens-overlay';
   import {
     clear,
     conversationPair,
@@ -103,7 +114,6 @@
   let switching = $state<AudioSource | null>(null);
   let menuError = $state<string | null>(null);
   let menu = $state<HTMLElement>();
-  let sourceButton = $state<HTMLElement>();
   const options = $derived(sourceOptions(apps, view));
   const source = $derived(sourceLabel(view));
 
@@ -136,7 +146,7 @@
   let operate = $state(false);
   let operateKey = $state('');
   $effect(() => {
-    const interactive = menuOpen || attachOpen || !!candidate || !view.running;
+    const interactive = menuOpen || barMenuOpen || attachOpen || !!candidate || !view.running;
     setSubtitleMouse(operate, interactive).catch(() => {});
   });
   function setOperate(on: boolean) {
@@ -263,6 +273,118 @@
     schedule();
   });
 
+  /** タイトルバーの縦メニューの表示中（本体へ重なるため本体もマウスを受付）。 */
+  let barMenuOpen = $state(false);
+  /** 最大化中（寸法変更のつまみは非表示）。 */
+  let maximized = $state(false);
+  function toggleMaximize() {
+    getCurrentWebviewWindow().toggleMaximize().catch(() => {});
+  }
+
+  /** 表示中の字幕（訳文、未翻訳は原文）をコピー。 */
+  function copy() {
+    const text = view.lines.map((l) => l.translated || l.original).join('\n');
+    if (text) navigator.clipboard.writeText(text).catch(() => {});
+  }
+
+  const sourceIcon = $derived(
+    view.source.kind === 'system'
+      ? Monitor
+      : view.source.kind === 'microphone'
+        ? Mic
+        : view.source.kind === 'call'
+          ? Video
+          : AppWindow
+  );
+
+  /**
+   * タイトルバー（共通部品 WindowTitleBar の項目定義）。
+   * 左側：ウィンドウ追加 | コピー・消去。右側：音源・言語 | 原文・読上 | 操作透過・吸着 | 縦メニュー | 最大化・閉じる。
+   */
+  const items = $derived<BarItem[]>([
+    addItem(t('subtitle:add_audio_translation_window'), addWindow),
+    {
+      kind: 'button',
+      key: 'copy',
+      side: 0,
+      group: 1,
+      keep: 3,
+      icon: ClipboardCopy,
+      label: t('common:copy'),
+      title: t('subtitle:copy_subtitles'),
+      disabled: view.lines.length === 0,
+      run: copy
+    },
+    {
+      kind: 'button',
+      key: 'clear',
+      side: 0,
+      group: 1,
+      keep: 9,
+      icon: Eraser,
+      label: t('subtitle:clear_subtitles'),
+      title: t('subtitle:clear_subtitles_history_is_kept'),
+      disabled: view.lines.length === 0,
+      run: () => (view = clear(view))
+    },
+    {
+      kind: 'button',
+      key: 'source',
+      side: 1,
+      group: 2,
+      keep: 12,
+      icon: sourceIcon,
+      label: t('subtitle:audio_source'),
+      text: source,
+      popup: true,
+      pressed: menuOpen,
+      title:
+        t('subtitle:audio_source_source', { source }) +
+        (view.device ? `\n${t('subtitle:audio_source_device', { device: view.device })}` : ''),
+      run: toggleMenu
+    },
+    languageItem(
+      'language',
+      conversation ? t('subtitle:your_language') : t('common:target_language'),
+      targetLanguage,
+      chooseTarget,
+      { side: 1, group: 2, keep: 6 }
+    ),
+    ...(conversation
+      ? [
+          languageItem(
+            'partner',
+            t('subtitle:partner_language'),
+            pair.partner,
+            choosePartner,
+            { side: 1, group: 2, keep: 7 },
+            partnerOptions.map((o) => ({ value: o.code, label: t(o.label) })),
+            ArrowLeftRight
+          )
+        ]
+      : []),
+    originalItem(showOriginal, () => (showOriginal = !showOriginal), { side: 1, group: 3, keep: 8 }),
+    speakItem(
+      speakOn && speakable,
+      !speakable
+        ? t('speech:unavailable_for_whole_pc')
+        : speakOn
+          ? t('speech:read_aloud_on_subtitle')
+          : t('speech:read_aloud_off_subtitle'),
+      toggleSpeak,
+      { side: 1, group: 3, keep: 4 },
+      !speakable
+    ),
+    operateItem(operate, operateKey, () => setOperate(!operate), { side: 1, group: 4, keep: 11 }),
+    attachItem(
+      attachment.target ? targetName(attachment.target) : '',
+      attachOpen,
+      toggleAttach,
+      { side: 1, group: 4, keep: 10 }
+    ),
+    ...windowItems(maximized, toggleMaximize, close, 4)
+  ]);
+
   function close() {
     closeSubtitleWindow().catch(() => {});
   }
@@ -294,7 +416,7 @@
 
   function closeMenu() {
     menuOpen = false;
-    sourceButton?.focus();
+    document.querySelector<HTMLElement>('[data-action="source"]')?.focus();
   }
 
   /** 画面切替の案内（対面会話と字幕表示の間の変更時、一定時間のみ表示）。 */
@@ -375,6 +497,7 @@
       if (e.key !== 'Escape') return;
       if (attachOpen) attachOpen = false;
       else if (menuOpen) closeMenu();
+      else if (barMenuOpen) barMenuOpen = false;
       else close();
     };
     window.addEventListener('keydown', onKey);
@@ -394,6 +517,14 @@
     try {
       const win = getCurrentWebviewWindow();
       label = win.label;
+      unlisteners.push(
+        await win.onResized(() => {
+          win
+            .isMaximized()
+            .then((m) => (maximized = m))
+            .catch(() => {});
+        })
+      );
       unlisteners.push(await onSettingsChanged(applySettings));
       unlisteners.push(
         await onSubtitle((ev) => {
@@ -425,143 +556,11 @@
 </script>
 
 <main class="sub" class:operate>
-  <!-- 左寄せ：操作（ウィンドウ追加 | 字幕の消去）、中央：見出し、右寄せ：設定（音源・言語 | 表示 | ウィンドウの挙動）・閉じる -->
-  <header class="bar" data-tauri-drag-region>
-    <div class="side" data-tauri-drag-region>
-      <button class="btn" title={t('subtitle:add_audio_translation_window')} aria-label={t('subtitle:add_audio_translation_window')} onclick={addWindow}>
-        <Plus class="h-4 w-4" />
-      </button>
-      <span class="sep" aria-hidden="true"></span>
-      <button
-        class="btn"
-        data-action="clear"
-        aria-label={t('subtitle:clear_subtitles')}
-        title={t('subtitle:clear_subtitles_history_is_kept')}
-        disabled={view.lines.length === 0}
-        onclick={() => (view = clear(view))}
-      >
-        <Eraser class="h-4 w-4" />
-      </button>
-    </div>
-    <!-- 対面会話は言語対の分だけ項目が多数：省略の開始幅を拡大（.conv） -->
-    <span class="title" class:conv={conversation} data-tauri-drag-region>{conversation ? t('subtitle:conversation') : t('common:audio_translation')}</span>
-    <div class="side right" data-tauri-drag-region>
-      <button
-        class="source"
-        class:open={menuOpen}
-        bind:this={sourceButton}
-        title={t('subtitle:audio_source_source', { source }) +
-          (view.device ? `\n${t('subtitle:audio_source_device', { device: view.device })}` : '')}
-        aria-haspopup="menu"
-        aria-expanded={menuOpen}
-        onclick={toggleMenu}
-      >
-        {#if view.source.kind === 'system'}
-          <Monitor class="h-3.5 w-3.5 flex-none" />
-        {:else if view.source.kind === 'microphone'}
-          <Mic class="h-3.5 w-3.5 flex-none" />
-        {:else if view.source.kind === 'call'}
-          <Video class="h-3.5 w-3.5 flex-none" />
-        {:else}
-          <AppWindow class="h-3.5 w-3.5 flex-none" />
-        {/if}
-        <span class="source-name">{source}</span>
-        <ChevronDown class="chevron h-3 w-3 flex-none" />
-      </button>
-      {#snippet targetPicker(name: string)}
-        <select
-          class="pick mine"
-          title={name}
-          aria-label={name}
-          style="width: calc({textEm(languageLabel(targetLanguage))}em + 32px)"
-          value={targetLanguage}
-          onchange={(e) => chooseTarget(e.currentTarget.value)}
-        >
-          {#if !LANGUAGES.some((l) => l.code === targetLanguage)}
-            <option value={targetLanguage}>{languageLabel(targetLanguage)}</option>
-          {/if}
-          {#each LANGUAGES as l (l.code)}
-            <option value={l.code}>{t(l.label)}</option>
-          {/each}
-        </select>
-      {/snippet}
-      {#if conversation}
-        {@render targetPicker(t('subtitle:your_language'))}
-        <span class="swap" aria-hidden="true" data-tauri-drag-region><ArrowLeftRight class="h-3 w-3" /></span>
-        <select
-          class="pick their"
-          title={t('subtitle:partner_language')}
-          aria-label={t('subtitle:partner_language')}
-          value={pair.partner}
-          onchange={(e) => choosePartner(e.currentTarget.value)}
-        >
-          {#each partnerOptions as option (option.code)}
-            <option value={option.code}>{t(option.label)}</option>
-          {/each}
-        </select>
-      {:else}
-        {@render targetPicker(t('common:target_language'))}
-      {/if}
-      <span class="sep" aria-hidden="true"></span>
-      <button
-        class="btn"
-        class:on={showOriginal}
-        aria-pressed={showOriginal}
-        title={t('common:show_source')}
-        onclick={() => (showOriginal = !showOriginal)}
-      >
-        {#if showOriginal}<Eye class="h-4 w-4" />{:else}<EyeOff class="h-4 w-4" />{/if}
-      </button>
-      <button
-        class="btn"
-        class:on={speakOn && speakable}
-        data-action="speak"
-        aria-pressed={speakOn && speakable}
-        aria-label={t('speech:read_aloud')}
-        disabled={!speakable}
-        title={!speakable
-          ? t('speech:unavailable_for_whole_pc')
-          : speakOn
-            ? t('speech:read_aloud_on_subtitle')
-            : t('speech:read_aloud_off_subtitle')}
-        onclick={toggleSpeak}
-      >
-        {#if speakOn && speakable}<Volume2 class="h-4 w-4" />{:else}<VolumeX class="h-4 w-4" />{/if}
-      </button>
-      <span class="sep" aria-hidden="true"></span>
-      <!-- 操作透過：ウィンドウ翻訳と同一の表示・文言 -->
-      <button
-        class="btn"
-        class:on={operate}
-        data-action="operate"
-        aria-pressed={operate}
-        aria-label={operate ? t('lens-actions:interact_mode') : t('lens-actions:click_through_mode')}
-        title={(operate
-          ? t('lens-actions:interact_mode_select_and_copy_translations')
-          : t('lens-actions:click_through_mode_clicks_pass_to_what')) + (operateKey ? ` (${operateKey})` : '')}
-        onclick={() => setOperate(!operate)}
-      >
-        {#if operate}<MousePointerClick class="h-4 w-4" />{:else}<MousePointerBan class="h-4 w-4" />{/if}
-      </button>
-      <button
-        class="btn"
-        class:on={!!attachment.target || attachOpen}
-        class:attached={!!attachment.target}
-        data-action="attach"
-        aria-haspopup="dialog"
-        aria-expanded={attachOpen}
-        title={attachment.target
-          ? t('common:attached_name', { name: targetName(attachment.target) })
-          : t('subtitle:attach_to_another_apps_window')}
-        aria-label={t('common:attach')}
-        onclick={toggleAttach}
-      >
-        <Magnet class="h-4 w-4" />
-      </button>
-      <span class="sep" aria-hidden="true"></span>
-      <button class="btn" title={t('common:close')} onclick={close}><X class="h-4 w-4" /></button>
-    </div>
-  </header>
+  <WindowTitleBar {items} label={t('subtitle:audio_translation_controls')} bind:menuOpen={barMenuOpen}>
+    {#snippet lead()}
+      <span class="title" data-tauri-drag-region>{conversation ? t('subtitle:conversation') : t('common:audio_translation')}</span>
+    {/snippet}
+  </WindowTitleBar>
   <!-- 処理中（認識・翻訳・補正）：タイトルバー直下の細線を走査（transform のみ） -->
   {#if busy}<span class="activity" aria-hidden="true"></span>{/if}
 
@@ -693,7 +692,9 @@
       />
     </div>
   {/if}
-  <div class="grip" role="presentation" title={t('common:resize')} onpointerdown={startResize}></div>
+  {#if !maximized}
+    <div class="grip" role="presentation" title={t('common:resize')} onpointerdown={startResize}></div>
+  {/if}
 </main>
 
 <style>
@@ -722,50 +723,15 @@
     outline: 2px dashed color-mix(in srgb, var(--ml-accent) 70%, white);
     outline-offset: -2px;
   }
-  .bar {
-    box-sizing: border-box;
-    height: 32px;
-    flex: none;
-    display: flex;
-    align-items: center;
-    gap: 4px;
-    padding: 0 4px;
-    background: rgba(24, 24, 28, 0.92);
-    border-radius: 8px 8px 0 0;
-    user-select: none;
-    cursor: move;
-    container-type: inline-size;
-  }
-  .side {
-    flex: none;
-    align-self: stretch;
-    display: flex;
-    align-items: center;
-    gap: 4px;
-  }
-  .side.right {
-    flex: 0 1 auto;
-    min-width: 0;
-    margin-left: auto;
-    justify-content: flex-end;
-  }
-  /* 見出し：左右の項目間の中央。幅不足時は省略表記 */
+  /* 見出し（タイトルバー中央）：ウィンドウ翻訳と同一 */
   .title {
-    flex: 1 1 0;
+    display: block;
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
-    text-align: center;
     font-size: 11px;
     opacity: 0.75;
     white-space: nowrap;
-  }
-  /* 分類の境界 */
-  .sep {
-    flex: none;
-    width: 1px;
-    height: 16px;
-    background: rgba(255, 255, 255, 0.18);
   }
   /* 処理中の表示：タイトルバー直下の細線を左から右へ反復走査 */
   .activity {
@@ -793,116 +759,6 @@
       width: 100%;
       opacity: 0.5;
     }
-  }
-  /* 音源選択：現在の音源名を常時表示、幅不足時は省略表記 */
-  .source {
-    flex: 0 1 auto;
-    min-width: 44px;
-    display: flex;
-    align-items: center;
-    gap: 4px;
-    border-radius: 6px;
-    padding: 4px 8px;
-    font-size: 11px;
-    cursor: pointer;
-    background: rgba(255, 255, 255, 0.08);
-    transition: background-color 120ms;
-  }
-  .source:hover,
-  .source.open {
-    background: color-mix(in srgb, var(--ml-accent, #8b5cf6) 45%, transparent);
-  }
-  .source-name {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .source :global(.chevron) {
-    opacity: 0.75;
-    transition: transform 120ms;
-  }
-  .source.open :global(.chevron) {
-    transform: rotate(180deg);
-  }
-  /* 言語選択：翻訳先（対面会話では本人の言語）、相手の言語 */
-  .pick {
-    min-width: 44px;
-    max-width: 10em;
-    height: 24px;
-    border: 0;
-    border-radius: 6px;
-    padding: 0 4px;
-    font-size: 11px;
-    color: inherit;
-    background: rgba(255, 255, 255, 0.1);
-    cursor: pointer;
-  }
-  .mine {
-    flex: 0 1 auto;
-  }
-  .their {
-    flex: 0 1 8em;
-    width: 8em;
-  }
-  .pick:hover,
-  .pick:focus-visible {
-    background: rgba(255, 255, 255, 0.18);
-  }
-  .pick option {
-    color: #f4f4f5;
-    background: #18181c;
-  }
-  .swap {
-    flex: none;
-    display: flex;
-    opacity: 0.7;
-  }
-  /* 狭幅：見出し・言語選択を省略し、音源と操作ボタンを優先 */
-  @container (max-width: 580px) {
-    .title.conv,
-    .swap {
-      display: none;
-    }
-  }
-  @container (max-width: 480px) {
-    .title,
-    .mine,
-    .swap {
-      display: none;
-    }
-  }
-  @container (max-width: 340px) {
-    .their {
-      display: none;
-    }
-  }
-  /* 最小幅：区切り線を省略し、操作ボタンの幅を確保 */
-  @container (max-width: 300px) {
-    .sep {
-      display: none;
-    }
-  }
-  .btn {
-    flex: none;
-    border-radius: 6px;
-    padding: 4px;
-    cursor: pointer;
-    opacity: 0.75;
-  }
-  .btn.on {
-    opacity: 1;
-  }
-  .btn:hover:not(:disabled) {
-    opacity: 1;
-    background: rgba(255, 255, 255, 0.12);
-  }
-  .btn:disabled {
-    opacity: 0.35;
-    cursor: default;
-  }
-  .btn.attached {
-    color: var(--ml-accent);
   }
   /* 吸着メニューの基準枠：タイトルバーと同位置。枠自体は操作を透過 */
   .attach-pop {
@@ -1186,8 +1042,7 @@
   }
   @media (prefers-reduced-motion: reduce) {
     .menu,
-    .bars.playing i,
-    .source :global(.chevron) {
+    .bars.playing i {
       animation: none;
       transition: none;
     }
@@ -1257,8 +1112,9 @@
     position: absolute;
     right: 0;
     bottom: 0;
-    width: 14px;
-    height: 14px;
+    /* ウィンドウ翻訳と同一寸法（lens::GRIP_CSS） */
+    width: 18px;
+    height: 18px;
     cursor: nwse-resize;
     background: linear-gradient(135deg, transparent 50%, color-mix(in srgb, var(--ml-accent) 85%, transparent) 50%);
     border-bottom-right-radius: 8px;

@@ -59,3 +59,4 @@ export function planBar(slots: BarSlot[], available: number, sep: number): BarPl
   }
   return { visible, sepBefore: separators(slots, visible) };
 }
+

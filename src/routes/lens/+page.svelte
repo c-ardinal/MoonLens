@@ -146,7 +146,7 @@
     if (speakOn) readAloud(blocks.filter((_, i) => !hidden.has(i)));
     else speaker.stop();
   }
-  let headerEl: HTMLElement;
+  let headerEl = $state<HTMLElement>();
   const unlisteners: (UnlistenFn | undefined)[] = [];
   let reportedHeaderHeight = 0;
 
@@ -749,45 +749,44 @@
 </script>
 
 <main class="lens">
-  <header bind:this={headerEl} data-tauri-drag-region class="bar">
-    <LensActions
-      bind:menuOpen
-      {continuous}
-      {showOriginal}
-      {showText}
-      {targetLanguage}
-      {readMode}
-      onreadmode={changeReadMode}
-      speak={speakOn}
-      onspeak={toggleSpeak}
-      {hasText}
-      busy={working}
-      oncontinuous={() => (continuous = !continuous)}
-      {operate}
-      {operateKey}
-      onoperate={() => setOperate(!operate)}
-      attachedTo={attachment.target ? targetName(attachment.target) : ''}
-      {attachOpen}
-      onattach={() => (attachOpen = !attachOpen)}
-      onrefresh={refresh}
-      onoriginal={() => (showOriginal = !showOriginal)}
-      onlanguage={changeLanguage}
-      oncopy={copy}
-      ontext={() => (showText = !showText)}
-      onexplain={explain}
-      fit={fit.kind}
-      onfit={toggleFit}
-      {maximized}
-      onmaximize={toggleMaximize}
-      onadd={() => openLensBeside(id).catch(() => {})}
-      onclose={close}
+  <LensActions
+    bind:el={headerEl}
+    bind:menuOpen
+    {continuous}
+    {showOriginal}
+    {showText}
+    {targetLanguage}
+    {readMode}
+    onreadmode={changeReadMode}
+    speak={speakOn}
+    onspeak={toggleSpeak}
+    {hasText}
+    busy={working}
+    oncontinuous={() => (continuous = !continuous)}
+    {operate}
+    {operateKey}
+    onoperate={() => setOperate(!operate)}
+    attachedTo={attachment.target ? targetName(attachment.target) : ''}
+    {attachOpen}
+    onattach={() => (attachOpen = !attachOpen)}
+    onrefresh={refresh}
+    onoriginal={() => (showOriginal = !showOriginal)}
+    onlanguage={changeLanguage}
+    oncopy={copy}
+    ontext={() => (showText = !showText)}
+    onexplain={explain}
+    fit={fit.kind}
+    onfit={toggleFit}
+    {maximized}
+    onmaximize={toggleMaximize}
+    onadd={() => openLensBeside(id).catch(() => {})}
+    onclose={close}
     >
-      {#snippet lead()}
-        <span class="title pointer-events-none" data-tauri-drag-region
-          >{attachment.target ? t('common:attached_name', { name: targetName(attachment.target) }) : t('common:window_translation')}</span
-        >
-      {/snippet}
-    </LensActions>
+    {#snippet lead()}
+      <span class="title pointer-events-none" data-tauri-drag-region
+        >{attachment.target ? t('common:attached_name', { name: targetName(attachment.target) }) : t('common:window_translation')}</span
+      >
+    {/snippet}
     {#if attachOpen}
       <AttachMenu
         label={id}
@@ -798,7 +797,7 @@
         onclose={() => (attachOpen = false)}
       />
     {/if}
-  </header>
+  </LensActions>
 
   <!-- The observed range. Transparent; the mouse passes through it. -->
   <section
@@ -886,25 +885,7 @@
     overflow: hidden;
     color: #f4f4f5;
   }
-  /* Fixed height: the backend puts this header right above the range
-     (lens::HEADER_CSS). */
-  .bar {
-    /* 縦メニュー（LensActions）の配置基準 */
-    position: relative;
-    box-sizing: border-box;
-    height: 32px;
-    flex: none;
-    display: flex;
-    align-items: center;
-    padding: 0 4px;
-    background: rgba(24, 24, 28, 0.92);
-    border-radius: 8px 8px 0 0;
-    user-select: none;
-    --la-hover: rgba(255, 255, 255, 0.12);
-    --la-pressed: color-mix(in srgb, var(--ml-accent) 45%, transparent);
-    --la-bg: rgb(24, 24, 28);
-    container-type: inline-size;
-  }
+  /* タイトルバー：共通部品 WindowTitleBar（高さ 32px 固定、lens::HEADER_CSS）。 */
   .title {
     display: block;
     min-width: 0;
@@ -913,12 +894,6 @@
     font-size: 11px;
     opacity: 0.75;
     white-space: nowrap;
-  }
-  /* 既定幅（460px）以下：見出しを省略（断片的な省略表記の回避） */
-  @container (max-width: 540px) {
-    .title {
-      display: none;
-    }
   }
   /* 吸着の成立時：枠を 1 回点滅（段階的、不透明度のみの演出） */
   .snap {
