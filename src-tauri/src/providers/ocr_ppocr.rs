@@ -1378,6 +1378,12 @@ pub mod engine {
 
         /// Full pipeline: returns lines with bboxes in `img` pixels.
         pub fn recognize(&self, img: &DynamicImage, p: &Params) -> Result<Vec<OcrLine>> {
+            // A read with any network on the CPU takes its turn there
+            // (crate::cpu): beside a translation on the CPU both would
+            // run several times slower.
+            let on_cpu =
+                self.backend() != Backend::DirectMl || self.networks.cpu_helper().is_some();
+            let _turn = on_cpu.then(crate::cpu::turn);
             let rgb = img.to_rgb8();
             let t = std::time::Instant::now();
             let boxes = self.detect(&rgb, p)?;

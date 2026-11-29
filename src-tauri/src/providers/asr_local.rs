@@ -279,7 +279,11 @@ mod engine {
 
     struct Loaded {
         path: PathBuf,
+        /// The setting it was loaded for.
         use_gpu: bool,
+        /// Where it really runs: the GPU init can fail, and without a
+        /// GPU device whisper.cpp computes on the CPU anyway.
+        on_gpu: bool,
         ctx: *mut WhisperContext,
     }
     // The context is only touched while holding `ENGINE`'s lock.
@@ -320,6 +324,7 @@ mod engine {
         Ok(Loaded {
             path: path.to_path_buf(),
             use_gpu,
+            on_gpu: gpu && !crate::gpu::offload_devices().is_empty(),
             ctx,
         })
     }
@@ -358,12 +363,8 @@ mod engine {
         if requested > 0 {
             return requested as i32;
         }
-        let logical = std::thread::available_parallelism()
-            .map(|n| n.get())
-            .unwrap_or(4);
         // The encoder is compute-bound; SMT siblings add little.
-        let n = if logical >= 8 { logical / 2 } else { logical };
-        n.clamp(1, 16) as i32
+        crate::cpu::compute_threads().clamp(1, 16) as i32
     }
 
     pub fn transcribe(
@@ -395,6 +396,8 @@ mod engine {
             .map(|p| CString::new(p).map_err(|e| ProviderError::Other(e.to_string())))
             .transpose()?;
 
+        // On the CPU, the decoding takes its turn there (crate::cpu).
+        let _turn = (!loaded.on_gpu).then(crate::cpu::turn);
         let rc = unsafe {
             mlw_full(
                 loaded.ctx,
