@@ -19,6 +19,10 @@ pub enum AudioSource {
     /// The default microphone: a face-to-face conversation, translated
     /// in both directions (see `conversation`).
     Microphone,
+    /// A video call: the microphone is the user, what the call
+    /// application `pid` plays is the other person. Two captures, one
+    /// per speaker (see `subtitle::Part`).
+    Call { pid: u32 },
 }
 
 impl AudioSource {
@@ -26,6 +30,100 @@ impl AudioSource {
     /// loopback delivers nothing while nothing plays).
     pub fn is_continuous(self) -> bool {
         matches!(self, AudioSource::Microphone)
+    }
+
+    /// A conversation, translated in both directions.
+    pub fn is_conversation(self) -> bool {
+        matches!(self, AudioSource::Microphone | AudioSource::Call { .. })
+    }
+}
+
+pub mod echo {
+    //! Echo guard for a video call without headphones: the other
+    //! person's voice comes out of the speakers and back into the
+    //! microphone. Their loopback already carries it; heard again from
+    //! the microphone it would count as the user's own speech.
+    //!
+    //! The capture of the other person marks when they speak; the
+    //! microphone's audio is muted while they do and shortly after.
+
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::Arc;
+    use std::time::{Duration, Instant};
+
+    /// The room's echo lasts a little past the end of the loopback's
+    /// speech (300 ms).
+    pub const HOLD: Duration = Duration::from_millis(300);
+
+    /// When the other person last spoke. Shared by the two captures of
+    /// one call.
+    #[derive(Clone)]
+    pub struct Clock {
+        origin: Instant,
+        /// Milliseconds after `origin` + 1; 0: never.
+        last: Arc<AtomicU64>,
+    }
+
+    impl Default for Clock {
+        fn default() -> Self {
+            Self {
+                origin: Instant::now(),
+                last: Arc::default(),
+            }
+        }
+    }
+
+    impl Clock {
+        /// The other person speaks at `now`.
+        pub fn mark(&self, now: Instant) {
+            let ms = now.saturating_duration_since(self.origin).as_millis() as u64;
+            self.last.store(ms + 1, Ordering::Relaxed);
+        }
+
+        /// They spoke within [`HOLD`] before `now`.
+        pub fn holds(&self, now: Instant) -> bool {
+            let last = self.last.load(Ordering::Relaxed);
+            if last == 0 {
+                return false;
+            }
+            let ms = now.saturating_duration_since(self.origin).as_millis() as u64;
+            ms < last + HOLD.as_millis() as u64
+        }
+    }
+
+    /// Role of one capture of a call.
+    #[derive(Clone)]
+    pub enum Guard {
+        /// The other person's loopback: marks the clock while its gate
+        /// passes speech.
+        Mark(Clock),
+        /// The microphone: muted while the clock holds.
+        Mute(Clock),
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn holds_only_within_the_hold_after_a_mark() {
+            let clock = Clock::default();
+            let t0 = Instant::now();
+            assert!(!clock.holds(t0));
+            clock.mark(t0);
+            assert!(clock.holds(t0));
+            assert!(clock.holds(t0 + HOLD));
+            assert!(!clock.holds(t0 + HOLD + Duration::from_millis(5)));
+        }
+
+        #[test]
+        fn clones_share_the_mark() {
+            let a = Clock::default();
+            let b = a.clone();
+            let t0 = Instant::now();
+            a.mark(t0);
+            assert!(b.holds(t0));
+        }
     }
 }
 
@@ -707,6 +805,10 @@ pub mod backend {
                         }
                         AudioSource::App { pid } => {
                             run_app_capture(pid, sink, stop_t, ready_tx.clone())
+                        }
+                        // Two captures: opened one by one (`subtitle::Part`).
+                        AudioSource::Call { .. } => {
+                            Err(anyhow!("a call is captured as microphone + application"))
                         }
                     };
                     if let Err(e) = run {

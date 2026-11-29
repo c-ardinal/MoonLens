@@ -45,6 +45,7 @@ use moonlens_lib::{
     settings::SettingsStore,
     storage::Storage,
     subtitle::{run_loop, Mode, Phase, SubtitleEvent, WindowTarget},
+    subtitle_revise::LineIds,
 };
 use parking_lot::Mutex;
 use tokio::sync::{mpsc, Notify};
@@ -173,6 +174,7 @@ async fn subtitles_notifying(
         Arc::new(Notify::new()),
         Mode::default(),
         WindowTarget::default(),
+        LineIds::default(),
     )
     .await;
     assert!(!gave_up, "recognition gave up");

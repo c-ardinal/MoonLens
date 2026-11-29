@@ -162,11 +162,25 @@ export function statusLabel(view: SubtitleView, input: InputState = 'none'): str
   return input === 'low' ? t('subtitle:below_threshold') : t('subtitle:no_input');
 }
 
+/** 会話（対面・ビデオ通話）の音源。 */
+export const isConversation = (source: AudioSource): boolean =>
+  source.kind === 'microphone' || source.kind === 'call';
+
 /**
  * 字幕表示前の案内文：入力状態と対処。`app`：アプリ単位の音源名（PC 全体は null）。
- * `microphone`：対面会話（マイク入力）。
+ * `microphone`：対面会話（マイク入力）。`call`：ビデオ通話の相手側アプリ名。
  */
-export function inputHint(input: InputState, app: string | null = null, microphone = false): string {
+export function inputHint(
+  input: InputState,
+  app: string | null = null,
+  microphone = false,
+  call: string | null = null
+): string {
+  if (call !== null) {
+    return input === 'none'
+      ? t('subtitle:no_microphone_input_detected')
+      : t('subtitle:call_waiting', { app: call });
+  }
   if (microphone) {
     return input === 'none'
       ? t('subtitle:no_microphone_input_detected')
@@ -189,26 +203,29 @@ export function restore(view: SubtitleView, session: SubtitleSession | null): Su
 export function sourceLabel(view: Pick<SubtitleView, 'source' | 'device'>): string {
   if (view.source.kind === 'system') return t('subtitle:whole_pc');
   if (view.source.kind === 'microphone') return t('subtitle:microphone');
-  return view.device || `PID ${view.source.pid}`;
+  const app = view.device || `PID ${view.source.pid}`;
+  return view.source.kind === 'call' ? t('subtitle:call_with_app', { app }) : app;
 }
 
 export const sameSource = (a: AudioSource, b: AudioSource): boolean =>
-  a.kind === 'app' ? b.kind === 'app' && a.pid === b.pid : a.kind === b.kind;
+  a.kind === 'app' || a.kind === 'call'
+    ? b.kind === a.kind && a.pid === b.pid
+    : a.kind === b.kind;
 
 /**
- * 音源変更に伴う画面切替の案内文。対面会話（マイク）と字幕表示の間の変更のみ対象、
- * 同一画面内の変更（PC 全体とアプリの間）は null。
+ * 音源変更に伴う画面切替の案内文。会話（対面・ビデオ通話）と字幕表示の間の変更のみ対象、
+ * 同一画面内の変更（PC 全体とアプリの間、対面とビデオ通話の間）は null。
  */
 export function modeSwitchNotice(from: AudioSource, to: AudioSource): string | null {
-  const before = from.kind === 'microphone';
-  const after = to.kind === 'microphone';
+  const before = isConversation(from);
+  const after = isConversation(to);
   if (before === after) return null;
   return after ? t('subtitle:switched_to_conversation_view') : t('subtitle:switched_to_subtitle_view');
 }
 
 /** 音源メニューの行の識別子。 */
 export const sourceKey = (source: AudioSource): string | number =>
-  source.kind === 'app' ? source.pid : source.kind;
+  source.kind === 'app' ? source.pid : source.kind === 'call' ? `call-${source.pid}` : source.kind;
 
 /** 対面会話の言語対：本人（音声翻訳の翻訳先言語）と相手。 */
 export type ConversationPair = { own: string; partner: string };
@@ -238,17 +255,22 @@ export type SourceOption = {
   /** 音声再生中。null：再生状況の対象外（マイク）。 */
   playing: boolean | null;
   selected: boolean;
+  /** 直前へ区分見出しを表示（会話画面のアプリ一覧：ビデオ通話の相手側）。 */
+  heading?: string;
 };
 
 /**
- * 音源メニューの選択肢：先頭は PC 全体とマイク（対面会話）、以降はアプリ一覧。選択中のアプリが
- * 一覧に不在（音声出力を終了）でも、選択肢として残置。
+ * 音源メニューの選択肢：先頭は PC 全体とマイク（対面会話）、以降はアプリ一覧。会話画面では
+ * アプリ一覧がビデオ通話の相手側の選択肢。選択中のアプリが一覧に不在（音声出力を終了）でも、
+ * 選択肢として残置。
  */
 export function sourceOptions(
   apps: AudioApp[],
   view: Pick<SubtitleView, 'source' | 'device'>
 ): SourceOption[] {
   const current = view.source;
+  const asCall = isConversation(current);
+  const appSource = (pid: number): AudioSource => (asCall ? { kind: 'call', pid } : { kind: 'app', pid });
   const options: SourceOption[] = [
     {
       source: { kind: 'system' },
@@ -265,15 +287,18 @@ export function sourceOptions(
       selected: current.kind === 'microphone'
     },
     ...apps.map((a) => ({
-      source: { kind: 'app', pid: a.pid } as AudioSource,
+      source: appSource(a.pid),
       label: a.name,
       detail: a.title ?? '',
       playing: a.playing,
-      selected: sameSource(current, { kind: 'app', pid: a.pid })
+      selected: sameSource(current, appSource(a.pid))
     }))
   ];
-  if (current.kind === 'app' && !options.some((o) => o.selected)) {
-    options.push({ source: current, label: sourceLabel(view), detail: t('subtitle:no_audio_output'), playing: false, selected: true });
+  if ((current.kind === 'app' || current.kind === 'call') && !options.some((o) => o.selected)) {
+    const label = current.kind === 'call' ? view.device || `PID ${current.pid}` : sourceLabel(view);
+    options.push({ source: current, label, detail: t('subtitle:no_audio_output'), playing: false, selected: true });
   }
+  const first = options[2];
+  if (asCall && first) first.heading = t('subtitle:video_call_partner_audio');
   return options;
 }

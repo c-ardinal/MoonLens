@@ -8,6 +8,7 @@ import {
   sourceKey,
   initialView,
   inputHint,
+  isConversation,
   reduce,
   restore,
   settle,
@@ -205,6 +206,34 @@ describe('音源メニューの選択肢', () => {
     const options = sourceOptions(apps, { source: { kind: 'app', pid: 99 }, device: 'game' });
     expect(options.at(-1)).toMatchObject({ label: 'game', selected: true, playing: false });
     expect(sourceOptions([], { source: { kind: 'system' }, device: '' })).toHaveLength(2);
+  });
+
+  it('会話画面：アプリ一覧はビデオ通話の相手側の選択肢', () => {
+    const options = sourceOptions(apps, { source: { kind: 'microphone' }, device: '' });
+    expect(options.slice(2).map((o) => o.source)).toEqual([
+      { kind: 'call', pid: 10 },
+      { kind: 'call', pid: 20 }
+    ]);
+    expect(options[2].heading).toBe('ビデオ通話：相手側の音声');
+    expect(options[3].heading).toBeUndefined();
+    const call = sourceOptions(apps, { source: { kind: 'call', pid: 20 }, device: 'vlc' });
+    expect(call.map((o) => o.selected)).toEqual([false, false, false, true]);
+    expect(new Set(call.map((o) => sourceKey(o.source))).size).toBe(call.length);
+    // 字幕画面では従来どおりアプリ単位の字幕
+    const subtitle = sourceOptions(apps, { source: { kind: 'system' }, device: '' });
+    expect(subtitle[2]).toMatchObject({ source: { kind: 'app', pid: 10 } });
+    expect(subtitle[2].heading).toBeUndefined();
+  });
+
+  it('ビデオ通話：表記・同一判定・画面切替の案内', () => {
+    const call = { kind: 'call', pid: 20 } as const;
+    expect(sourceLabel({ source: call, device: 'Zoom' })).toBe('通話：Zoom');
+    expect(sameSource(call, { kind: 'call', pid: 20 })).toBe(true);
+    expect(sameSource(call, { kind: 'app', pid: 20 })).toBe(false);
+    expect(isConversation(call)).toBe(true);
+    expect(modeSwitchNotice({ kind: 'microphone' }, call)).toBeNull();
+    expect(modeSwitchNotice({ kind: 'system' }, call)).toContain('対面会話へ切替');
+    expect(inputHint('ok', null, true, 'Zoom')).toContain('Zoom');
   });
 
   it('文単位の再翻訳結果で該当行を置換', () => {

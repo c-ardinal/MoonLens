@@ -23,6 +23,10 @@ pub struct Recorder {
     conversation: bool,
     /// Languages of a run that does not follow the settings.
     fixed: Option<(String, String)>,
+    /// Lines come from loops that run side by side (a video call: one
+    /// per person) and finish in any order: each keeps the time it was
+    /// heard at, and may overlap the line before.
+    concurrent: bool,
     state: Mutex<State>,
 }
 
@@ -57,6 +61,7 @@ impl Recorder {
             settings,
             conversation: false,
             fixed: None,
+            concurrent: false,
             state: Mutex::new(State::default()),
         }
     }
@@ -64,6 +69,13 @@ impl Recorder {
     /// The run is a face-to-face conversation.
     pub fn conversation(mut self, conversation: bool) -> Self {
         self.conversation = conversation;
+        self
+    }
+
+    /// The lines come from loops that run side by side (see
+    /// [`Recorder::concurrent`]'s field).
+    pub fn concurrent(mut self, concurrent: bool) -> Self {
+        self.concurrent = concurrent;
         self
     }
 
@@ -141,8 +153,9 @@ impl Recorder {
         let mut st = self.state.lock();
         let Some(id) = st.id else { return };
         let at = |event: &u64| st.line_ids.iter().position(|l| *l == Some(*event));
-        let found: Vec<usize> = revision.replaces.iter().filter_map(at).collect();
-        let (Some(&first), Some(&last)) = (found.iter().min(), found.iter().max()) else {
+        let mut found: Vec<usize> = revision.replaces.iter().filter_map(at).collect();
+        found.sort_unstable();
+        let Some(&first) = found.first() else {
             return;
         };
         if found.len() < revision.replaces.len() {
@@ -166,13 +179,20 @@ impl Recorder {
             .map(|(_, original, translated)| (original.as_str(), translated.as_str()))
             .collect();
         let known = st.line_ids.len();
-        match self
-            .storage
-            .revise_subtitle_lines(id, first as i64, last as i64, &texts, known)
-        {
+        // Only the replaced lines go: in a video call the other person's
+        // lines may lie between them, and stay.
+        let seqs: Vec<i64> = found.iter().map(|&at| at as i64).collect();
+        match self.storage.revise_subtitle_lines(id, &seqs, &texts, known) {
             Ok(()) => {
-                st.line_ids
-                    .splice(first..=last, lines.iter().map(|(event, ..)| Some(*event)));
+                let mut ids = Vec::with_capacity(known);
+                for (at, event) in st.line_ids.iter().enumerate() {
+                    if at == first {
+                        ids.extend(lines.iter().map(|(event, ..)| Some(*event)));
+                    } else if found.binary_search(&at).is_err() {
+                        ids.push(*event);
+                    }
+                }
+                st.line_ids = ids;
             }
             Err(e) => {
                 tracing::warn!("subtitle history: revising lines failed: {e:#}");
@@ -210,9 +230,12 @@ impl Recorder {
             return;
         };
         let end = i64::try_from(at_ms).unwrap_or(i64::MAX);
-        let start = end
-            .saturating_sub(i64::try_from(duration_ms).unwrap_or(i64::MAX))
-            .max(st.last_end_ms);
+        let heard = end.saturating_sub(i64::try_from(duration_ms).unwrap_or(i64::MAX));
+        let start = if self.concurrent {
+            heard
+        } else {
+            heard.max(st.last_end_ms)
+        };
         let end = end.max(start.saturating_add(1));
         match self
             .storage
@@ -903,6 +926,50 @@ mod tests {
         );
         let row = f.storage.recent(1).unwrap().remove(0);
         assert_eq!(row.result_text.as_deref(), Some("店に行った。\n帰宅した。"));
+    }
+
+    #[test]
+    fn concurrent_lines_keep_the_time_they_were_heard_at() {
+        let f = fixture();
+        let recorder = Recorder::new(f.storage.clone(), f.settings.clone()).concurrent(true);
+        recorder.observe(&SubtitleEvent::Started {
+            device: "call".into(),
+            source: AudioSource::Call { pid: 1 },
+        });
+        // The other person's reply was translated first.
+        recorder.observe(&numbered(2, "Yes.", "はい。", 5_000, 1_000));
+        recorder.observe(&numbered(1, "駅は？", "Station?", 2_000, 2_000));
+        let lines = only_record(&f.storage).lines;
+        let times: Vec<_> = lines.iter().map(|l| (l.start_ms, l.end_ms)).collect();
+        assert_eq!(times, [(4_000, 5_000), (0, 2_000)]);
+    }
+
+    #[test]
+    fn a_correction_keeps_the_other_persons_line_between_its_chunks() {
+        // A video call: the user's sentence (1, 3) and the other person's
+        // reply (2) are recognized by two loops and arrive interleaved.
+        let f = fixture();
+        f.recorder
+            .observe(&numbered(1, "駅は", "The station", 2_000, 2_000));
+        f.recorder
+            .observe(&numbered(2, "Sorry?", "すみません？", 3_000, 1_000));
+        f.recorder
+            .observe(&numbered(3, "どこですか。", "where", 5_000, 2_000));
+        f.recorder.observe(&revised(
+            &[1, 3],
+            4,
+            "駅はどこですか。",
+            "Where is the station?",
+            None,
+        ));
+        assert_eq!(originals(&f.storage), ["駅はどこですか。", "Sorry?"]);
+        // The ids still find the right lines afterwards.
+        f.recorder
+            .observe(&revised(&[2], 5, "Sorry? Pardon.", "えっ？", None));
+        assert_eq!(
+            originals(&f.storage),
+            ["駅はどこですか。", "Sorry? Pardon."]
+        );
     }
 
     #[test]

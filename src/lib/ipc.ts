@@ -395,7 +395,12 @@ export const onHotkey = (handler: (action: string) => void): Promise<UnlistenFn>
 export type SubtitlePhase = 'waiting' | 'recognizing' | 'translating' | 'revising';
 
 /** 音声翻訳ウィンドウの音源：PC 全体、アプリ単位（プロセスツリー）、マイク（対面会話）。 */
-export type AudioSource = { kind: 'system' } | { kind: 'app'; pid: number } | { kind: 'microphone' };
+/** 音源。`call`：ビデオ通話（本人＝マイク、相手＝通話アプリ `pid` の再生音声）。 */
+export type AudioSource =
+  | { kind: 'system' }
+  | { kind: 'app'; pid: number }
+  | { kind: 'microphone' }
+  | { kind: 'call'; pid: number };
 
 /** 対面会話の話者：利用者本人、または相手。 */
 export type Speaker = 'own' | 'partner';

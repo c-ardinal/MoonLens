@@ -21,6 +21,7 @@ use moonlens_lib::{
     settings::{schema::Settings, SettingsStore},
     storage::Storage,
     subtitle::{run_loop, Mode, SubtitleEvent, WindowTarget},
+    subtitle_revise::LineIds,
 };
 use tokio::sync::mpsc;
 
@@ -201,6 +202,7 @@ async fn subtitles_with(
                 stop,
                 Mode::default(),
                 WindowTarget::default(),
+                LineIds::default(),
             )
             .await
         })

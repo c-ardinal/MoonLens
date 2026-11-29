@@ -3,7 +3,7 @@
   import { onDestroy, onMount, tick } from 'svelte';
   import { type UnlistenFn } from '@tauri-apps/api/event';
   import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
-  import { AppWindow, ArrowLeftRight, Check, ChevronDown, Eraser, Eye, EyeOff, Magnet, Mic, Monitor, MousePointerBan, MousePointerClick, Plus, RotateCw, Volume2, VolumeX, X } from 'lucide-svelte';
+  import { AppWindow, ArrowLeftRight, Check, ChevronDown, Eraser, Eye, EyeOff, Magnet, Mic, Monitor, MousePointerBan, MousePointerClick, Plus, RotateCw, Video, Volume2, VolumeX, X } from 'lucide-svelte';
   import { displayAccelerator } from '$lib/hotkey';
   import {
     blockSubtitlePhrase,
@@ -45,6 +45,7 @@
     settle,
     sourceKey,
     sourceLabel,
+    isConversation,
     sourceOptions,
     statusLabel
   } from '$lib/subtitle';
@@ -59,8 +60,9 @@
   // 操作透過：透過モード（既定）では字幕上のクリックを背面のアプリへ透過。タイトルバー・縁・右下隅は
   // 常時操作可能（ボタンで操作モードへ復帰）。ショートカットで全ウィンドウを一括切替。
   // クリア：表示中の字幕を消去（履歴の記録は維持）。
-  // 対面会話（音源：マイク）：発話単位で言語を判定し、相手側の言語へ翻訳。本人の発話は左、
-  // 相手の発話は右へ配置。相手の言語はタイトルバーで選択。
+  // 対面会話（音源：マイク）：発話単位で言語を判定し、相手側の言語へ翻訳。ビデオ通話（音源：
+  // マイク＋通話アプリ）：音源単位で話者を固定。本人の発話は右、相手の発話は左へ配置
+  // （チャット形式）。相手の言語はタイトルバーで選択。
   // 翻訳先：ウィンドウ単位で選択（未選択は設定値）。対面会話では本人の言語。
 
   /** 音源メニュー表示中のアプリ一覧の更新間隔。 */
@@ -79,7 +81,7 @@
   let chosenTarget = $state<string | null>(null);
   const targetLanguage = $derived(chosenTarget ?? configuredTarget);
   let partnerSetting = $state('en');
-  const conversation = $derived(view.source.kind === 'microphone');
+  const conversation = $derived(isConversation(view.source));
   const pair = $derived(conversationPair(targetLanguage, partnerSetting));
   const partnerOptions = $derived(partnerLanguages(SOURCE_LANGUAGES, targetLanguage));
   let languageError = $state<string | null>(null);
@@ -447,6 +449,8 @@
         <Monitor class="h-3.5 w-3.5 flex-none" />
       {:else if view.source.kind === 'microphone'}
         <Mic class="h-3.5 w-3.5 flex-none" />
+      {:else if view.source.kind === 'call'}
+        <Video class="h-3.5 w-3.5 flex-none" />
       {:else}
         <AppWindow class="h-3.5 w-3.5 flex-none" />
       {/if}
@@ -603,8 +607,13 @@
           {#if !view.running}
             {t('subtitle:audio_translation_is_stopped')}
           {:else}
-            {inputHint(input, view.source.kind === 'app' ? source : null, conversation)}
-            {#if view.source.kind !== 'app' && view.device}<br />{t('subtitle:audio_source_device', { device: view.device })}{/if}
+            {inputHint(
+              input,
+              view.source.kind === 'app' ? source : null,
+              conversation,
+              view.source.kind === 'call' ? view.device || null : null
+            )}
+            {#if view.source.kind !== 'app' && view.source.kind !== 'call' && view.device}<br />{t('subtitle:audio_source_device', { device: view.device })}{/if}
           {/if}
         </p>
       {/if}
@@ -643,6 +652,9 @@
     <div class="menu" role="menu" tabindex="-1" aria-label={t('subtitle:audio_source')} bind:this={menu} onkeydown={onMenuKey}>
       {#each options as option (sourceKey(option.source))}
         {@const pending = !!switching && sameSource(switching, option.source)}
+        {#if option.heading}
+          <p class="group" role="presentation">{option.heading}</p>
+        {/if}
         <button
           class="option"
           class:selected={option.selected}
@@ -655,6 +667,8 @@
             <Monitor class="h-4 w-4 flex-none" />
           {:else if option.source.kind === 'microphone'}
             <Mic class="h-4 w-4 flex-none" />
+          {:else if option.source.kind === 'call'}
+            <Video class="h-4 w-4 flex-none" />
           {:else}
             <AppWindow class="h-4 w-4 flex-none" />
           {/if}
@@ -1005,21 +1019,22 @@
       animation: none;
     }
   }
-  /* 対面会話：本人の発話は左、相手の発話は右。話者は端の線で区別 */
+  /* 対面会話：本人の発話は右、相手の発話は左。話者は端の線で区別 */
   .line.own,
   .line.partner {
     max-width: 86%;
     padding: 4px 12px;
   }
+  /* チャット形式：本人は右、相手は左 */
   .line.own {
-    margin-right: auto;
-    text-align: left;
-    border-left: 2px solid color-mix(in srgb, var(--ml-accent) 80%, transparent);
-  }
-  .line.partner {
     margin-left: auto;
     text-align: right;
-    border-right: 2px solid rgba(244, 244, 245, 0.6);
+    border-right: 2px solid color-mix(in srgb, var(--ml-accent) 80%, transparent);
+  }
+  .line.partner {
+    margin-right: auto;
+    text-align: left;
+    border-left: 2px solid rgba(244, 244, 245, 0.6);
   }
   /* 過去の字幕は減光、最新行を強調 */
   .line:not(:last-of-type) {
@@ -1178,6 +1193,15 @@
   .note {
     margin: 0;
     padding: 4px 8px;
+    font-size: 11px;
+    line-height: 1.6;
+    opacity: 0.7;
+  }
+  /* 会話画面のアプリ一覧の見出し（ビデオ通話の相手側） */
+  .group {
+    margin: 4px 0 0;
+    padding: 4px 8px 0;
+    border-top: 1px solid rgba(255, 255, 255, 0.12);
     font-size: 11px;
     line-height: 1.6;
     opacity: 0.7;

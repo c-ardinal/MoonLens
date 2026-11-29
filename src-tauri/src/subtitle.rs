@@ -24,6 +24,7 @@ use crate::{
     app_identity::AppIdentity,
     audio::{
         backend::{AudioFrame, LoopbackStream},
+        echo,
         gate::VoiceGate,
         level, AudioSource,
     },
@@ -36,7 +37,7 @@ use crate::{
     storage::Storage,
     subtitle_filter::StockFilter,
     subtitle_record::Recorder,
-    subtitle_revise::{Assembler, Languages, Reviser, Revision, Translator},
+    subtitle_revise::{Assembler, Languages, LineIds, Reviser, Revision, Translator},
 };
 
 #[derive(Debug, Clone, Serialize)]
@@ -100,6 +101,42 @@ pub enum Phase {
     Revising,
 }
 
+/// The phases of one window's loops (a call has two): the window shows
+/// the busiest.
+#[derive(Debug)]
+struct Phases(Vec<Phase>);
+
+impl Phases {
+    fn new(loops: usize) -> Self {
+        Self(vec![Phase::Waiting; loops])
+    }
+
+    /// Loop `n` is now in `phase`. Returns what the window shows when
+    /// that changed.
+    fn set(&mut self, n: usize, phase: Phase) -> Option<Phase> {
+        let before = self.shown();
+        if let Some(slot) = self.0.get_mut(n) {
+            *slot = phase;
+        }
+        let after = self.shown();
+        (after != before || self.0.len() == 1).then_some(after)
+    }
+
+    fn shown(&self) -> Phase {
+        let rank = |p: &Phase| match p {
+            Phase::Recognizing => 3,
+            Phase::Translating => 2,
+            Phase::Revising => 1,
+            Phase::Waiting => 0,
+        };
+        self.0
+            .iter()
+            .copied()
+            .max_by_key(rank)
+            .unwrap_or(Phase::Waiting)
+    }
+}
+
 /// What a recognition loop translates.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Mode {
@@ -107,9 +144,11 @@ pub enum Mode {
     /// of the application the audio comes from, when it is one
     /// application's (its glossary is used).
     Subtitle { app: Option<String> },
-    /// A face-to-face conversation: each utterance goes into the
-    /// language of the other person (`conversation`).
-    Conversation,
+    /// A conversation: each utterance goes into the language of the
+    /// other person (`conversation`). `speaker`: who the capture hears
+    /// (a video call); `None`: both, told apart by language (face to
+    /// face).
+    Conversation { speaker: Option<Speaker> },
 }
 
 impl Default for Mode {
@@ -119,10 +158,14 @@ impl Default for Mode {
 }
 
 impl Mode {
-    /// What a window listening to `source` does.
+    /// A face-to-face conversation.
+    pub const FACE_TO_FACE: Mode = Mode::Conversation { speaker: None };
+
+    /// What a loop listening to a single-capture `source` does (a call
+    /// has two loops: see [`Part::of`]).
     pub fn of(source: AudioSource) -> Self {
         match source {
-            AudioSource::Microphone => Mode::Conversation,
+            AudioSource::Microphone | AudioSource::Call { .. } => Mode::FACE_TO_FACE,
             AudioSource::App { pid } => Mode::Subtitle {
                 app: AppIdentity::of_pid(pid).map(|a| a.key),
             },
@@ -133,7 +176,67 @@ impl Mode {
     fn app(&self) -> Option<&str> {
         match self {
             Mode::Subtitle { app } => app.as_deref(),
-            Mode::Conversation => None,
+            Mode::Conversation { .. } => None,
+        }
+    }
+
+    fn is_conversation(&self) -> bool {
+        matches!(self, Mode::Conversation { .. })
+    }
+
+    /// The speaker a capture is known to hear.
+    fn speaker(&self) -> Option<Speaker> {
+        match self {
+            Mode::Conversation { speaker } => *speaker,
+            Mode::Subtitle { .. } => None,
+        }
+    }
+}
+
+/// One capture of a window and what its loop does with it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Part {
+    /// A single-capture source (never [`AudioSource::Call`]).
+    pub capture: AudioSource,
+    pub mode: Mode,
+    /// Only speech is passed on (see `audio::gate`).
+    pub gated: bool,
+    /// Its level is shown as the window's waveform (one per window).
+    pub metered: bool,
+}
+
+impl Part {
+    /// The captures of a window listening to `source`: one, or for a
+    /// video call the microphone (the user) and the call application
+    /// (the other person).
+    pub fn of(source: AudioSource) -> Vec<Part> {
+        match source {
+            AudioSource::Call { pid } => vec![
+                Part {
+                    capture: AudioSource::Microphone,
+                    mode: Mode::Conversation {
+                        speaker: Some(Speaker::Own),
+                    },
+                    gated: true,
+                    metered: true,
+                },
+                // Gated too: a call application may play silence all
+                // the time, which would never pause.
+                Part {
+                    capture: AudioSource::App { pid },
+                    mode: Mode::Conversation {
+                        speaker: Some(Speaker::Partner),
+                    },
+                    gated: true,
+                    metered: false,
+                },
+            ],
+            _ => vec![Part {
+                capture: source,
+                mode: Mode::of(source),
+                gated: source.is_continuous(),
+                metered: true,
+            }],
         }
     }
 }
@@ -151,7 +254,7 @@ pub fn window_title() -> String {
 /// read by two people and keeps several turns in view.
 fn initial_size(source: AudioSource) -> (f64, f64) {
     match source {
-        AudioSource::Microphone => (760.0, 440.0),
+        AudioSource::Microphone | AudioSource::Call { .. } => (760.0, 440.0),
         _ => (900.0, 190.0),
     }
 }
@@ -236,7 +339,7 @@ struct Running {
     /// Tells a loop that ends by itself whether it is still the
     /// window's current one (the source may have been switched).
     run: u64,
-    _stream: LoopbackStream,
+    _streams: Vec<LoopbackStream>,
     handle: JoinHandle<()>,
     stop: Arc<tokio::sync::Notify>,
 }
@@ -438,16 +541,16 @@ impl SubtitleService {
             .sessions
             .lock()
             .iter()
-            .find(|(_, s)| s.source == AudioSource::Microphone)
-            .map(|(label, s)| (label.clone(), s.running.is_some()));
+            .find(|(_, s)| s.source.is_conversation())
+            .map(|(label, s)| (label.clone(), s.source, s.running.is_some()));
         let started = match open {
-            Some((label, true)) => {
+            Some((label, _, true)) => {
                 if let Some(win) = app.get_webview_window(&label) {
                     let _ = win.set_focus();
                 }
                 Ok(())
             }
-            Some((label, false)) => self.set_source(app, &label, AudioSource::Microphone),
+            Some((label, source, false)) => self.set_source(app, &label, source),
             None => self.open(app, AudioSource::Microphone, None).map(|_| ()),
         };
         started.map_err(|e| {
@@ -476,7 +579,9 @@ impl SubtitleService {
         let (width, height) = initial_size(source);
         let win = WebviewWindowBuilder::new(app, &label, WebviewUrl::App("/subtitle".into()))
             .title(match source {
-                AudioSource::Microphone => tr!("subtitle:moonlens_conversation"),
+                AudioSource::Microphone | AudioSource::Call { .. } => {
+                    tr!("subtitle:moonlens_conversation")
+                }
                 _ => window_title(),
             })
             .inner_size(width, height)
@@ -502,7 +607,7 @@ impl SubtitleService {
         match beside.and_then(|b| app.get_webview_window(b)) {
             Some(other) => place_beside(&win, &other),
             // Between the two people, not at the edge of the screen.
-            None if source == AudioSource::Microphone => {
+            None if source.is_conversation() => {
                 let _ = win.center();
             }
             None => place_first(&win),
@@ -533,24 +638,54 @@ impl SubtitleService {
         }
         // It may have been freed while unused (see `model_idle`).
         self.pipeline.preload_local_llm();
-        // Frames keep arriving while a chunk is being recognized; the
-        // capture callback drops what does not fit, so leave room for a
-        // long decode (callbacks deliver ~10 ms each).
-        let (tx, rx) = mpsc::channel::<AudioFrame>(FRAME_QUEUE);
-        // The loop does not read frames while a chunk is recognized, so
-        // the level for the window's waveform is measured on the way in.
-        let (tap_tx, tap_rx) = mpsc::channel::<AudioFrame>(TAP_QUEUE);
+        let parts = Part::of(source);
+        // A call without headphones: the other person's voice comes back
+        // through the microphone.
+        let echo = (parts.len() > 1).then(echo::Clock::default);
         let microphone = self.settings.snapshot().subtitle.microphone.clone();
-        let stream = LoopbackStream::open(source, &microphone, tap_tx)?;
-        let (app_level, level_to) = (app.clone(), label.to_string());
-        // A microphone never pauses by itself: the gate passes speech only.
-        let gate = source.is_continuous().then(VoiceGate::default);
-        tauri::async_runtime::spawn(meter_relay(tap_rx, tx, gate, move |ev| {
-            let _ = app_level.emit_to(level_to.as_str(), LEVEL_EVENT, ev);
-        }));
-        let device = stream.device().to_string();
-        let lost = stream.lost();
-        tracing::info!("subtitle: {label} started ({source:?}, device: {device})");
+        let mut streams = Vec::with_capacity(parts.len());
+        let mut loops = Vec::with_capacity(parts.len());
+        for part in parts {
+            // Frames keep arriving while a chunk is being recognized; the
+            // capture callback drops what does not fit, so leave room for
+            // a long decode (callbacks deliver ~10 ms each).
+            let (tx, rx) = mpsc::channel::<AudioFrame>(FRAME_QUEUE);
+            // The loop does not read frames while a chunk is recognized,
+            // so the level for the window's waveform is measured on the
+            // way in.
+            let (tap_tx, tap_rx) = mpsc::channel::<AudioFrame>(TAP_QUEUE);
+            // A failure drops the captures opened so far.
+            let stream = LoopbackStream::open(part.capture, &microphone, tap_tx)?;
+            // A microphone never pauses by itself: the gate passes speech
+            // only.
+            let gate = part.gated.then(VoiceGate::default);
+            let guard = echo.clone().map(|clock| match part.mode.speaker() {
+                Some(Speaker::Partner) => echo::Guard::Mark(clock),
+                _ => echo::Guard::Mute(clock),
+            });
+            let (app_level, level_to) = (app.clone(), label.to_string());
+            let metered = part.metered;
+            tauri::async_runtime::spawn(meter_relay(tap_rx, tx, gate, guard, move |ev| {
+                if metered {
+                    let _ = app_level.emit_to(level_to.as_str(), LEVEL_EVENT, ev);
+                }
+            }));
+            streams.push(stream);
+            loops.push((rx, part.mode));
+        }
+        // What the window names: the call application for a call.
+        let device = streams
+            .last()
+            .map(|s| s.device().to_string())
+            .unwrap_or_default();
+        let lost: Vec<_> = streams.iter().map(LoopbackStream::lost).collect();
+        tracing::info!(
+            "subtitle: {label} started ({source:?}, devices: {:?})",
+            streams
+                .iter()
+                .map(LoopbackStream::device)
+                .collect::<Vec<_>>()
+        );
         let run = self.next_run.fetch_add(1, Ordering::Relaxed);
         let stop = Arc::new(tokio::sync::Notify::new());
         let stop_in = stop.clone();
@@ -566,9 +701,9 @@ impl SubtitleService {
             .unwrap_or_default();
         let target_in = target.clone();
         let recorder = Recorder::new(self.storage.clone(), self.settings.clone())
-            .conversation(source == AudioSource::Microphone);
+            .conversation(source.is_conversation())
+            .concurrent(matches!(source, AudioSource::Call { .. }));
         let id = label.to_string();
-        let mode = Mode::of(source);
         let started = SubtitleEvent::Started {
             device: device.clone(),
             source,
@@ -580,7 +715,7 @@ impl SubtitleService {
         // closed meanwhile. Starting now would recognize for no window.
         if window == Window::Open && !sessions.contains_key(label) {
             drop(sessions);
-            drop(stream);
+            drop(streams);
             return Err(missing());
         }
         let handle = tauri::async_runtime::spawn(async move {
@@ -608,10 +743,31 @@ impl SubtitleService {
                 }
             };
             emit(started);
-            let gave_up = run_loop(&emit, settings, pipeline, rx, stop_in, mode, target_in).await;
+            let ids = LineIds::default();
+            // The window shows one status for its loops.
+            let phases = Mutex::new(Phases::new(loops.len()));
+            let runs = loops.into_iter().enumerate().map(|(n, (rx, mode))| {
+                let (emit, phases) = (&emit, &phases);
+                let emit = move |event: SubtitleEvent| match event {
+                    SubtitleEvent::Status { phase } => {
+                        if let Some(phase) = phases.lock().set(n, phase) {
+                            emit(SubtitleEvent::Status { phase });
+                        }
+                    }
+                    other => emit(other),
+                };
+                let (settings, pipeline) = (settings.clone(), pipeline.clone());
+                let (stop, target, ids) = (stop_in.clone(), target_in.clone(), ids.clone());
+                Box::pin(async move {
+                    run_loop(&emit, settings, pipeline, rx, stop, mode, target, ids).await
+                })
+            });
+            // The first loop to end ends the window's run: a call without
+            // one of its two people is no conversation.
+            let (gave_up, _, _) = futures::future::select_all(runs).await;
             // The loop also ends when the capture closes the frame
             // channel: the application exited or its stream failed.
-            let lost = lost.load(Ordering::Relaxed);
+            let lost = lost.iter().any(|l| l.load(Ordering::Relaxed));
             tracing::info!("subtitle: {id} stopped (gave up: {gave_up}, source lost: {lost})");
             // Release the audio stream (and the model, with no other
             // window left), but leave the window up: it shows why the
@@ -641,7 +797,7 @@ impl SubtitleService {
                 target,
                 running: Some(Running {
                     run,
-                    _stream: stream,
+                    _streams: streams,
                     handle,
                     stop,
                 }),
@@ -816,6 +972,9 @@ fn beside_y(y: i32, height: i32, gap: i32, top: i32) -> i32 {
 /// until `stop` fires or the frame channel closes (what is still
 /// buffered is recognized first). Returns `true` when it gave up after
 /// repeated recognition failures.
+///
+/// `ids`: shared by the loops of one window (a call has two).
+#[allow(clippy::too_many_arguments)]
 pub async fn run_loop(
     emit: &(impl Fn(SubtitleEvent) + Sync),
     settings: Arc<SettingsStore>,
@@ -824,6 +983,7 @@ pub async fn run_loop(
     stop: Arc<tokio::sync::Notify>,
     mode: Mode,
     target: WindowTarget,
+    ids: LineIds,
 ) -> bool {
     let app = mode.app().map(str::to_string);
     let mut failures = 0u32;
@@ -844,7 +1004,7 @@ pub async fn run_loop(
     // after a pause would be dated late by the wait for that pause.
     let mut heard_until = Duration::ZERO;
     let mut stock = StockFilter::default();
-    let mut lines = Assembler::default();
+    let mut lines = Assembler::with_ids(ids);
     let mut reviser = Reviser::new(translator(pipeline.clone(), app.clone()));
     // A sentence approved for blocking after its chunks were shown must
     // not come back as a correction: its lines go (empty text), the
@@ -871,7 +1031,7 @@ pub async fn run_loop(
             lines.clear();
             reviser.clear();
         }
-        let conversation = mode == Mode::Conversation;
+        let conversation = mode.is_conversation();
         let chunk_samples = (snap.subtitle.chunk_seconds * 16_000.0) as usize;
         let overlap_samples = (snap.subtitle.overlap_seconds * 16_000.0) as usize;
         drop(snap);
@@ -1016,12 +1176,19 @@ pub async fn run_loop(
             TaskInput::Asr {
                 audio_pcm16_mono_16k: pcm_bytes,
                 // A conversation is in one of its two languages, whoever
-                // speaks: recognition chooses between them per chunk.
-                language_hint: match &pair {
-                    None if languages.source != "auto" => Some(languages.source.clone()),
+                // speaks: recognition chooses between them per chunk,
+                // unless the capture tells who speaks (a video call).
+                language_hint: match (&pair, mode.speaker()) {
+                    (Some(pair), Some(speaker)) => {
+                        Some(crate::lang::primary(&pair.spoken_by(speaker)))
+                    }
+                    (None, _) if languages.source != "auto" => Some(languages.source.clone()),
                     _ => None,
                 },
-                language_candidates: pair.as_ref().map(Pair::candidates).unwrap_or_default(),
+                language_candidates: match (&pair, mode.speaker()) {
+                    (Some(pair), None) => pair.candidates(),
+                    _ => Vec::new(),
+                },
             },
         );
         match recognition.await {
@@ -1064,7 +1231,10 @@ pub async fn run_loop(
                 // The other person answers: the sentence of the first
                 // one ends here, in its own languages.
                 let speaker = pair.as_ref().map(|pair| {
-                    let turn = pair.turn(heard_in, &original);
+                    let turn = match mode.speaker() {
+                        Some(speaker) => pair.turn_of(speaker),
+                        None => pair.turn(heard_in, &original),
+                    };
                     if correcting && turn.languages != languages {
                         pause(&mut lines, &mut reviser, &languages);
                     }
@@ -1217,10 +1387,15 @@ fn translator(pipeline: Arc<Pipeline>, app: Option<String>) -> Translator {
 /// `gate` (a microphone): only what it lets through goes on to the
 /// loop, and the reported threshold is the gate's, which follows the
 /// room's noise. The level shown is always that of the input.
+///
+/// `echo` (a video call): the other person's capture marks when its
+/// gate passes speech; the microphone's speech is held back meanwhile
+/// (the gate still sees it, so its noise floor and pauses stay right).
 pub async fn meter_relay(
     mut rx: mpsc::Receiver<AudioFrame>,
     tx: mpsc::Sender<AudioFrame>,
     mut gate: Option<VoiceGate>,
+    echo: Option<echo::Guard>,
     emit: impl Fn(LevelEvent),
 ) {
     let gate_db = |gate: &Option<VoiceGate>| {
@@ -1236,10 +1411,23 @@ pub async fn meter_relay(
             maybe = rx.recv() => match maybe {
                 Some(frame) => {
                     meter.push(&frame);
-                    let passed = match gate.as_mut() {
+                    let mut passed = match gate.as_mut() {
                         Some(gate) => gate.push(frame),
                         None => vec![frame],
                     };
+                    let now = std::time::Instant::now();
+                    match &echo {
+                        Some(echo::Guard::Mark(clock)) => {
+                            if passed.iter().any(|f| !f.is_empty()) {
+                                clock.mark(now);
+                            }
+                        }
+                        // The pause marks (empty frames) still go on.
+                        Some(echo::Guard::Mute(clock)) if clock.holds(now) => {
+                            passed.retain(Vec::is_empty);
+                        }
+                        _ => {}
+                    }
                     // A full queue drops the frame, as the capture
                     // callback did before the meter sat in between.
                     for frame in passed {
@@ -1360,7 +1548,7 @@ mod tests {
         let (tx, mut rx) = mpsc::channel::<AudioFrame>(64);
         let events = Arc::new(Mutex::new(Vec::<LevelEvent>::new()));
         let sink = events.clone();
-        let relay = tokio::spawn(meter_relay(tap_rx, tx, None, move |ev| {
+        let relay = tokio::spawn(meter_relay(tap_rx, tx, None, None, move |ev| {
             sink.lock().push(ev)
         }));
 
@@ -1415,7 +1603,7 @@ mod tests {
         let events = Arc::new(Mutex::new(Vec::<LevelEvent>::new()));
         let sink = events.clone();
         let gate = Some(VoiceGate::default());
-        let relay = tokio::spawn(meter_relay(tap_rx, tx, gate, move |ev| {
+        let relay = tokio::spawn(meter_relay(tap_rx, tx, gate, None, move |ev| {
             sink.lock().push(ev)
         }));
         let frame = |level: i16| -> Vec<i16> {
@@ -1453,7 +1641,7 @@ mod tests {
 
     #[test]
     fn a_microphone_window_is_a_conversation() {
-        assert_eq!(Mode::of(AudioSource::Microphone), Mode::Conversation);
+        assert_eq!(Mode::of(AudioSource::Microphone), Mode::FACE_TO_FACE);
         assert_eq!(Mode::of(AudioSource::System), Mode::default());
         assert!(AudioSource::Microphone.is_continuous());
         assert!(!AudioSource::System.is_continuous());
