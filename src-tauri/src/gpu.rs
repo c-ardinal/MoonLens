@@ -37,6 +37,30 @@ pub fn offload_devices() -> Vec<String> {
     Vec::new()
 }
 
+/// Model parameters for a llama.cpp model with `gpu_layers` layers on
+/// the GPU. Every llama.cpp model (translation, explain, and any added
+/// later) is loaded through here, so where a model runs is decided in
+/// one place.
+///
+/// With no layers on the GPU ("GPU off", or a model that does not fit),
+/// the GPUs are left out of the model entirely. Otherwise llama.cpp keeps
+/// them in the context's scheduler and still sends the prompt's matrix
+/// products there, copying the CPU-side weights for every batch: the
+/// prompt is then read about 30 times slower than on the CPU alone.
+/// (whisper.cpp needs nothing here: without `use_gpu` it creates no GPU
+/// backend at all.)
+#[cfg(feature = "local-llm")]
+pub fn llama_model_params(
+    gpu_layers: u32,
+) -> Result<llama_cpp_2::model::params::LlamaModelParams, llama_cpp_2::LlamaCppError> {
+    let mp = llama_cpp_2::model::params::LlamaModelParams::default().with_n_gpu_layers(gpu_layers);
+    if gpu_layers == 0 {
+        mp.with_devices(&[])
+    } else {
+        Ok(mp)
+    }
+}
+
 /// Free memory, in bytes, on the GPUs llama.cpp offloads to (it spreads
 /// a model over all of them). `None`: no GPU, or the driver does not
 /// report it.

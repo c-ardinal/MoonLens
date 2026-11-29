@@ -1,0 +1,1 @@
+- With the GPU turned off, local models (translation, explain) now run on the CPU only. Before, llama.cpp still sent the prompt's work to the GPU and copied the weights for every batch, so reading the prompt was about 30 times slower and translations often timed out.
