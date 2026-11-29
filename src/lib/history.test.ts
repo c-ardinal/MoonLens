@@ -1,6 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import type { HistoryEntry } from './ipc';
-import { applyFilter, bothText, countByFilter, filterOf, kindLabel, nextSelection } from './history';
+import {
+  applyFilter,
+  bothText,
+  countByFilter,
+  filterOf,
+  kindLabel,
+  nextSelection,
+  rangeIds,
+  selectedEntries,
+  toggleId
+} from './history';
 
 const row = (id: number, kind: string): HistoryEntry => ({
   id,
@@ -95,5 +105,25 @@ describe('bothText', () => {
     expect(bothText({ source_text: 'One\nTwo\nThree', result_text: '一\n三' }, lines)).toBe(
       'One\n一\n\nTwo\n\nThree\n三'
     );
+  });
+});
+
+describe('multi-selection', () => {
+  const list = [1, 2, 3, 4, 5].map((id) => ({ id }));
+  it('selects a range in list order, either direction', () => {
+    expect(rangeIds(list, 2, 4)).toEqual([2, 3, 4]);
+    expect(rangeIds(list, 4, 2)).toEqual([2, 3, 4]);
+  });
+  it('falls back to the target when the anchor is hidden', () => {
+    expect(rangeIds(list, 9, 3)).toEqual([3]);
+    expect(rangeIds(list, null, 3)).toEqual([3]);
+  });
+  it('toggles one id', () => {
+    expect(toggleId([1, 3], 2)).toEqual([1, 3, 2]);
+    expect(toggleId([1, 3], 3)).toEqual([1]);
+  });
+  it('keeps list order and drops hidden ids', () => {
+    expect(selectedEntries(rows, [9, 3, 42], null).map((e) => e.id)).toEqual([3, 9]);
+    expect(selectedEntries(rows, [], rows[1]).map((e) => e.id)).toEqual([2]);
   });
 });

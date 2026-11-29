@@ -28,12 +28,15 @@
     countByFilter,
     kindLabel,
     nextSelection,
+    rangeIds,
     relativeLabel,
+    selectedEntries,
+    toggleId,
     type HistoryFilter
   } from '$lib/history';
   import {
     getSettings,
-    exportHistoryEntry,
+    exportHistoryEntries,
     getSubtitleRecord,
     listHistory,
     onHistoryChanged,
@@ -54,29 +57,75 @@
   let refreshTimer: ReturnType<typeof setTimeout> | undefined;
   let keepHistory = $state<boolean | null>(null);
   let filter = $state<HistoryFilter>('all');
+  /** 詳細欄の表示項目（最後にクリックした項目）。 */
   let selectedId = $state<number | null>(null);
+  /** 複数選択（Ctrl・Shift＋クリック）。空は詳細欄の項目のみ選択。 */
+  let selectedIds = $state<number[]>([]);
+  /** Shift＋クリックの範囲の起点。 */
+  let anchorId: number | null = null;
 
   const visible = $derived(applyFilter(entries, filter));
   const counts = $derived(countByFilter(entries));
   const current = $derived(visible.find((e) => e.id === nextSelection(visible, selectedId)) ?? null);
+  /** 操作対象（表示順、表示外は除外）。 */
+  const targets = $derived(selectedEntries(visible, selectedIds, current));
+  const targetIds = $derived(targets.map((e) => e.id));
 
-  type CopyWhich = 'source' | 'result' | 'both';
+  /** 1 件の選択（通常のクリック・未選択項目の右クリック）。 */
+  function selectOne(id: number | null) {
+    selectedId = id;
+    selectedIds = id === null ? [] : [id];
+    anchorId = id;
+  }
 
-  async function copy(entry: HistoryEntry, which: CopyWhich) {
-    if (which === 'source') {
-      if (entry.source_text) void copyText(entry.source_text, t('common:source'));
-    } else if (which === 'result') {
-      if (entry.result_text) void copyText(entry.result_text, resultLabel(entry));
+  function onItemClick(e: HistoryEntry, ev: MouseEvent) {
+    if (ev.shiftKey) {
+      selectedIds = rangeIds(visible, anchorId ?? current?.id ?? null, e.id);
+    } else if (ev.ctrlKey || ev.metaKey) {
+      selectedIds = toggleId(targetIds, e.id);
+      anchorId = e.id;
     } else {
-      // 字幕記録：行単位で原文・訳文を交互に配置
-      const lines = entry.kind === 'subtitle' ? (await getSubtitleRecord(entry.id).catch(() => null))?.lines : undefined;
-      void copyText(bothText(entry, lines), t('common:both'));
+      selectOne(e.id);
+      return;
+    }
+    selectedId = e.id;
+  }
+
+  let listEl = $state<HTMLUListElement>();
+  /** 一覧のキー操作（一覧へのフォーカス中のみ）：Ctrl＋A で表示中の全件、Esc で選択解除。 */
+  function onListKey(ev: KeyboardEvent) {
+    if (!listEl?.contains(document.activeElement)) return;
+    if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'a') {
+      ev.preventDefault();
+      selectedIds = visible.map((e) => e.id);
+    } else if (ev.key === 'Escape') {
+      selectOne(current?.id ?? null);
     }
   }
 
-  /** 結果欄の名称（QR は翻訳なし）。 */
-  const resultLabel = (e: HistoryEntry) => (e.kind === 'qr' ? t('history:content') : t('common:translated_text'));
-  const resultCopyLabel = (e: HistoryEntry) => (e.kind === 'qr' ? t('history:copy_content') : t('common:copy_translation'));
+  type CopyWhich = 'source' | 'result' | 'both';
+
+  /** コピー：複数件は表示順で連結（項目間は空行区切り）。 */
+  async function copy(list: HistoryEntry[], which: CopyWhich) {
+    const parts = await Promise.all(
+      list.map(async (e) => {
+        if (which === 'source') return e.source_text ?? '';
+        if (which === 'result') return e.result_text ?? '';
+        // 字幕記録：行単位で原文・訳文を交互に配置
+        const lines = e.kind === 'subtitle' ? (await getSubtitleRecord(e.id).catch(() => null))?.lines : undefined;
+        return bothText(e, lines);
+      })
+    );
+    const text = parts.filter(Boolean).join('\n\n');
+    if (!text) return;
+    const label = which === 'source' ? t('common:source') : which === 'result' ? resultLabel(list) : t('common:both');
+    void copyText(text, label);
+  }
+
+  /** 結果欄の名称（QR は翻訳なし）。複数件は全件 QR の場合のみ「内容」。 */
+  const isQr = (list: HistoryEntry[]) => list.length > 0 && list.every((e) => e.kind === 'qr');
+  const resultLabel = (list: HistoryEntry[]) => (isQr(list) ? t('history:content') : t('common:translated_text'));
+  const resultCopyLabel = (list: HistoryEntry[]) => (isQr(list) ? t('history:copy_content') : t('common:copy_translation'));
 
   /** 内容の選択肢（コピー・出力で共通の順序：訳文・原文・併記）。 */
   const CONTENTS: [SubtitleExportContent, string][] = [
@@ -86,10 +135,14 @@
   ];
   const COPY_OF: Record<SubtitleExportContent, CopyWhich> = { translated: 'result', original: 'source', both: 'both' };
 
-  async function save(e: HistoryEntry, format: SubtitleExportFormat, content: SubtitleExportContent) {
+  async function save(list: HistoryEntry[], format: SubtitleExportFormat, content: SubtitleExportContent) {
     const label = format === 'srt' ? 'SRT' : t('common:text');
     try {
-      const path = await exportHistoryEntry(e.id, format, content);
+      const path = await exportHistoryEntries(
+        list.map((e) => e.id),
+        format,
+        content
+      );
       if (path) notify(t('subtitle-record-detail:label_exported_file', { label, file: path.split(/[\\/]/).pop() ?? '' }));
     } catch (err) {
       notifyError(t('subtitle-record-detail:label_export_failed_error', { label, error: errorText(err) }));
@@ -97,46 +150,56 @@
   }
 
   /**
-   * コピー・出力の内容の副メニュー（訳文・原文・併記）。対象の文がない内容は無効。
-   * 併記のコピーは原文・訳文の双方が必要（片方のみは訳文・原文のコピーと同一）。
+   * コピー・出力の内容の副メニュー（訳文・原文・併記）。対象の文が 1 件もない内容は無効。
+   * 併記のコピーは選択全体に原文・訳文の双方が必要（片方のみは訳文・原文のコピーと同一）。
    */
   function contentChildren(
-    e: HistoryEntry,
+    list: HistoryEntry[],
     prefix: string,
     run: (content: SubtitleExportContent) => void,
     bothNeedsBoth: boolean
   ): ContextItem[] {
+    const has = (pick: (e: HistoryEntry) => boolean) => list.some(pick);
     return CONTENTS.map(([content, label]) => ({
       id: `${prefix}-${content}`,
-      label: content === 'translated' ? resultLabel(e) : t(label),
+      label: content === 'translated' ? resultLabel(list) : t(label),
       enabled:
         content === 'translated'
-          ? !!e.result_text
+          ? has((e) => !!e.result_text)
           : content === 'original'
-            ? !!e.source_text
+            ? has((e) => !!e.source_text)
             : bothNeedsBoth
-              ? !!e.source_text && !!e.result_text
-              : !!(e.source_text || e.result_text),
+              ? has((e) => !!e.source_text) && has((e) => !!e.result_text)
+              : has((e) => !!(e.source_text || e.result_text)),
       run: () => run(content)
     }));
   }
 
-  /** 一覧の右クリック：コピー・出力（各内容の副メニュー）・削除。 */
+  /**
+   * 一覧の右クリック：コピー・出力（各内容の副メニュー）・削除。
+   * 選択中の項目上は選択全体、未選択の項目上は当該 1 件へ選択を変更。SRT は 1 件のみ。
+   */
   function onItemMenu(e: HistoryEntry) {
-    selectedId = e.id;
+    if (!targetIds.includes(e.id)) selectOne(e.id);
+    const list = selectedEntries(visible, selectedIds, current);
     const items: ContextItem[] = [
-      { id: 'copy', label: t('common:copy'), children: contentChildren(e, 'copy', (c) => copy(e, COPY_OF[c]), true) },
+      { id: 'copy', label: t('common:copy'), children: contentChildren(list, 'copy', (c) => copy(list, COPY_OF[c]), true) },
       {
         id: 'txt',
         label: t('common:export_text'),
         separator: true,
-        children: contentChildren(e, 'txt', (c) => save(e, 'txt', c), false)
+        children: contentChildren(list, 'txt', (c) => save(list, 'txt', c), false)
       }
     ];
-    if (e.kind === 'subtitle') {
-      items.push({ id: 'srt', label: t('common:export_srt'), children: contentChildren(e, 'srt', (c) => save(e, 'srt', c), false) });
+    if (list.some((x) => x.kind === 'subtitle')) {
+      items.push({
+        id: 'srt',
+        label: t('common:export_srt'),
+        enabled: list.length === 1,
+        children: contentChildren(list, 'srt', (c) => save(list, 'srt', c), false)
+      });
     }
-    items.push({ id: 'delete', label: t('common:delete'), danger: true, separator: true, run: () => remove(e) });
+    items.push({ id: 'delete', label: t('common:delete'), danger: true, separator: true, run: () => remove(list) });
     offerContextItems(items);
   }
 
@@ -185,33 +248,44 @@
   }
 
   /**
-   * 個別削除：即時に削除し、通知の「取消」で元の id・日時のまま復元。
+   * 削除（複数件は一括）：即時に削除し、通知の「取消」で元の id・日時のまま全件復元。
    * 削除は実行済みのため、通知の表示中にアプリを終了しても削除結果は維持。
    */
-  async function remove(entry: HistoryEntry) {
+  async function remove(list: HistoryEntry[]) {
+    if (list.length === 0) return;
+    const ids = list.map((e) => e.id);
     // 選択は隣接項目へ移動（先頭への移動を回避）
-    const i = visible.findIndex((e) => e.id === entry.id);
-    const neighbour = visible[i + 1] ?? visible[i - 1] ?? null;
+    const last = visible.findIndex((e) => e.id === ids[ids.length - 1]);
+    const rest = (from: HistoryEntry[]) => from.find((e) => !ids.includes(e.id)) ?? null;
+    const neighbour = rest(visible.slice(last + 1)) ?? rest(visible.slice(0, Math.max(0, last)).reverse());
+    const snapshots = list.map((e) => $state.snapshot(e));
     // 応答前に一覧から除外：連打時の同一項目への重複操作を防止
-    entries = entries.filter((e) => e.id !== entry.id);
-    selectedId = neighbour?.id ?? null;
-    let deleted: number;
-    let record: SubtitleRecord | null;
-    try {
-      ({ deleted, record } = await deleteHistoryEntry(entry.id));
-    } catch (e) {
-      notifyError(t('history:delete_failed_error', { error: errorText(e) }));
-      restores += 1;
-      return;
+    entries = entries.filter((e) => !ids.includes(e.id));
+    selectOne(neighbour?.id ?? null);
+    const done: { entry: HistoryEntry; record: SubtitleRecord | null }[] = [];
+    let failure: unknown = null;
+    for (const entry of snapshots) {
+      try {
+        const { deleted, record } = await deleteHistoryEntry(entry.id);
+        // 削除済みの項目（0 行）：取消の対象なし
+        if (deleted > 0) done.push({ entry, record });
+      } catch (e) {
+        failure = e;
+      }
     }
-    // 削除済みの項目（0 行）：取消の対象なし
-    if (deleted === 0) return;
+    if (failure !== null) {
+      notifyError(t('history:delete_failed_error', { error: errorText(failure) }));
+      restores += 1;
+    }
+    if (done.length === 0) return;
     const toast = undoable({
-      text: t('history:1_history_item_deleted'),
+      text: done.length === 1 ? t('history:1_history_item_deleted') : t('history:n_items_deleted', { count: done.length }),
       failure: t('common:restore_failed'),
       undo: async () => {
-        await restoreHistoryEntry($state.snapshot(entry), record);
-        selectedId = entry.id;
+        for (const d of done) await restoreHistoryEntry(d.entry, d.record);
+        selectedId = done[0].entry.id;
+        selectedIds = done.map((d) => d.entry.id);
+        anchorId = selectedId;
         restores += 1;
       }
     });
@@ -226,6 +300,7 @@
       undoToasts.clear();
       const count = await clearHistory();
       entries = [];
+      selectOne(null);
       confirmClear = false;
       notify(t('history:history_cleared_count_items', { count }));
     } catch (e) {
@@ -238,6 +313,8 @@
   const filterIndex = (v: string) => HISTORY_FILTERS.findIndex((f) => f.value === v);
   const filterMotion = (a: string, b: string): Effect => (filterIndex(b) > filterIndex(a) ? 'slide-left' : 'slide-right');
 </script>
+
+<svelte:window onkeydown={onListKey} />
 
 <!-- 画面高へ固定：一覧・詳細は各自でスクロール（画面全体のはみ出し防止） -->
 <main class="px-body history mx-auto flex max-w-5xl flex-col gap-4 px-4 py-6 sm:px-6">
@@ -299,8 +376,9 @@
       {/if}
     </div>
   {:else if entries.length > 0}
+    <div class="flex min-w-0 items-center gap-2">
     <div
-      class="scrollbar-minimal flex gap-1 overflow-x-auto"
+      class="scrollbar-minimal flex min-w-0 gap-1 overflow-x-auto"
       role="tablist"
       aria-label={t('history:type')}
     >
@@ -318,11 +396,16 @@
         </button>
       {/each}
     </div>
+    {#if targets.length > 1}
+      <span class="ml-auto shrink-0 text-sm tabular-nums text-ink-muted" role="status">{t('history:n_selected', { n: targets.length })}</span>
+    {/if}
+    </div>
 
     <div class="grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)] gap-3 sm:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
       <ul
         class="scrollbar-minimal flex min-h-0 flex-col gap-1.5 overflow-y-auto"
         aria-label={t('history:history_list')}
+        bind:this={listEl}
         use:replay={{ key: filter, effect: filterMotion }}
       >
         {#if visible.length === 0}
@@ -333,16 +416,18 @@
         {#each visible as e (e.id)}
           <li>
             <button
-              class="w-full rounded-ml border px-2.5 py-[var(--ml-row-pad)] text-left transition {current?.id === e.id
+              class="w-full rounded-ml border px-2.5 py-[var(--ml-row-pad)] text-left transition {targetIds.includes(e.id)
                 ? 'border-accent/60 bg-accent-soft'
                 : 'border-border bg-surface-elevated hover:border-accent/40'}"
               aria-current={current?.id === e.id ? 'true' : undefined}
-              onclick={() => (selectedId = e.id)}
+              aria-pressed={targetIds.includes(e.id)}
+              onclick={(ev) => onItemClick(e, ev)}
               oncontextmenu={() => onItemMenu(e)}
               onkeydown={(ev) => {
                 if (ev.key === 'Delete') {
                   ev.preventDefault();
-                  void remove(e);
+                  // 対象は強調表示中の選択（フォーカス位置の行ではない）
+                  if (targets.length > 0) void remove(targets);
                 }
               }}
             >
@@ -375,7 +460,7 @@
             {@render section(t('common:source'), t('common:copy_source'), current.source_text, 'font-mono text-xs text-ink-muted')}
           {/if}
           {#if current.result_text}
-            {@render section(resultLabel(current), resultCopyLabel(current), current.result_text, 'text-sm')}
+            {@render section(resultLabel([current]), resultCopyLabel([current]), current.result_text, 'text-sm')}
           {/if}
         {/snippet}
 

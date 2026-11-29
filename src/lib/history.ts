@@ -117,3 +117,24 @@ export function bothText(
   }
   return [entry.source_text, entry.result_text].filter(Boolean).join('\n\n');
 }
+
+/** Shift＋クリックの範囲選択：表示順で起点〜対象の id。起点が表示外なら対象のみ。 */
+export function rangeIds(visible: Pick<HistoryEntry, 'id'>[], anchor: number | null, target: number): number[] {
+  const to = visible.findIndex((e) => e.id === target);
+  if (to < 0) return [];
+  const from = anchor === null ? -1 : visible.findIndex((e) => e.id === anchor);
+  if (from < 0) return [target];
+  const [a, b] = from <= to ? [from, to] : [to, from];
+  return visible.slice(a, b + 1).map((e) => e.id);
+}
+
+/** Ctrl＋クリックの追加・解除。 */
+export function toggleId(ids: number[], id: number): number[] {
+  return ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id];
+}
+
+/** 選択中の項目（表示順、表示外は除外）。選択なしは `fallback` の 1 件。 */
+export function selectedEntries(visible: HistoryEntry[], ids: number[], fallback: HistoryEntry | null): HistoryEntry[] {
+  const picked = visible.filter((e) => ids.includes(e.id));
+  return picked.length > 0 ? picked : fallback ? [fallback] : [];
+}

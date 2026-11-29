@@ -126,7 +126,7 @@ macro_rules! all_commands {
             ipc::delete_history_entry,
             ipc::restore_history_entry,
             ipc::get_subtitle_record,
-            ipc::export_history_entry,
+            ipc::export_history_entries,
             ipc::pick_input_files,
             ipc::start_file_subtitle,
             ipc::cancel_file_subtitle,

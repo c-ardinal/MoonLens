@@ -423,6 +423,18 @@ pub fn render_entry(source: Option<&str>, result: Option<&str>, content: ExportC
     format!("{}\n", parts.join("\n\n"))
 }
 
+/// Several exported rows in one file: each piece ends with a newline, so
+/// joining with one more leaves a blank line between rows. Empty pieces
+/// (a row without the chosen text) are skipped.
+pub fn join_exports(pieces: &[String]) -> String {
+    pieces
+        .iter()
+        .filter(|p| !p.trim().is_empty())
+        .map(String::as_str)
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 fn file_name_at(at: chrono::NaiveDateTime, format: ExportFormat) -> String {
     crate::tr!(
         "subtitle-record:moonlens_subtitles_time_ext",
@@ -433,6 +445,16 @@ fn file_name_at(at: chrono::NaiveDateTime, format: ExportFormat) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn several_rows_join_with_a_blank_line() {
+        let pieces = [
+            super::render_entry(Some("A"), Some("あ"), super::ExportContent::Both),
+            super::render_entry(Some("B"), None, super::ExportContent::Translated),
+            super::render_entry(Some("C"), Some("し"), super::ExportContent::Translated),
+        ];
+        assert_eq!(super::join_exports(&pieces), "A\n\nあ\n\nし\n");
+    }
+
     #[test]
     fn a_plain_entry_exports_the_chosen_text() {
         let (src, res) = (Some("Hello\nWorld"), Some("こんにちは\n世界"));
