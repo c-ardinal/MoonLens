@@ -398,6 +398,7 @@ export const recordTranslation = (args: {
   source_text: string;
   result_text: string;
   provider: string | null;
+  model: string | null;
   via_cloud: boolean;
 }) => safeInvoke<void>('record_translation', { args });
 

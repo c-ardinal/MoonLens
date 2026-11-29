@@ -73,7 +73,7 @@ pub trait Engine: Send + Sync {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Translated {
     pub text: String,
-    /// Display name of the model (see [`crate::pipeline::model_label`]).
+    /// Display name of the model (see [`crate::providers::Provider::model_label`]).
     pub model: Option<String>,
 }
 

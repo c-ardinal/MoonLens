@@ -40,8 +40,8 @@ pub struct TaskResult {
     pub task: String,
     pub output: TaskOutput,
     pub used_provider: String,
-    /// Display name of the model `used_provider` ran (built-in local LLM
-    /// only, see [`model_label`]).
+    /// Display name of the model `used_provider` ran (see
+    /// [`crate::providers::Provider::model_label`]).
     pub used_model: Option<String>,
     pub via_cloud: bool,
     pub latency_ms: u64,
@@ -487,7 +487,9 @@ impl Pipeline {
                     return Ok(TaskResult {
                         task: format!("{capability:?}").to_lowercase(),
                         output: out,
-                        used_model: model_label(&self.settings.snapshot(), &id),
+                        // The instance that ran it: a model switched
+                        // during the request is not the one that answered.
+                        used_model: prov.model_label().map(str::to_string),
                         used_provider: id,
                         via_cloud: !prov.is_local(),
                         latency_ms: started.elapsed().as_millis() as u64,
@@ -655,6 +657,7 @@ impl Pipeline {
             None,
             Some(payload),
             Some(&res.used_provider),
+            res.used_model.as_deref(),
             res.via_cloud,
         );
         Some(CaptureFlowResult {
@@ -1097,9 +1100,13 @@ impl Pipeline {
             bundle.result = TaskResult {
                 task: "translate".into(),
                 output: TaskOutput::Text(text),
-                used_model: cached
-                    .first()
-                    .and_then(|c| model_label(&self.settings.snapshot(), &c.provider)),
+                // The cache key holds the engine configuration: an entry
+                // comes from the model its provider runs now.
+                used_model: cached.first().and_then(|c| {
+                    let providers = self.providers.read();
+                    let label = providers.get(&c.provider)?.model_label();
+                    label.map(str::to_string)
+                }),
                 used_provider: cached
                     .first()
                     .map(|c| c.provider.clone())
@@ -1298,6 +1305,7 @@ impl Pipeline {
             Some(&sources.join(layout::BLOCK_SEPARATOR)),
             Some(whole.as_str()).filter(|t| !t.is_empty()),
             Some(&first.used_provider),
+            first.used_model.as_deref(),
             first.via_cloud,
         );
         // The capture's text in reading order, including blocks served
@@ -1383,19 +1391,19 @@ impl Pipeline {
         source_text: Option<&str>,
         result_text: Option<&str>,
         provider: Option<&str>,
+        model: Option<&str>,
         via_cloud: bool,
     ) {
         let s = self.settings.snapshot();
         if !s.storage.keep_history {
             return;
         }
-        let model = provider.and_then(|p| model_label(&s, p));
         if let Err(e) = self.storage.append_with_model(
             kind,
             source_text,
             result_text,
             provider,
-            model.as_deref(),
+            model,
             via_cloud,
             None,
         ) {
@@ -1743,20 +1751,6 @@ fn engine_fingerprint(
     translation_cache::fingerprint(
         std::iter::once(env!("CARGO_PKG_VERSION")).chain(engines.iter().map(String::as_str)),
     )
-}
-
-/// Display name of the model a built-in local LLM provider runs (history,
-/// result footers). `None` for every other provider (OCR, QR, plugins…).
-pub fn model_label(s: &crate::settings::schema::Settings, provider: &str) -> Option<String> {
-    if provider != LOCAL_LLM_ID && provider != LOCAL_ASSIST_ID {
-        return None;
-    }
-    let empty = serde_json::Value::Object(Default::default());
-    let cfg = s.providers.configs.get(provider).unwrap_or(&empty);
-    Some(crate::providers::translate_llama::model_label(
-        provider, cfg,
-    ))
-    .filter(|l| !l.is_empty())
 }
 
 fn pick_chain(s: &crate::settings::schema::Settings, cap: Capability) -> TaskChain {

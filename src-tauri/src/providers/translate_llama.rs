@@ -112,7 +112,7 @@ pub fn default_model_for(id: &str) -> &'static str {
 /// Display name of the model provider `id` runs with `cfg`: the catalog
 /// label, or the path of a custom `model_path` (the default model when
 /// `model` is unknown, as [`LlamaTranslator::new`] loads it).
-pub fn model_label(id: &str, cfg: &serde_json::Value) -> String {
+fn model_label(id: &str, cfg: &serde_json::Value) -> String {
     if let Some(p) = cfg
         .get("model_path")
         .and_then(|v| v.as_str())
@@ -465,6 +465,9 @@ pub fn take_utf8(buf: &mut Vec<u8>) -> String {
 impl Provider for LlamaTranslator {
     fn id(&self) -> &str {
         &self.id
+    }
+    fn model_label(&self) -> Option<&str> {
+        Some(self.label.as_str()).filter(|l| !l.is_empty())
     }
     fn capabilities(&self) -> &[Capability] {
         match self.style {

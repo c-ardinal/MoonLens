@@ -188,7 +188,7 @@
       resultLang = target;
       model = res.firstModel;
       latencyMs = Math.round(performance.now() - started);
-      await saveHistory(inputText, output, usedProvider, cloud);
+      await saveHistory(inputText, output, usedProvider, res.firstModel, cloud);
     } catch (e) {
       if (id !== runId) return;
       error = parseError(e);
@@ -207,6 +207,7 @@
     src: string,
     dst: string,
     usedProvider: string | null,
+    usedModel: string | null,
     cloud: boolean
   ): Promise<void> {
     if (!src.trim() || !dst.trim()) return;
@@ -217,6 +218,7 @@
         source_text: src,
         result_text: dst,
         provider: usedProvider,
+        model: usedModel,
         via_cloud: cloud
       });
       lastSavedKey = key;
