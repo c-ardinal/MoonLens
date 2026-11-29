@@ -69,6 +69,9 @@ pub fn sweep(limit: Option<Duration>, waiting: Waiting, translation_model: Optio
     if ocr_ocrs::unload_idle(limit) {
         tracing::info!("freed unused text recogniser (ocrs)");
     }
+    if crate::align::unload_idle(limit) {
+        tracing::info!("freed unused phrase aligner");
+    }
 }
 
 /// Look at the models every [`TICK`] for the rest of the run.

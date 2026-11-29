@@ -3,6 +3,7 @@
 //! The binary crate delegates to `run()`; keeping the top-level logic in a
 //! library makes it easier to embed in tests or alternate frontends.
 
+pub mod align;
 pub mod app;
 pub mod app_identity;
 pub mod attach;

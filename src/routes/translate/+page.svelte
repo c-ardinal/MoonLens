@@ -12,6 +12,9 @@
   import { t } from '$lib/i18n';
   import { holdMotion } from '$lib/pixel/motion.svelte';
   import PixelTitle from '$lib/components/PixelTitle.svelte';
+  import AlignedText from '$lib/components/AlignedText.svelte';
+  import { alignmentFor } from '$lib/align.svelte';
+  import { caretOffset, selectionOffsets } from '$lib/caret';
   import InfoButton from '$lib/components/InfoButton.svelte';
   import { resultInfo } from '$lib/info-rows';
   import { onDestroy, onMount } from 'svelte';
@@ -36,6 +39,8 @@
   let targetLang = $state('ja');
   let inputText = $state('');
   let resultText = $state('');
+  /** 表示中の訳文の原文（入力欄の編集後は語句対応の対象外）。 */
+  let resultSource = $state('');
   /** 表示中の訳文の言語（選択欄の変更後も訳文の言語を保持）。 */
   let resultLang = 'ja';
   let translating = $state(false);
@@ -64,6 +69,34 @@
   let rerun = false;
   /** Last saved (source, result), to skip duplicate history rows. */
   let lastSavedKey = '';
+
+  /** 原文・訳文の語句対応。原文は入力欄の非編集時に重ねる表示層で強調。 */
+  const alignment = $derived(resultText && resultSource === inputText ? alignmentFor(inputText, resultText) : null);
+  let inputEl = $state<HTMLTextAreaElement | null>(null);
+  let overlayEl = $state<HTMLDivElement | null>(null);
+  let editing = $state(false);
+  /** 入力欄のスクロールバー幅（表示層の折返し位置を一致）。 */
+  let scrollbarWidth = $state(0);
+  const showOverlay = $derived(!!alignment && !editing);
+
+  function syncOverlay(): void {
+    if (!inputEl || !overlayEl) return;
+    scrollbarWidth = inputEl.offsetWidth - inputEl.clientWidth;
+    overlayEl.scrollTop = inputEl.scrollTop;
+  }
+  $effect(() => {
+    if (showOverlay && overlayEl) syncOverlay();
+  });
+
+  /** 表示層のクリック：入力欄の該当位置から編集開始。表示層の選択範囲は入力欄へ継承。 */
+  function editAt(e: MouseEvent): void {
+    if (!inputEl || !overlayEl) return;
+    const range = selectionOffsets(overlayEl);
+    const at = range ? null : caretOffset(overlayEl, e.clientX, e.clientY);
+    inputEl.focus();
+    if (range) inputEl.setSelectionRange(range[0], range[1]);
+    else if (at != null) inputEl.setSelectionRange(at, at);
+  }
 
   const charCount = $derived(inputText.length);
   const canTranslate = $derived(!translating && inputText.trim().length > 0);
@@ -157,6 +190,7 @@
 
     const id = ++runId;
     const target = targetLang;
+    const source = inputText;
     translating = true;
     progress = null;
     error = null;
@@ -165,7 +199,7 @@
       // 行単位・長文は文単位の区間で順次翻訳（前の区間を文脈に参照）。
       // 入力は未加工：意図的な空行を訳文でも維持
       const res = await translateLines(
-        inputText.includes('\n') ? inputText : text,
+        source.includes('\n') ? source : text,
         async (line, history) => {
           const r = await request(line, history);
           return {
@@ -185,10 +219,11 @@
       const cloud = res.firstViaCloud;
       if (id !== runId) return;
       resultText = output;
+      resultSource = source;
       resultLang = target;
       model = res.firstModel;
       latencyMs = Math.round(performance.now() - started);
-      await saveHistory(inputText, output, usedProvider, res.firstModel, cloud);
+      await saveHistory(source, output, usedProvider, res.firstModel, cloud);
     } catch (e) {
       if (id !== runId) return;
       error = parseError(e);
@@ -238,7 +273,10 @@
       [sourceLang, targetLang] = [written, sourceLang];
     }
     if (resultText) {
+      // 未編集の組（原文・訳文が対応）は入替後も語句対応を維持
+      const paired = resultSource === inputText;
       [inputText, resultText] = [resultText, inputText];
+      resultSource = paired ? inputText : '';
       resultLang = targetLang;
       model = null;
       latencyMs = null;
@@ -341,8 +379,14 @@
 
   <div class="panes grid gap-3 sm:grid-cols-2">
     <section class="flex min-h-0 min-w-0 flex-col rounded-ml border border-border bg-surface-elevated shadow-ml">
+      <div class="relative flex min-h-0 flex-1">
       <textarea
+        bind:this={inputEl}
         class="scrollbar-minimal min-h-0 w-full flex-1 resize-none rounded-t-ml bg-transparent p-3 text-sm leading-relaxed outline-none"
+        class:text-transparent={showOverlay}
+        onfocus={() => (editing = true)}
+        onblur={() => (editing = false)}
+        onscroll={syncOverlay}
         placeholder={t('translate:text_to_translate_ctrl_enter_to_translate')}
         aria-label={t('translate:source_text')}
         spellcheck="false"
@@ -353,6 +397,21 @@
         }}
         onkeydown={onKeyDown}
       ></textarea>
+      {#if showOverlay}
+        <!-- 原文の語句対応：入力欄と同一配置の表示層（クリックで該当位置から編集）。寸法は入力欄へ追従するため格子監査の対象外 -->
+        <div
+          bind:this={overlayEl}
+          class="src-overlay p-3 text-sm leading-relaxed"
+          style:padding-right="calc(0.75rem + {scrollbarWidth}px)"
+          aria-hidden="true"
+          data-grid-exempt
+          onclick={editAt}
+          onwheel={(e) => inputEl && (inputEl.scrollTop += e.deltaY)}
+        >
+          <AlignedText {alignment} side="source" pinnable={false} />
+        </div>
+      {/if}
+      </div>
       <div class="flex items-center justify-between gap-2 h-14 border-t border-border px-3">
         <span class="text-xs tabular-nums text-ink-faint">
           {t('translate:chars_n', { n: charCount.toLocaleString() })}
@@ -404,7 +463,7 @@
             {/if}
           </div>
         {:else if resultText}
-          <p class="whitespace-pre-wrap break-words" data-testid="translate-result">{resultText}</p>
+          <p class="whitespace-pre-wrap break-words" data-testid="translate-result">{#if alignment}<AlignedText {alignment} side="target" />{:else}{resultText}{/if}</p>
         {:else}
           <p class="text-ink-faint">{translating ? t('common:translating') : t('translate:translation')}</p>
         {/if}
@@ -443,6 +502,19 @@
 </main>
 
 <style>
+  /* 入力欄へ重ねる原文の表示層：入力欄と同一の折返し・スクロール位置。語句以外の箇所は入力欄へ透過 */
+  .src-overlay {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    white-space: pre-wrap;
+    overflow-wrap: break-word;
+    pointer-events: none;
+  }
+  .src-overlay :global(.ph) {
+    pointer-events: auto;
+    cursor: text;
+  }
   /* 残余の高さを 2 欄へ等分。極小ウィンドウは下限を維持し、画面全体のスクロールへ移行 */
   .panes {
     flex: 1 0 320px;

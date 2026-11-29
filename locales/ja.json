@@ -1,5 +1,7 @@
 {
   "@language": "日本語",
+  "align-model:not_supported": "本環境は非対応",
+  "align-model:note": "原文・訳文の対応語句の強調に使用",
   "app-glossaries:add_app": "アプリ追加",
   "app-glossaries:app_with_count": "{name}（{n} 件）",
   "app-glossaries:delete_app_glossary": "アプリの用語集を削除",
@@ -685,6 +687,8 @@
   "settings:overlap": "重複区間",
   "settings:parallel_translations": "並列翻訳数",
   "settings:performance": "パフォーマンス",
+  "settings:phrase_links": "語句対応",
+  "settings:phrase_links_description": "カーソル位置の語句と対応する原文・訳文の語句を強調",
   "settings:pins_terms_in_the_source_to_the": "原文中の用語を指定の訳語に固定。",
   "settings:plain_da_de_aru": "常体（だ・である）",
   "settings:polite_desu_masu": "敬体（です・ます）",

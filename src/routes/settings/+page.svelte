@@ -36,6 +36,7 @@
   import LocalModels from '$lib/components/LocalModels.svelte';
   import AsrModels from '$lib/components/AsrModels.svelte';
   import OcrModels from '$lib/components/OcrModels.svelte';
+  import AlignModel from '$lib/components/AlignModel.svelte';
   import DataLocations from '$lib/components/DataLocations.svelte';
   import Plugins from '$lib/components/Plugins.svelte';
   import LayoutSets from '$lib/components/LayoutSets.svelte';
@@ -271,7 +272,7 @@
 
   /** 選択中の行（選択帯と説明欄の対象）。 */
   const rows = provideRowSelection();
-  const MODEL_COMPONENTS = ['llm-translate', 'llm-assist', 'ocr', 'asr'];
+  const MODEL_COMPONENTS = ['llm-translate', 'llm-assist', 'ocr', 'asr', 'align'];
   const component = $derived(shown && 'component' in shown.section ? shown.section.component : null);
   let modelsMounted = $state(false);
   $effect(() => {
@@ -435,6 +436,7 @@
               <div style:display={component === 'llm-assist' ? null : 'none'}><LocalModels role="assistant" /></div>
               <div style:display={component === 'ocr' ? null : 'none'}><OcrModels /></div>
               <div style:display={component === 'asr' ? null : 'none'}><AsrModels /></div>
+              <div style:display={component === 'align' ? null : 'none'}><AlignModel /></div>
             {/key}
           {/if}
           {#if component === 'data'}

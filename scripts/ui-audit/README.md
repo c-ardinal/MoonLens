@@ -74,6 +74,8 @@ node scripts/ui-audit/overflow-audit.mjs build --sizes xlarge --shots out/   # �
 `title`／`aria-label`／`placeholder`／`alt` 属性）と `<html lang>` の未更新を検出。CI が毎回実行。
 初回表示は日本語の控えから開始するため、表示中の言語切替（再描画）の検査を兼用。
 
+`data-user-text`：利用者の文字列（原文・訳文の語句分割等）。日本語の文言との一致を検査対象外へ。
+
 ```sh
 npm run audit:i18n
 node scripts/ui-audit/i18n-audit.mjs build --shots out/   # 各状態の画面も保存

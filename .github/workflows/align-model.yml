@@ -1,0 +1,67 @@
+name: align-model
+
+# 語句対応モデル（LaBSE 第 8 層切出し・埋込表のみ int8）と語彙の生成・掲載。
+# 生成手順：bench/align/build_model.py（入力・依存の版を固定し、出力は常に同一）。
+# 出力の sha256 を src-tauri/src/align/model.rs の値と照合し、一致時のみ
+# GitHub Releases `models-labse-align-v1` へ掲載（既存の同名ファイルは置換）。
+#
+# 起動：PR へ `align-model-release` ラベルを付与、または手動実行（既定ブランチへ統合後）。
+
+on:
+  pull_request:
+    types: [labeled]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: align-model
+  cancel-in-progress: false
+
+env:
+  TAG: models-labse-align-v1
+  # Hugging Face `Xenova/LaBSE`（Apache-2.0）の固定版。
+  HF_REVISION: 147002d501fc76ecd313c631999ea796520fea74
+  SRC_MODEL_SHA256: 339cd9a1832a80c8f78eeb27ba1fdf4b3eaa7415e19458651f1659c38bf1de9a
+  SRC_TOKENIZER_SHA256: 09216b42d2697b7b4a26ac05ff09ba8bf52dc19b896c5ceee8bbff9f39055322
+
+jobs:
+  publish:
+    if: github.event_name == 'workflow_dispatch' || github.event.label.name == 'align-model-release'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - name: 入力の取得・照合
+        run: |
+          mkdir -p src out
+          base="https://huggingface.co/Xenova/LaBSE/resolve/$HF_REVISION"
+          curl -fsSL --retry 4 -o src/model.onnx "$base/onnx/model.onnx"
+          curl -fsSL --retry 4 -o src/tokenizer.json "$base/tokenizer.json"
+          echo "$SRC_MODEL_SHA256  src/model.onnx" | sha256sum -c -
+          echo "$SRC_TOKENIZER_SHA256  src/tokenizer.json" | sha256sum -c -
+      - name: 生成
+        run: |
+          pip install onnx==1.23.2 onnxruntime==1.32.0 numpy==2.5.5
+          python -I bench/align/build_model.py src/model.onnx src/tokenizer.json out
+      - name: 出力の照合（model.rs の sha256）
+        run: |
+          for pair in ENCODER:labse-align-l8.onnx VOCAB:labse-vocab.txt; do
+            want=$(grep -oE "${pair%%:*}_SHA256: &str = \"[0-9a-f]{64}\"" src-tauri/src/align/model.rs | grep -oE '[0-9a-f]{64}')
+            test -n "$want"
+            echo "$want  out/${pair#*:}" | sha256sum -c -
+          done
+      - name: 掲載
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" \
+            --target "${{ github.event.pull_request.head.sha || github.sha }}" \
+            --title "Phrase-link model (LaBSE layer 8)" \
+            --notes "LaBSE (Apache-2.0, https://huggingface.co/sentence-transformers/LaBSE) cut after layer 8, embedding table int8. Built by bench/align/build_model.py from Xenova/LaBSE@$HF_REVISION." \
+            --latest=false
+          gh release upload "$TAG" out/labse-align-l8.onnx out/labse-vocab.txt --clobber

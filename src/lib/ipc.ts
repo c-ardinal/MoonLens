@@ -303,6 +303,45 @@ export const deleteAsrModel = (id: string) => safeInvoke<void>('delete_asr_model
 export const selectAsrModel = (id: string) => safeInvoke<void>('select_asr_model', { id });
 export const onAsrProgress = (handler: (p: LlmProgress) => void): Promise<UnlistenFn> =>
   listen<LlmProgress>('moonlens://asr-model-progress', (e) => handler(e.payload));
+/** 語句対応モデル（任意取得）の状態。 */
+export interface AlignModelStatus {
+  id: string;
+  label: string;
+  size: number;
+  license: string;
+  license_url: string;
+  /** 当該環境での実行可否。 */
+  supported: boolean;
+  installed: boolean;
+  downloading: boolean;
+  partial_bytes: number;
+}
+export const alignModelStatus = () =>
+  safeInvoke<AlignModelStatus>('align_model_status', undefined, {
+    id: 'labse-align',
+    label: 'LaBSE',
+    size: 0,
+    license: '',
+    license_url: '',
+    supported: false,
+    installed: false,
+    downloading: false,
+    partial_bytes: 0
+  });
+export const installAlignModel = () => safeInvoke<void>('install_align_model');
+export const cancelAlignDownload = () => safeInvoke<boolean>('cancel_align_download');
+export const deleteAlignModel = () => safeInvoke<void>('delete_align_model');
+export const onAlignProgress = (handler: (p: LlmProgress) => void): Promise<UnlistenFn> =>
+  listen<LlmProgress>('moonlens://align-model-progress', (e) => handler(e.payload));
+/** 語句対応モデルの取得・削除の通知（対応結果の再取得用）。 */
+export const onAlignModelChanged = (handler: () => void): Promise<UnlistenFn> =>
+  listen('moonlens://align-model', () => handler());
+/**
+ * 原文・訳文の語句の対応（UTF-16 位置の `[原文開始, 原文終了, 訳文開始, 訳文終了]`）。
+ * モデル未取得時は null。
+ */
+export const alignTexts = (source: string, target: string) =>
+  safeInvoke<[number, number, number, number][] | null>('align_texts', { source, target }, null);
 export const showMain = () => safeInvoke<void>('show_main');
 /** メインウィンドウの画面構築完了の通知（起動時の表示切替）。 */
 export const mainWindowReady = () => safeInvoke<void>('main_window_ready');

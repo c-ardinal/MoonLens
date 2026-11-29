@@ -1,6 +1,7 @@
 //! Tauri command handlers exposed to the Svelte frontend.
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -926,6 +927,172 @@ pub async fn select_asr_model(id: String, state: State<'_, AppState>) -> Result<
     state.settings.save(next).map_err(|e| e.to_string())?;
     state.pipeline.rebuild_providers();
     Ok(())
+}
+
+/// The phrase-alignment model (optional download), for the settings.
+#[derive(serde::Serialize)]
+pub struct AlignModelStatus {
+    pub id: &'static str,
+    pub label: &'static str,
+    pub size: u64,
+    pub license: &'static str,
+    pub license_url: &'static str,
+    /// Whether this build and platform can run it.
+    pub supported: bool,
+    pub installed: bool,
+    pub downloading: bool,
+    pub partial_bytes: u64,
+}
+
+/// Windows drop their cached alignments when the model comes or goes.
+const ALIGN_MODEL_EVENT: &str = "moonlens://align-model";
+
+fn models_dir() -> Result<PathBuf, String> {
+    ocr_ocrs::default_models_dir().ok_or_else(|| "no data dir".to_string())
+}
+
+#[tauri::command]
+pub async fn align_model_status() -> Result<AlignModelStatus, String> {
+    use crate::align::{self, model};
+    let dir = models_dir()?;
+    Ok(AlignModelStatus {
+        id: model::ID,
+        label: model::LABEL,
+        size: model::total_size(),
+        license: model::LICENSE,
+        license_url: model::LICENSE_URL,
+        supported: align::supported(),
+        installed: model::installed(&dir) && crate::providers::ocr_onnx::installed(&dir),
+        downloading: ALIGN_INSTALL.running.load(Ordering::SeqCst)
+            || model_store::is_downloading(model::ID),
+        partial_bytes: model::partial_bytes(&dir),
+    })
+}
+
+/// Download (or resume) the phrase-alignment model, plus ONNX Runtime
+/// when it is missing. Progress: `moonlens://align-model-progress`.
+/// `moonlens://align-model` follows on every outcome (done, failed,
+/// cancelled), so a settings view mounted mid-download can refresh.
+#[tauri::command]
+pub async fn install_align_model(app: AppHandle) -> Result<(), String> {
+    if ALIGN_INSTALL.running.swap(true, Ordering::SeqCst) {
+        return Err("already downloading".to_string());
+    }
+    ALIGN_INSTALL.cancelled.store(false, Ordering::SeqCst);
+    let result = install_align_files(&app).await;
+    ALIGN_INSTALL.running.store(false, Ordering::SeqCst);
+    let _ = app.emit(ALIGN_MODEL_EVENT, ());
+    result
+}
+
+/// The whole installation (ONNX Runtime + model files): running, and a
+/// cancel request that holds across its stages.
+struct AlignInstall {
+    running: AtomicBool,
+    cancelled: AtomicBool,
+}
+
+static ALIGN_INSTALL: AlignInstall = AlignInstall {
+    running: AtomicBool::new(false),
+    cancelled: AtomicBool::new(false),
+};
+
+fn align_cancelled() -> Result<(), String> {
+    if ALIGN_INSTALL.cancelled.load(Ordering::SeqCst) {
+        Err("cancelled".to_string())
+    } else {
+        Ok(())
+    }
+}
+
+async fn install_align_files(app: &AppHandle) -> Result<(), String> {
+    use crate::align::model;
+    // Held across every stage (ONNX Runtime included) so the models
+    // folder cannot move mid-installation.
+    let _writing = begin_download()?;
+    let dir = models_dir()?;
+    let need: u64 = model::FILES
+        .iter()
+        .map(|f| model_store::bytes_still_needed(&model::dir(&dir), f))
+        .sum();
+    if let Some(free) = model_store::free_space(&dir) {
+        if free < need + model_store::FREE_SPACE_MARGIN {
+            return Err(user_error::coded(
+                "disk_full",
+                not_enough_space(need + model_store::FREE_SPACE_MARGIN, free),
+            ));
+        }
+    }
+    crate::providers::ocr_onnx::install(&dir, None)
+        .await
+        .map_err(|e| user_error::download(&e))?;
+    align_cancelled()?;
+    let total = model::total_size();
+    let mut done = 0u64;
+    for f in model::FILES {
+        align_cancelled()?;
+        let base = done;
+        let app = app.clone();
+        let cb: Box<model_store::ProgressCb> = Box::new(move |id, downloaded, _| {
+            let downloaded = base + downloaded;
+            let _ = app.emit(
+                "moonlens://align-model-progress",
+                LlmProgress {
+                    id: id.to_string(),
+                    downloaded,
+                    total,
+                    fraction: (downloaded as f32 / total.max(1) as f32).clamp(0.0, 1.0),
+                },
+            );
+        });
+        model_store::install(&model::dir(&dir), &f, Some(&*cb))
+            .await
+            .map_err(|e| {
+                if e.to_string() == "cancelled" {
+                    "cancelled".to_string()
+                } else {
+                    user_error::download(&e)
+                }
+            })?;
+        done += f.size;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn cancel_align_download() -> Result<bool, String> {
+    let running = ALIGN_INSTALL.running.load(Ordering::SeqCst);
+    if running {
+        ALIGN_INSTALL.cancelled.store(true, Ordering::SeqCst);
+    }
+    Ok(model_store::cancel(crate::align::model::ID) || running)
+}
+
+#[tauri::command]
+pub async fn delete_align_model(app: AppHandle) -> Result<(), String> {
+    let dir = models_dir()?;
+    crate::align::unload();
+    tokio::task::spawn_blocking(move || crate::align::model::remove(&dir))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())?;
+    let _ = app.emit(ALIGN_MODEL_EVENT, ());
+    Ok(())
+}
+
+/// Links between the phrases of `source` and `target` as
+/// `[source start, source end, target start, target end]` in UTF-16
+/// units; `None` without the model.
+#[tauri::command]
+pub async fn align_texts(source: String, target: String) -> Result<Option<Vec<[u32; 4]>>, String> {
+    let dir = models_dir()?;
+    tokio::task::spawn_blocking(move || {
+        crate::align::align(&dir, &source, &target)
+            .map(|links| links.map(|l| crate::align::utf16_ranges(&source, &l, &target)))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())
 }
 
 /// Pick a `.moonlens-plugin` archive (or a plugin directory) with the

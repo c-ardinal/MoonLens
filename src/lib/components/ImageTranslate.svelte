@@ -38,6 +38,8 @@
     type FittedSize
   } from '$lib/lens-overlay';
   import FlowText from '$lib/components/FlowText.svelte';
+  import AlignedText from './AlignedText.svelte';
+  import { alignmentFor } from '$lib/align.svelte';
   import { scanlineHole } from '$lib/pixel/scanline';
   import { parseError, type UiError } from '$lib/errors';
   import { extractText } from '$lib/result';
@@ -415,12 +417,13 @@
       </div>
       <ol class="min-h-0 flex-1 divide-y divide-border overflow-y-auto">
         {#each blocks as b, i (i)}
+          {@const al = b.same_language ? null : alignmentFor(b.source, b.translation)}
           <li class="px-4 py-2.5 text-sm">
-            <p class="text-xs break-words whitespace-pre-wrap text-ink-faint">{b.source}</p>
+            <p class="text-xs break-words whitespace-pre-wrap text-ink-faint">{#if al}<AlignedText alignment={al} side="source" />{:else}{b.source}{/if}</p>
             {#if b.same_language}
               <p class="mt-1 text-xs text-ink-faint">{t('image:not_translated')}</p>
             {:else if b.translation != null}
-              <p class="mt-1 break-words whitespace-pre-wrap select-text">{b.translation}</p>
+              <p class="mt-1 break-words whitespace-pre-wrap select-text">{#if al}<AlignedText alignment={al} side="target" />{:else}{b.translation}{/if}</p>
             {:else}
               <p class="mt-1 text-xs text-ink-faint">{t('image:waiting_to_translate')}</p>
             {/if}
