@@ -38,6 +38,7 @@
     attachOpen = false,
     fit = 'idle',
     menuOpen = $bindable(false),
+    concealed = false,
     lead,
     children,
     el = $bindable(),
@@ -103,6 +104,8 @@
     onattach: () => void;
     onadd: () => void;
     onclose: () => void;
+    /** タイトルバーの非表示（自動非表示モード）。 */
+    concealed?: boolean;
   } = $props();
 
   const items = $derived<BarItem[]>([
@@ -224,4 +227,4 @@
   ]);
 </script>
 
-<WindowTitleBar {items} label={t('lens-actions:window_translation_controls')} {lead} {children} bind:menuOpen bind:el />
+<WindowTitleBar {items} label={t('lens-actions:window_translation_controls')} {lead} {children} {concealed} bind:menuOpen bind:el />

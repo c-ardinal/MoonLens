@@ -76,6 +76,13 @@ pub struct Appearance {
     pub font_family_ui: String,
     pub font_family_mono: String,
     pub reduced_motion: bool,
+    /// Translation windows (window translation, audio translation) show
+    /// their title bar and frame only while the pointer is on the title
+    /// bar (see `auto_hide.rs`).
+    pub auto_hide_title_bar: bool,
+    /// Seconds after the pointer left the title bar before it hides.
+    #[schemars(range(min = 1.0, max = 10.0))]
+    pub auto_hide_delay_s: f32,
 }
 
 impl Default for Appearance {
@@ -90,6 +97,8 @@ impl Default for Appearance {
             font_family_ui: "Inter Variable".into(),
             font_family_mono: "JetBrains Mono".into(),
             reduced_motion: false,
+            auto_hide_title_bar: false,
+            auto_hide_delay_s: 3.0,
         }
     }
 }
@@ -170,6 +179,9 @@ pub struct Hotkeys {
     /// Subtitle: switch every window between letting the mouse through
     /// to the app underneath (default) and taking it (select / copy).
     pub toggle_subtitle_operate: String,
+    /// Translation windows: switch the auto-hide of their title bar and
+    /// frame on or off (`appearance.auto_hide_title_bar`).
+    pub toggle_auto_hide_title_bar: String,
     pub open_command_palette: String,
     pub open_history: String,
     pub reverse_image_search: String,
@@ -188,6 +200,7 @@ impl Default for Hotkeys {
             hold_window_original: "CommandOrControl+Shift+O".into(),
             toggle_subtitle: "CommandOrControl+Shift+S".into(),
             toggle_subtitle_operate: "CommandOrControl+Shift+Y".into(),
+            toggle_auto_hide_title_bar: "CommandOrControl+Shift+F".into(),
             open_command_palette: "CommandOrControl+K".into(),
             open_history: "CommandOrControl+Shift+H".into(),
             reverse_image_search: "CommandOrControl+Shift+G".into(),
@@ -212,6 +225,7 @@ pub struct Triggers {
     pub hold_window_original: String,
     pub toggle_subtitle: String,
     pub toggle_subtitle_operate: String,
+    pub toggle_auto_hide_title_bar: String,
     pub open_command_palette: String,
     pub open_history: String,
 }

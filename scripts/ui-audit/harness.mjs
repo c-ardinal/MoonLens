@@ -303,6 +303,9 @@ export async function walkWindows(browser, url, { only = null, lang = 'ja' } = {
       await visit(pg, `lens-${w}-idle`);
       await pg.evaluate((blocks) => window.__emit('moonlens://lens-live', { kind: 'blocks', blocks, translating: false, provider: 'PLaMo', via_cloud: false }), BLOCKS);
       await wait(pg, 300); await visit(pg, `lens-${w}`);
+      // タイトルバー自動非表示：非表示中（訳文・走査演出は表示）
+      await pg.evaluate(() => window.__emit('moonlens://chrome-shown', false)); await wait(pg, 100); await visit(pg, `lens-${w}-chrome-off`);
+      await pg.evaluate(() => window.__emit('moonlens://chrome-shown', true)); await wait(pg, 100);
       await pg.evaluate(() => window.__emit('moonlens://lens-pause', true)); await wait(pg, 100); await visit(pg, `lens-${w}-paused`);
       await pg.evaluate(() => window.__emit('moonlens://lens-pause', false)); await wait(pg, 100);
       // 読上：ON と見送り理由の案内（縦メニューへ収納中の幅は縦メニュー経由）
@@ -350,6 +353,9 @@ export async function walkWindows(browser, url, { only = null, lang = 'ja' } = {
       await emit({ kind: 'status', phase: 'recognizing' }); await m('recognizing');
       await emit({ kind: 'status', phase: 'translating' });
       await emit({ kind: 'chunk', id: 1, original: 'And so, my fellow Americans,', translated: 'そして、同胞であるアメリカ国民の皆さん、' }); await m('chunk');
+      // タイトルバー自動非表示：非表示中（字幕欄の背景・処理中の表示は維持）
+      await pg.evaluate(() => window.__emit('moonlens://chrome-shown', false)); await m('chrome-off');
+      await pg.evaluate(() => window.__emit('moonlens://chrome-shown', true));
       await pg.mouse.move(w / 2, 20); await m('hover');
       await emit({ kind: 'candidate', phrase: 'Thank you.' }); await m('candidate');
       // タイトルバーの縦メニュー（収納項目が有る幅のみ）
