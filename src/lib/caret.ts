@@ -20,8 +20,23 @@ export function caretOffset(container: HTMLElement, x: number, y: number): numbe
     }
   }
   if (!node || !container.contains(node)) return null;
-  const range = doc.createRange();
+  return textOffset(container, node, offset);
+}
+
+function textOffset(container: HTMLElement, node: Node, offset: number): number {
+  const range = container.ownerDocument.createRange();
   range.setStart(container, 0);
   range.setEnd(node, offset);
   return range.toString().length;
+}
+
+/**
+ * `container` 内の選択範囲（UTF-16 位置の開始・終了）。選択無し・範囲外・空の選択は null。
+ */
+export function selectionOffsets(container: HTMLElement): [number, number] | null {
+  const sel = container.ownerDocument.getSelection();
+  if (!sel || sel.rangeCount === 0 || sel.isCollapsed) return null;
+  const r = sel.getRangeAt(0);
+  if (!container.contains(r.startContainer) || !container.contains(r.endContainer)) return null;
+  return [textOffset(container, r.startContainer, r.startOffset), textOffset(container, r.endContainer, r.endOffset)];
 }

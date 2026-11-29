@@ -14,7 +14,7 @@
   import PixelTitle from '$lib/components/PixelTitle.svelte';
   import AlignedText from '$lib/components/AlignedText.svelte';
   import { alignmentFor } from '$lib/align.svelte';
-  import { caretOffset } from '$lib/caret';
+  import { caretOffset, selectionOffsets } from '$lib/caret';
   import InfoButton from '$lib/components/InfoButton.svelte';
   import { resultInfo } from '$lib/info-rows';
   import { onDestroy, onMount } from 'svelte';
@@ -88,12 +88,14 @@
     if (showOverlay && overlayEl) syncOverlay();
   });
 
-  /** 表示層のクリック：入力欄の該当位置から編集開始。 */
+  /** 表示層のクリック：入力欄の該当位置から編集開始。表示層の選択範囲は入力欄へ継承。 */
   function editAt(e: MouseEvent): void {
     if (!inputEl || !overlayEl) return;
-    const at = caretOffset(overlayEl, e.clientX, e.clientY);
+    const range = selectionOffsets(overlayEl);
+    const at = range ? null : caretOffset(overlayEl, e.clientX, e.clientY);
     inputEl.focus();
-    if (at != null) inputEl.setSelectionRange(at, at);
+    if (range) inputEl.setSelectionRange(range[0], range[1]);
+    else if (at != null) inputEl.setSelectionRange(at, at);
   }
 
   const charCount = $derived(inputText.length);
