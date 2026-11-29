@@ -12,9 +12,9 @@
 //! So work on the CPU takes [`turn`]s: one engine at a time has every
 //! core. Turns are fair (first come, first served). An engine that
 //! computes in many short steps (the translation model, token by token)
-//! keeps its turn and calls [`Turn::between_steps`]: it gives way to a
-//! waiting engine once it has had the CPU as long as that engine last
-//! had it. Under a steady stream of OCR reads both then get about half
+//! keeps its turn and calls [`Turn::between_steps`]: it gives way to
+//! waiting engines once it has had the CPU as long as each of them on
+//! average while it waited (bounded by [`MAX_SLICE`]). Under a steady stream of OCR reads both then get about half
 //! of the time; a turn per token would let the translation compute one
 //! token per read.
 //!
@@ -23,15 +23,21 @@
 //! while holding one (the lock is not re-entrant).
 
 use parking_lot::{FairMutex, FairMutexGuard};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 static TURN: FairMutex<()> = FairMutex::new(());
+/// Engines waiting for [`TURN`].
+static WAITING: AtomicUsize = AtomicUsize::new(0);
 
 /// How long a turn lasts at least before it is shared again: checking
 /// for a waiting engine costs little, handing over costs a few cache
 /// misses.
 const MIN_SLICE: Duration = Duration::from_millis(20);
+/// How long a turn lasts at most before it is shared, however long the
+/// others kept the CPU.
+const MAX_SLICE: Duration = Duration::from_millis(1000);
 
 /// The right to compute on the CPU until it is dropped.
 pub struct Turn {
@@ -48,17 +54,32 @@ impl Turn {
         if self.since.elapsed() < self.slice {
             return;
         }
+        let others = WAITING.load(Ordering::SeqCst);
+        if others == 0 {
+            return;
+        }
         let away = Instant::now();
         FairMutexGuard::bump(&mut self.guard);
-        self.slice = away.elapsed().max(MIN_SLICE);
+        self.slice = next_slice(away.elapsed(), others);
         self.since = Instant::now();
     }
 }
 
+/// The share of a long computation after it gave way to `others`
+/// engines for `away`: as long as each of them had on average. With
+/// the whole time away, two long computations beside OCR would take
+/// each other's share as their own and grow without end.
+fn next_slice(away: Duration, others: usize) -> Duration {
+    (away / others.max(1) as u32).clamp(MIN_SLICE, MAX_SLICE)
+}
+
 /// Wait for and take the CPU. See the module documentation.
 pub fn turn() -> Turn {
+    WAITING.fetch_add(1, Ordering::SeqCst);
+    let guard = TURN.lock();
+    WAITING.fetch_sub(1, Ordering::SeqCst);
     Turn {
-        guard: TURN.lock(),
+        guard,
         since: Instant::now(),
         slice: MIN_SLICE,
     }
@@ -88,8 +109,25 @@ fn physical_or(physical: Option<usize>, logical: usize) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Arc;
+
+    #[test]
+    fn slices_follow_the_average_wait_and_stay_bounded() {
+        let ms = Duration::from_millis;
+        assert_eq!(next_slice(ms(300), 1), ms(300));
+        assert_eq!(next_slice(ms(300), 2), ms(150));
+        assert_eq!(next_slice(ms(5), 1), MIN_SLICE);
+        assert_eq!(next_slice(ms(5000), 1), MAX_SLICE);
+        // Two long computations beside reads of 30 ms: each slice is
+        // half of (the other's slice + a read), which settles at 30 ms
+        // instead of growing.
+        let (mut a, mut b) = (MIN_SLICE, MIN_SLICE);
+        for _ in 0..20 {
+            a = next_slice(b + ms(30), 2);
+            b = next_slice(a + ms(30), 2);
+        }
+        assert!(a <= ms(31) && b <= ms(31), "{a:?} {b:?}");
+    }
 
     #[test]
     fn the_physical_core_count_is_used_when_plausible() {
