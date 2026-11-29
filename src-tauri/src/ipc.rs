@@ -1007,6 +1007,9 @@ fn align_cancelled() -> Result<(), String> {
 
 async fn install_align_files(app: &AppHandle) -> Result<(), String> {
     use crate::align::model;
+    // Held across every stage (ONNX Runtime included) so the models
+    // folder cannot move mid-installation.
+    let _writing = begin_download()?;
     let dir = models_dir()?;
     let need: u64 = model::FILES
         .iter()
