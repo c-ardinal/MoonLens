@@ -85,7 +85,8 @@ export function streamItems(
       font: style.native,
       opacity: style.opacity,
       font_px: px(layout?.fontSize ?? 0),
-      align: layout?.vertical ? 'center' : (b.block.align ?? 'left'),
+      // 縦書きの原文：縦書きの訳文は列単位、横書きの訳文は枠内の中央揃え（FlowText と同一）。
+      align: layout?.vertical || b.block.vertical ? 'center' : (b.block.align ?? 'left'),
       lines: (layout?.vertical ? uprightCells(layout, b.block.align ?? 'left') : (layout?.lines ?? [])).map((l) => ({
         text: l.text,
         rect: [px(x + l.left), px(y + l.top), px(l.width), px(l.height)],

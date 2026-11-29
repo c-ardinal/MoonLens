@@ -347,6 +347,21 @@ describe('flowColumns', () => {
   });
 });
 
+describe('flowColumns overflow', () => {
+  it('keeps no column left of the box when the text does not fit', () => {
+    const r = flowColumns('漢'.repeat(200), {
+      width: 24,
+      height: 44,
+      rows: [{ left: 2, top: 2, width: 20, height: 40 }],
+      align: 'left',
+      maxFont: 18,
+      measure
+    });
+    expect(r.lines.length).toBeGreaterThan(0);
+    expect(r.lines.every((l) => l.left >= -l.width / 2)).toBe(true);
+  });
+});
+
 describe('writesVertically', () => {
   it('is true for Japanese and Chinese, false for other scripts', () => {
     expect(writesVertically('ありがとう。君のおかげだ')).toBe(true);

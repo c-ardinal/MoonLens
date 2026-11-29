@@ -47,6 +47,12 @@ describe('streamItems', () => {
     expect(item.lines.every((l) => l.rect[2] === 20 && l.rect[3] === 20)).toBe(true);
   });
 
+  it('centres a horizontal translation of vertical source text, as the window does', () => {
+    const boxes = liveBoxes([block({ vertical: true, align: 'left' })], new Set(), 1);
+    const [item] = streamItems(boxes, new Map([[boxes[0].rect.key, layout()]]), 1, 0);
+    expect(item.align).toBe('center');
+  });
+
   it('keeps the background off a picture beside the rows', () => {
     const rows: [number, number, number, number][] = [
       [10, 10, 180, 20],

@@ -398,16 +398,21 @@ export function flowColumns(text: string, o: FlowOptions): FlowResult {
     grow: 0,
     rows: o.rows.map((c) => ({ left: c.top, top: o.width - (c.left + c.width), width: c.height, height: c.width }))
   });
+  // Columns that run past the box's left edge (text that does not fit
+  // even at the smallest font) are dropped, as rows past its bottom are
+  // clipped in horizontal text.
   return {
     ...turned,
     vertical: true,
-    lines: turned.lines.map((l) => ({
-      text: l.text,
-      left: o.width - (l.top + l.height),
-      top: l.left,
-      width: l.height,
-      height: l.width,
-      textWidth: l.textWidth
-    }))
+    lines: turned.lines
+      .map((l) => ({
+        text: l.text,
+        left: o.width - (l.top + l.height),
+        top: l.left,
+        width: l.height,
+        height: l.width,
+        textWidth: l.textWidth
+      }))
+      .filter((l) => l.left >= -l.width / 2)
   };
 }
