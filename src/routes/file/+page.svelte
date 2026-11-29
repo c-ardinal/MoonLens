@@ -165,10 +165,16 @@
     pageResults = new Map();
   }
 
-  /** 画像・PDF の一覧を作成（PDF はページへ展開）。読込不可の PDF は理由を通知し除外。 */
-  async function buildSheets(paths: string[]): Promise<Sheet[]> {
-    closeDocs();
+  /**
+   * 画像・PDF の一覧を作成（PDF はページへ展開）。開いた文書は呼出し側で採用・破棄。
+   * 読込不可の PDF は除外し、最初の理由を返却。
+   */
+  async function buildSheets(
+    paths: string[]
+  ): Promise<{ sheets: Sheet[]; docs: Map<string, PdfDocument>; failure: UiError | null }> {
     const out: Sheet[] = [];
+    const opened = new Map<string, PdfDocument>();
+    let failure: UiError | null = null;
     for (const path of paths) {
       if (fileKind(path) === 'image') {
         out.push({ path, page: null, pages: 1 });
@@ -176,15 +182,18 @@
       }
       try {
         const doc = await openPdf(new Uint8Array(await readPdfFile(path)));
-        if (docs.has(path)) await docs.get(path)!.close();
-        docs.set(path, doc);
+        opened.get(path)?.close().catch(() => {});
+        opened.set(path, doc);
         for (let page = 1; page <= doc.pages; page++) out.push({ path, page, pages: doc.pages });
       } catch (e) {
-        error ??= pdfError(e);
+        failure ??= pdfError(e);
       }
     }
-    return out;
+    return { sheets: out, docs: opened, failure };
   }
+
+  /** 一覧の作成の世代：後発のファイルの選択・ペーストより前の作成結果を破棄。 */
+  let opens = 0;
 
   /**
    * ファイルを開始：種別で処理を振分け（画像・PDF：一覧で順次表示、動画・音声：字幕生成を順次実行）。
@@ -211,12 +220,19 @@
       }
     }
     if (sheetPaths.length > 0) {
+      const seq = ++opens;
       shows++;
       const failure = error;
-      error = null;
       const built = await buildSheets(sheetPaths);
-      const skipped = error;
-      sheets = built;
+      if (seq !== opens) {
+        for (const doc of built.docs.values()) doc.close().catch(() => {});
+        return;
+      }
+      closeDocs();
+      docs = built.docs;
+      const skipped = built.failure;
+      sheets = built.sheets;
+      error = null;
       await stepSheet(1, -1);
       // 字幕生成側・PDF の読込の失敗を表示後も通知
       error ??= skipped ?? failure;
@@ -271,6 +287,7 @@
     if (!file) return;
     e.preventDefault();
     error = null;
+    opens++;
     shows++;
     sheets = [];
     closeDocs();
