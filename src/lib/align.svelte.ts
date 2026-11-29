@@ -1,5 +1,5 @@
 /**
- * 原文・訳文の語句対応の表示状態：対応の取得（初回ホバー時、結果は共有の保持領域へ保存）と、
+ * 原文・訳文の語句対応の表示状態：対応の取得（初回ホバー時、結果は共有の保持領域へ保存、履歴の項目は記録）と、
  * 注目中の語句（ホバー・クリックで固定）。原文側・訳文側の表示部品（AlignedText）で 1 個を共有。
  */
 
@@ -27,11 +27,11 @@ function watchModel() {
   });
 }
 
-function fetchLinks(source: string, target: string): Promise<TokenLink[] | null> {
-  const key = `${source}\u0000${target}`;
+function fetchLinks(source: string, target: string, historyId: number | null): Promise<TokenLink[] | null> {
+  const key = `${historyId ?? ''}\u0000${source}\u0000${target}`;
   let p = cache.get(key);
   if (!p) {
-    p = alignTexts(source, target).catch(() => null);
+    p = alignTexts(source, target, historyId).catch(() => null);
     cache.set(key, p);
     if (cache.size > CACHE_LIMIT) cache.delete(cache.keys().next().value as string);
   }
@@ -50,9 +50,11 @@ export class Alignment {
   pinned = $state<Focus | null>(null);
   #loading = false;
 
+  /** `historyId`：履歴の項目（照合結果を記録・再利用）。 */
   constructor(
     readonly source: string,
-    readonly target: string
+    readonly target: string,
+    readonly historyId: number | null = null
   ) {
     this.#pairs = pairRanges(source, target);
     this.sourceUnits = this.#pairs.flatMap((p) => phraseUnits(source, p.source));
@@ -72,7 +74,8 @@ export class Alignment {
       this.#pairs.map(async (pair) => {
         const links = await fetchLinks(
           this.source.slice(pair.source.start, pair.source.end),
-          this.target.slice(pair.target.start, pair.target.end)
+          this.target.slice(pair.target.start, pair.target.end),
+          this.historyId
         );
         if (!links) return null;
         const su = this.sourceUnits.filter((u) => inside(u, pair.source));
@@ -125,12 +128,16 @@ export class Alignment {
 // eslint-disable-next-line svelte/prefer-svelte-reactivity -- 描画に無関係の保持領域
 const instances = new Map<string, Alignment>();
 
-export function alignmentFor(source: string | null | undefined, target: string | null | undefined): Alignment | null {
+export function alignmentFor(
+  source: string | null | undefined,
+  target: string | null | undefined,
+  historyId: number | null = null
+): Alignment | null {
   if (!source?.trim() || !target?.trim()) return null;
-  const key = `${source}\u0000${target}`;
+  const key = `${historyId ?? ''}\u0000${source}\u0000${target}`;
   let a = instances.get(key);
   if (!a) {
-    a = new Alignment(source, target);
+    a = new Alignment(source, target, historyId);
     instances.set(key, a);
     if (instances.size > CACHE_LIMIT) instances.delete(instances.keys().next().value as string);
   }

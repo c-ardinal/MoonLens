@@ -1082,17 +1082,49 @@ pub async fn delete_align_model(app: AppHandle) -> Result<(), String> {
 
 /// Links between the phrases of `source` and `target` as
 /// `[source start, source end, target start, target end]` in UTF-16
-/// units; `None` without the model.
+/// units; `None` without the model. With `history_id`, links are kept
+/// with that history row and read back instead of computed again.
 #[tauri::command]
-pub async fn align_texts(source: String, target: String) -> Result<Option<Vec<[u32; 4]>>, String> {
+pub async fn align_texts(
+    source: String,
+    target: String,
+    history_id: Option<i64>,
+    state: State<'_, AppState>,
+) -> Result<Option<Vec<[u32; 4]>>, String> {
+    use sha2::{Digest, Sha256};
+    let pair = history_id.map(|_| {
+        let mut h = Sha256::new();
+        h.update(source.as_bytes());
+        h.update([0]);
+        h.update(target.as_bytes());
+        format!("{:x}", h.finalize())
+    });
+    if let (Some(id), Some(pair)) = (history_id, &pair) {
+        if let Ok(Some(json)) = state.storage.phrase_links(id, pair, crate::align::VERSION) {
+            if let Ok(links) = serde_json::from_str::<Vec<[u32; 4]>>(&json) {
+                return Ok(Some(links));
+            }
+        }
+    }
     let dir = models_dir()?;
-    tokio::task::spawn_blocking(move || {
+    let links = tokio::task::spawn_blocking(move || {
         crate::align::align(&dir, &source, &target)
             .map(|links| links.map(|l| crate::align::utf16_ranges(&source, &l, &target)))
     })
     .await
     .map_err(|e| e.to_string())?
-    .map_err(|e| e.to_string())
+    .map_err(|e| e.to_string())?;
+    if let (Some(id), Some(pair), Some(l)) = (history_id, &pair, &links) {
+        if let Ok(json) = serde_json::to_string(l) {
+            if let Err(e) = state
+                .storage
+                .set_phrase_links(id, pair, crate::align::VERSION, &json)
+            {
+                tracing::warn!("phrase links not stored: {e}");
+            }
+        }
+    }
+    Ok(links)
 }
 
 /// Pick a `.moonlens-plugin` archive (or a plugin directory) with the

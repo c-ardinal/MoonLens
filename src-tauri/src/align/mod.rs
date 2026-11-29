@@ -21,6 +21,10 @@ use std::time::{Duration, Instant};
 
 use parking_lot::Mutex;
 
+/// Names the model and the method behind stored links; links kept with
+/// another version are computed again.
+pub const VERSION: &str = "labse-align-v1/sentences-1";
+
 /// A source token and a translation token that match (byte ranges).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Link {
