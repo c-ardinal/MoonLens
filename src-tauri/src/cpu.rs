@@ -59,7 +59,11 @@ impl Turn {
             return;
         }
         let away = Instant::now();
+        // Waiting to take it back counts as waiting: another long
+        // computation then gives way to this one in turn.
+        WAITING.fetch_add(1, Ordering::SeqCst);
         FairMutexGuard::bump(&mut self.guard);
+        WAITING.fetch_sub(1, Ordering::SeqCst);
         self.slice = next_slice(away.elapsed(), others);
         self.since = Instant::now();
     }
@@ -198,6 +202,35 @@ mod tests {
         // One step per read would take 300 reads (9 s).
         assert!(took < Duration::from_millis(1200), "{took:?}");
         assert!(reads.load(Ordering::SeqCst) >= 3);
+    }
+
+    #[test]
+    fn two_long_computations_take_turns() {
+        // Two computations in short steps at once (a translation and an
+        // explanation): neither waits for the other to finish.
+        let steps = Arc::new(AtomicUsize::new(0));
+        let first_done_at = Arc::new(AtomicUsize::new(usize::MAX));
+        let run = |me: usize| {
+            let (steps, first_done_at) = (steps.clone(), first_done_at.clone());
+            std::thread::spawn(move || {
+                let mut turn = turn();
+                let mut mine = Vec::new();
+                for _ in 0..40 {
+                    turn.between_steps();
+                    std::thread::sleep(Duration::from_millis(2));
+                    mine.push(steps.fetch_add(1, Ordering::SeqCst));
+                }
+                drop(turn);
+                first_done_at.fetch_min(*mine.last().unwrap(), Ordering::SeqCst);
+                (me, mine)
+            })
+        };
+        let (a, b) = (run(0), run(1));
+        let (_, a) = a.join().unwrap();
+        let (_, b) = b.join().unwrap();
+        // Run one after the other, the first would finish at step 39.
+        let first = first_done_at.load(Ordering::SeqCst);
+        assert!(first > 50, "first finished at step {first}: {a:?} {b:?}");
     }
 
     #[test]
