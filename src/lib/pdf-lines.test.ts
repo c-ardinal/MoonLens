@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildLines, contextTail, renderScale, usableLines, type TextPiece } from './pdf-lines';
+import { buildLines, contextTail, isComplete, renderScale, usableLines, type TextPiece } from './pdf-lines';
 
 const piece = (text: string, x: number, y: number, width: number, extra: Partial<TextPiece> = {}): TextPiece => ({
   text,
@@ -115,5 +115,14 @@ describe('contextTail', () => {
 
   it('keeps at least the last block even when it is long', () => {
     expect(contextTail([{ source: 'x'.repeat(5000), translation: 'X' }], 100)).toHaveLength(1);
+  });
+});
+
+describe('isComplete', () => {
+  it('needs every block translated or kept as the same language', () => {
+    expect(isComplete({ blocks: [{ translation: 'A' }, { translation: null, same_language: true }] })).toBe(true);
+    expect(isComplete({ blocks: [] })).toBe(true);
+    expect(isComplete({ blocks: [{ translation: 'A' }, { translation: null }] })).toBe(false);
+    expect(isComplete({ blocks: [{}] })).toBe(false);
   });
 });

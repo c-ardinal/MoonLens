@@ -182,3 +182,10 @@ export function contextTail(
   }
   return out;
 }
+
+/** 全ブロックの翻訳の完了（同一言語のブロックを含む）。途中の失敗で未翻訳のブロックが残る結果は false。 */
+export function isComplete(result: {
+  blocks?: readonly { translation?: string | null; same_language?: boolean }[] | null;
+}): boolean {
+  return (result.blocks ?? []).every((b) => b.same_language || b.translation != null);
+}

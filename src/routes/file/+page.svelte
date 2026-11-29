@@ -24,8 +24,8 @@
   import { fileKind, initialView, type FileView } from '$lib/file-open';
   import { parseError, type UiError } from '$lib/errors';
   import { fileDrop, takeDropped } from '$lib/file-drop.svelte';
-  import { openPdf, type PdfDocument } from '$lib/pdf-document';
-  import { contextTail } from '$lib/pdf-lines';
+  import { openPdf, type PdfDocument, type RenderedPage } from '$lib/pdf-document';
+  import { contextTail, isComplete } from '$lib/pdf-lines';
 
   /** 表示中の画面。ファイルの種別で確定（画像：画像翻訳、動画・音声：字幕生成）。 */
   let view = $state<FileView>('idle');
@@ -69,8 +69,7 @@
   }
 
   /** PDF のページを表示（描画・テキスト層の取得、翻訳は表示側）。 */
-  async function showPdfPage(doc: PdfDocument, path: string, page: number) {
-    const rendered = await doc.page(page);
+  function showPdfPage(doc: PdfDocument, path: string, page: number, rendered: RenderedPage) {
     const name = doc.pages > 1 ? t('file:pdf_page_name', { name: baseName(path), page }) : baseName(path);
     image = {
       id: ++opened,
@@ -88,23 +87,41 @@
           target
         ),
       cached: (target) => pageResults.get(pageKey(path, page, target)) ?? null,
-      ondone: (result, target) => pageResults.set(pageKey(path, page, target), result)
+      // 未翻訳のブロックが残る結果（途中の失敗）は保持せず、再表示時に再翻訳
+      ondone: (result, target) => {
+        if (isComplete(result)) pageResults.set(pageKey(path, page, target), result);
+      }
     };
     view = 'image';
   }
 
-  /** 一覧の項目を表示。失敗時は表示中の画面を維持し、理由を通知。表示の可否を返却。 */
-  async function showSheetAt(index: number): Promise<boolean> {
+  /** 表示要求の世代：後発の要求（移動・ファイルの選択・ペースト）より前の要求の結果を破棄。 */
+  let shows = 0;
+
+  /**
+   * 一覧の項目を表示。失敗時は表示中の画面を維持し、理由を通知。
+   * 表示の可否を返却（null：後発の要求により破棄）。
+   */
+  async function showSheetAt(index: number): Promise<boolean | null> {
     const item = sheets[index];
     if (!item) return false;
+    const seq = ++shows;
     error = null;
     try {
       const doc = item.page == null ? null : docs.get(item.path);
-      if (doc && item.page != null) await showPdfPage(doc, item.path, item.page);
-      else if (!showImage(new Uint8Array(await readImageFile(item.path)), baseName(item.path))) return false;
+      if (doc && item.page != null) {
+        const rendered = await doc.page(item.page);
+        if (seq !== shows) return null;
+        showPdfPage(doc, item.path, item.page, rendered);
+      } else {
+        const bytes = new Uint8Array(await readImageFile(item.path));
+        if (seq !== shows) return null;
+        if (!showImage(bytes, baseName(item.path))) return false;
+      }
       sheetAt = index;
       return true;
     } catch (e) {
+      if (seq !== shows) return null;
       error = item.page == null ? parseError(e) : pdfError(e);
       return false;
     }
@@ -116,7 +133,9 @@
   async function stepSheet(dir: 1 | -1, from = sheetAt) {
     let skipped: UiError | null = null;
     for (let i = from + dir; i >= 0 && i < sheets.length; i += dir) {
-      if (await showSheetAt(i)) {
+      const shown = await showSheetAt(i);
+      if (shown === null) return;
+      if (shown) {
         error = skipped;
         return;
       }
@@ -192,6 +211,7 @@
       }
     }
     if (sheetPaths.length > 0) {
+      shows++;
       const failure = error;
       error = null;
       const built = await buildSheets(sheetPaths);
@@ -251,6 +271,7 @@
     if (!file) return;
     e.preventDefault();
     error = null;
+    shows++;
     sheets = [];
     closeDocs();
     showImage(new Uint8Array(await file.arrayBuffer()), file.name || t('image:pasted_image'));
