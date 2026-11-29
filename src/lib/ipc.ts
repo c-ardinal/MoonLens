@@ -723,19 +723,12 @@ export type SubtitleExportContent = 'translated' | 'original' | 'both';
 export const getSubtitleRecord = (id: number) =>
   safeInvoke<SubtitleRecord | null>('get_subtitle_record', { id }, null);
 
-/**
- * 記録の全行の置換（再翻訳とその取消）。履歴の原文・訳文も再構築。
- * `revision` は行の取得時点の値：取得後に記録が変化した場合は失敗。戻り値は新しい値。
- */
-export const replaceSubtitleLines = (id: number, revision: number, lines: SubtitleLine[]) =>
-  safeInvoke<number>('replace_subtitle_lines', { id, revision, lines });
-
-/** 記録の書出し。戻り値は保存先、保存先の選択を取消した場合は null。 */
-export const exportSubtitleRecord = (
+/** 履歴の書出し（音声の記録は SRT も）。戻り値は保存先、保存先の選択を取消した場合は null。 */
+export const exportHistoryEntry = (
   id: number,
   format: SubtitleExportFormat,
   content: SubtitleExportContent
-) => safeInvoke<string | null>('export_subtitle_record', { id, format, content }, null);
+) => safeInvoke<string | null>('export_history_entry', { id, format, content }, null);
 
 /** ファイル翻訳の対象ファイル（画像・動画・音声）を選択（複数可）。取消は空。 */
 export const pickInputFiles = () => safeInvoke<string[]>('pick_input_files', undefined, []);

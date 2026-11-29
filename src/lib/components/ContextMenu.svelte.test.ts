@@ -106,3 +106,44 @@ describe('<ContextMenu> with offered items', () => {
     expect(labels()).toEqual([]);
   });
 });
+
+describe('<ContextMenu> sub-menus', () => {
+  it('opens a child menu by hover or arrow keys and runs a child', async () => {
+    const { offerContextItems } = await import('$lib/context-menu');
+    const { host } = mount('<button>履歴</button>');
+    const saved = vi.fn();
+    const offer = () =>
+      offerContextItems([
+        { id: 'copy', label: '原文コピー', run: vi.fn() },
+        {
+          id: 'txt',
+          label: 'テキスト出力',
+          children: [
+            { id: 'translated', label: '訳文', run: saved },
+            { id: 'original', label: '原文', enabled: false, run: vi.fn() }
+          ]
+        }
+      ]);
+    const button = host.querySelector('button')!;
+    button.addEventListener('contextmenu', offer);
+    await fireEvent.contextMenu(button);
+    const parent = document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')[1];
+    await fireEvent.mouseEnter(parent);
+    expect(labels()).toEqual(['原文コピー', 'テキスト出力', '訳文', '原文(無効)']);
+    await fireEvent.click(document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')[2]);
+    expect(saved).toHaveBeenCalledOnce();
+    expect(labels()).toEqual([]);
+
+    // キー操作：↓↓ → で子メニュー、← で閉鎖、→ Enter で実行
+    await fireEvent.contextMenu(button);
+    await fireEvent.keyDown(window, { key: 'ArrowDown' });
+    await fireEvent.keyDown(window, { key: 'ArrowDown' });
+    await fireEvent.keyDown(window, { key: 'ArrowRight' });
+    expect(labels()).toHaveLength(4);
+    await fireEvent.keyDown(window, { key: 'ArrowLeft' });
+    expect(labels()).toHaveLength(2);
+    await fireEvent.keyDown(window, { key: 'ArrowRight' });
+    await fireEvent.keyDown(window, { key: 'Enter' });
+    expect(saved).toHaveBeenCalledTimes(2);
+  });
+});

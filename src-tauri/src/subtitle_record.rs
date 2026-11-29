@@ -365,11 +365,39 @@ fn srt_time(ms: i64) -> String {
 /// Default name offered by the save dialog, from the row's creation time
 /// in local time: `moonlens-字幕-20250131-0942.srt`.
 pub fn export_file_name(created_at: i64, format: ExportFormat) -> String {
-    let local = chrono::DateTime::from_timestamp(created_at, 0)
+    file_name_at(local_time(created_at), format)
+}
+
+/// [`export_file_name`] for a history row without a subtitle record:
+/// `moonlens-履歴-20250131-0942.txt`.
+pub fn entry_file_name(created_at: i64) -> String {
+    crate::tr!(
+        "subtitle-record:moonlens_history_time_ext",
+        time = local_time(created_at).format("%Y%m%d-%H%M"),
+        ext = ExportFormat::Txt.extension()
+    )
+}
+
+fn local_time(created_at: i64) -> chrono::NaiveDateTime {
+    chrono::DateTime::from_timestamp(created_at, 0)
         .unwrap_or_default()
         .with_timezone(&chrono::Local)
-        .naive_local();
-    file_name_at(local, format)
+        .naive_local()
+}
+
+/// Text export of a history row without a subtitle record (window, image,
+/// text, QR): the chosen text, both separated by a blank line.
+pub fn render_entry(source: Option<&str>, result: Option<&str>, content: ExportContent) -> String {
+    let parts: Vec<&str> = match content {
+        ExportContent::Translated => vec![result.unwrap_or_default()],
+        ExportContent::Original => vec![source.unwrap_or_default()],
+        ExportContent::Both => vec![source.unwrap_or_default(), result.unwrap_or_default()],
+    };
+    let parts: Vec<&str> = parts.into_iter().filter(|t| !t.is_empty()).collect();
+    if parts.is_empty() {
+        return String::new();
+    }
+    format!("{}\n", parts.join("\n\n"))
 }
 
 fn file_name_at(at: chrono::NaiveDateTime, format: ExportFormat) -> String {
@@ -382,6 +410,30 @@ fn file_name_at(at: chrono::NaiveDateTime, format: ExportFormat) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_plain_entry_exports_the_chosen_text() {
+        let (src, res) = (Some("Hello\nWorld"), Some("こんにちは\n世界"));
+        assert_eq!(
+            render_entry(src, res, ExportContent::Translated),
+            "こんにちは\n世界\n"
+        );
+        assert_eq!(
+            render_entry(src, res, ExportContent::Original),
+            "Hello\nWorld\n"
+        );
+        assert_eq!(
+            render_entry(src, res, ExportContent::Both),
+            "Hello\nWorld\n\nこんにちは\n世界\n"
+        );
+        // QR: no source; an empty side is left out.
+        assert_eq!(
+            render_entry(None, Some("https://a"), ExportContent::Both),
+            "https://a\n"
+        );
+        assert_eq!(render_entry(None, Some("x"), ExportContent::Original), "");
+        assert!(entry_file_name(1_700_000_000).starts_with("moonlens-履歴-"));
+    }
+
     use super::*;
     use crate::audio::AudioSource;
     use crate::subtitle::Phase;
