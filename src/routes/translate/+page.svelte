@@ -12,8 +12,10 @@
   import { t } from '$lib/i18n';
   import { holdMotion } from '$lib/pixel/motion.svelte';
   import PixelTitle from '$lib/components/PixelTitle.svelte';
+  import InfoButton from '$lib/components/InfoButton.svelte';
+  import { resultInfo } from '$lib/info-rows';
   import { onDestroy, onMount } from 'svelte';
-  import { ArrowLeftRight, Copy, Cpu, Cloud, Languages, Loader2, Square, Volume2, X } from 'lucide-svelte';
+  import { ArrowLeftRight, Copy, Languages, Loader2, Square, Volume2, X } from 'lucide-svelte';
   import { getSettings, recordTranslation, runTranslate, type TaskResult } from '$lib/ipc';
   import { extractText } from '$lib/result';
   import { copyText } from '$lib/toast.svelte';
@@ -40,8 +42,8 @@
   // 推論中はメインウィンドウの演出を停止
   $effect(() => (translating ? holdMotion() : undefined));
   let error = $state<UiError | null>(null);
-  let provider = $state<string | null>(null);
-  let viaCloud = $state(false);
+  /** 翻訳モデルの表示名（情報ボタン）。 */
+  let model = $state<string | null>(null);
   let latencyMs = $state<number | null>(null);
   let autoTranslate = $state(false);
   let progress = $state<string | null>(null);
@@ -122,8 +124,7 @@
     // 待機中（他ウィンドウの読上中）の依頼も破棄。
     speaker.stop();
     resultText = '';
-    provider = null;
-    viaCloud = false;
+    model = null;
     latencyMs = null;
   }
 
@@ -170,7 +171,8 @@
           return {
             text: extractText(r).replace(/\s*\n+\s*/g, ' ').trim(),
             provider: r.used_provider ?? null,
-            viaCloud: Boolean(r.via_cloud)
+            viaCloud: Boolean(r.via_cloud),
+            model: r.used_model ?? null
           };
         },
         (done, total) => {
@@ -184,8 +186,7 @@
       if (id !== runId) return;
       resultText = output;
       resultLang = target;
-      provider = usedProvider;
-      viaCloud = cloud;
+      model = res.firstModel;
       latencyMs = Math.round(performance.now() - started);
       await saveHistory(inputText, output, usedProvider, cloud);
     } catch (e) {
@@ -237,7 +238,7 @@
     if (resultText) {
       [inputText, resultText] = [resultText, inputText];
       resultLang = targetLang;
-      provider = null;
+      model = null;
       latencyMs = null;
     }
     savePrefs();
@@ -407,20 +408,11 @@
         {/if}
       </div>
       <div class="flex items-center justify-between gap-2 h-14 border-t border-border px-3">
-        <span class="flex min-w-0 items-center gap-1 truncate font-mono text-xs text-ink-faint">
-          {#if provider}
-            {#if viaCloud}
-              <Cloud class="h-3 w-3 shrink-0 text-accent" />
-            {:else}
-              <Cpu class="h-3 w-3 shrink-0" />
-            {/if}
-            <span class="truncate">{provider}</span>
-            {#if latencyMs != null}<span class="shrink-0">· {latencyMs.toLocaleString()} ms</span>{/if}
-          {/if}
-        </span>
+        <span class="min-w-0 flex-1"></span>
         {#if speaker.note}
           <span class="min-w-0 truncate text-xs text-red-500" role="status" title={speaker.note}>{speaker.note}</span>
         {/if}
+        <InfoButton rows={resultInfo(model, latencyMs)} up />
         <button
           type="button"
           class="sbtn icon neutral"

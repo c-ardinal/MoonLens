@@ -40,6 +40,9 @@ pub struct TaskResult {
     pub task: String,
     pub output: TaskOutput,
     pub used_provider: String,
+    /// Display name of the model `used_provider` ran (built-in local LLM
+    /// only, see [`model_label`]).
+    pub used_model: Option<String>,
     pub via_cloud: bool,
     pub latency_ms: u64,
     pub fallback_reasons: Vec<String>,
@@ -484,6 +487,7 @@ impl Pipeline {
                     return Ok(TaskResult {
                         task: format!("{capability:?}").to_lowercase(),
                         output: out,
+                        used_model: model_label(&self.settings.snapshot(), &id),
                         used_provider: id,
                         via_cloud: !prov.is_local(),
                         latency_ms: started.elapsed().as_millis() as u64,
@@ -815,6 +819,7 @@ impl Pipeline {
                     task: "capture".into(),
                     output: TaskOutput::Intent(intent),
                     used_provider: BUILTIN_INTENT_ID.into(),
+                    used_model: None,
                     via_cloud: false,
                     latency_ms: 0,
                     fallback_reasons: vec![],
@@ -927,6 +932,7 @@ impl Pipeline {
                 task: "ocr".into(),
                 output: TaskOutput::Empty,
                 used_provider: String::new(),
+                used_model: None,
                 via_cloud: false,
                 latency_ms: 0,
                 fallback_reasons: vec![],
@@ -1091,6 +1097,9 @@ impl Pipeline {
             bundle.result = TaskResult {
                 task: "translate".into(),
                 output: TaskOutput::Text(text),
+                used_model: cached
+                    .first()
+                    .and_then(|c| model_label(&self.settings.snapshot(), &c.provider)),
                 used_provider: cached
                     .first()
                     .map(|c| c.provider.clone())
@@ -1380,10 +1389,16 @@ impl Pipeline {
         if !s.storage.keep_history {
             return;
         }
-        if let Err(e) =
-            self.storage
-                .append(kind, source_text, result_text, provider, via_cloud, None)
-        {
+        let model = provider.and_then(|p| model_label(&s, p));
+        if let Err(e) = self.storage.append_with_model(
+            kind,
+            source_text,
+            result_text,
+            provider,
+            model.as_deref(),
+            via_cloud,
+            None,
+        ) {
             tracing::warn!("history append failed: {e}");
         }
         // Settings → 履歴: retention period and entry cap.
@@ -1413,6 +1428,8 @@ pub mod history_kind {
     pub const QR: &str = "qr";
     /// One live-subtitle run (音声翻訳), with its timed lines.
     pub const SUBTITLE: &str = "subtitle";
+    /// Subtitles of a video / audio file (ファイル翻訳), with timed lines.
+    pub const FILE_SUBTITLE: &str = "file_subtitle";
 }
 
 /// Output of [`Pipeline::run_capture_flow`]. The frontend renders `result`
@@ -1726,6 +1743,27 @@ fn engine_fingerprint(
     translation_cache::fingerprint(
         std::iter::once(env!("CARGO_PKG_VERSION")).chain(engines.iter().map(String::as_str)),
     )
+}
+
+/// Display name of the model a built-in local LLM provider runs (history,
+/// result footers). `None` for every other provider (OCR, QR, plugins…).
+pub fn model_label(s: &crate::settings::schema::Settings, provider: &str) -> Option<String> {
+    if provider != LOCAL_LLM_ID && provider != LOCAL_ASSIST_ID {
+        return None;
+    }
+    let empty = serde_json::Value::Object(Default::default());
+    let cfg = s.providers.configs.get(provider).unwrap_or(&empty);
+    Some(crate::providers::translate_llama::model_label(
+        provider, cfg,
+    ))
+    .filter(|l| !l.is_empty())
+}
+
+/// Model of the first translator in the translate chain (the one a new
+/// subtitle record most likely uses), when it is the built-in one.
+pub fn translation_model_label(s: &crate::settings::schema::Settings) -> Option<String> {
+    let chain = pick_chain(s, Capability::Translate);
+    chain.chain.first().and_then(|id| model_label(s, id))
 }
 
 fn pick_chain(s: &crate::settings::schema::Settings, cap: Capability) -> TaskChain {

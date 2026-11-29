@@ -109,6 +109,27 @@ pub fn default_model_for(id: &str) -> &'static str {
     }
 }
 
+/// Display name of the model provider `id` runs with `cfg`: the catalog
+/// label, or the path of a custom `model_path` (the default model when
+/// `model` is unknown, as [`LlamaTranslator::new`] loads it).
+pub fn model_label(id: &str, cfg: &serde_json::Value) -> String {
+    if let Some(p) = cfg
+        .get("model_path")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+    {
+        return PathBuf::from(p).display().to_string();
+    }
+    let model_id = cfg
+        .get("model")
+        .and_then(|v| v.as_str())
+        .unwrap_or(default_model_for(id));
+    llm_models::find(model_id)
+        .or_else(|| llm_models::find(default_model_for(id)))
+        .map(|m| m.label.to_string())
+        .unwrap_or_default()
+}
+
 impl LlamaTranslator {
     pub fn new(id: impl Into<String>, cfg: &serde_json::Value, use_gpu: bool) -> Self {
         let id = id.into();
@@ -122,15 +143,15 @@ impl LlamaTranslator {
             .and_then(|v| v.as_str())
             .filter(|s| !s.is_empty())
             .map(PathBuf::from);
-        let (model_path, style, label) = match (custom, llm_models::find(model_id)) {
+        let label = model_label(&id, cfg);
+        let (model_path, style) = match (custom, llm_models::find(model_id)) {
             (Some(p), _) => {
                 let style = match cfg.get("prompt_style").and_then(|v| v.as_str()) {
                     Some("pfml3") => PromptStyle::Pfml3,
                     Some("hy_mt") => PromptStyle::HyMt,
                     _ => PromptStyle::ChatTemplate,
                 };
-                let label = p.display().to_string();
-                (p, style, label)
+                (p, style)
             }
             (None, found) => {
                 let m = found.unwrap_or_else(|| {
@@ -143,11 +164,7 @@ impl LlamaTranslator {
                     .map(PathBuf::from)
                     .or_else(llm_models::default_models_dir)
                     .unwrap_or_else(|| PathBuf::from("./models/llm"));
-                (
-                    llm_models::model_path(&dir, m),
-                    m.style,
-                    m.label.to_string(),
-                )
+                (llm_models::model_path(&dir, m), m.style)
             }
         };
         Self {

@@ -27,6 +27,8 @@ pub struct Recorder {
     /// per person) and finish in any order: each keeps the time it was
     /// heard at, and may overlap the line before.
     concurrent: bool,
+    /// History kind of the record (`pipeline::history_kind`).
+    kind: &'static str,
     state: Mutex<State>,
 }
 
@@ -62,6 +64,7 @@ impl Recorder {
             conversation: false,
             fixed: None,
             concurrent: false,
+            kind: crate::pipeline::history_kind::SUBTITLE,
             state: Mutex::new(State::default()),
         }
     }
@@ -76,6 +79,12 @@ impl Recorder {
     /// [`Recorder::concurrent`]'s field).
     pub fn concurrent(mut self, concurrent: bool) -> Self {
         self.concurrent = concurrent;
+        self
+    }
+
+    /// The record's history kind (a file job: `FILE_SUBTITLE`).
+    pub fn kind(mut self, kind: &'static str) -> Self {
+        self.kind = kind;
         self
     }
 
@@ -260,12 +269,15 @@ impl Recorder {
         s: &crate::settings::Settings,
         languages: (String, String),
     ) -> Option<i64> {
-        let id = match self.storage.begin_subtitle_record_of(
-            &st.source,
-            &languages.0,
-            &languages.1,
-            self.conversation,
-        ) {
+        let model = crate::pipeline::translation_model_label(s);
+        let id = match self.storage.begin_record(&crate::storage::RecordStart {
+            kind: self.kind,
+            model: model.as_deref(),
+            source: &st.source,
+            source_language: &languages.0,
+            target_language: &languages.1,
+            conversation: self.conversation,
+        }) {
             Ok(id) => id,
             Err(e) => {
                 tracing::warn!("subtitle history: creating the record failed: {e:#}");

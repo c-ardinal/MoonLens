@@ -33,6 +33,23 @@ pub struct HistoryEntry {
     pub provider: Option<String>,
     pub via_cloud: bool,
     pub image_path: Option<String>,
+    /// Display name of the translation model (`None` for rows from before
+    /// it was recorded, and for rows no model produced, e.g. QR).
+    #[serde(default)]
+    pub model: Option<String>,
+}
+
+/// What a new timed record (live or file subtitles) starts with.
+#[derive(Debug, Clone, Copy)]
+pub struct RecordStart<'a> {
+    /// `pipeline::history_kind::SUBTITLE` or `FILE_SUBTITLE`.
+    pub kind: &'a str,
+    pub model: Option<&'a str>,
+    /// Name of the captured device, application or file.
+    pub source: &'a str,
+    pub source_language: &'a str,
+    pub target_language: &'a str,
+    pub conversation: bool,
 }
 
 /// One timed line of a live-subtitle record. Offsets count from the start
@@ -213,6 +230,13 @@ impl Storage {
                    ADD COLUMN conversation INTEGER NOT NULL DEFAULT 0;",
             )?;
         }
+        // Also additive: rows from before it stay without a model.
+        let modelled = db
+            .prepare("SELECT 1 FROM pragma_table_info('history') WHERE name = 'model'")?
+            .exists([])?;
+        if !modelled {
+            db.execute_batch("ALTER TABLE history ADD COLUMN model TEXT;")?;
+        }
         // An older build may have deleted history rows without knowing
         // about their subtitle records.
         Self::purge_subtitle_orphans(db)?;
@@ -230,12 +254,35 @@ impl Storage {
         via_cloud: bool,
         image_path: Option<&str>,
     ) -> Result<i64> {
+        self.append_with_model(
+            kind,
+            source_text,
+            result_text,
+            provider,
+            None,
+            via_cloud,
+            image_path,
+        )
+    }
+
+    /// [`Self::append`] naming the translation model (see [`HistoryEntry::model`]).
+    #[allow(clippy::too_many_arguments)]
+    pub fn append_with_model(
+        &self,
+        kind: &str,
+        source_text: Option<&str>,
+        result_text: Option<&str>,
+        provider: Option<&str>,
+        model: Option<&str>,
+        via_cloud: bool,
+        image_path: Option<&str>,
+    ) -> Result<i64> {
         let now = now_seconds();
         self.write(|db| {
             db.execute(
                 "INSERT INTO history
-              (created_at, kind, source_text, result_text, provider, via_cloud, image_path)
-              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+              (created_at, kind, source_text, result_text, provider, via_cloud, image_path, model)
+              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
                 rusqlite::params![
                     now,
                     kind,
@@ -243,7 +290,8 @@ impl Storage {
                     result_text,
                     provider,
                     via_cloud as i32,
-                    image_path
+                    image_path,
+                    model
                 ],
             )?;
             Ok(db.last_insert_rowid())
@@ -255,7 +303,7 @@ impl Storage {
         // Tie-break by `id` so entries inserted within the same second
         // still return newest-first deterministically.
         let mut stmt = db.prepare(
-            "SELECT id, created_at, kind, source_text, result_text, provider, via_cloud, image_path
+            "SELECT id, created_at, kind, source_text, result_text, provider, via_cloud, image_path, model
              FROM history ORDER BY created_at DESC, id DESC LIMIT ?1",
         )?;
         let rows = stmt.query_map([limit as i64], |row| {
@@ -268,6 +316,7 @@ impl Storage {
                 provider: row.get(5)?,
                 via_cloud: row.get::<_, i32>(6)? != 0,
                 image_path: row.get(7)?,
+                model: row.get(8)?,
             })
         })?;
         let mut out = Vec::new();
@@ -288,7 +337,7 @@ impl Storage {
         let pattern = format!("%{escaped}%");
         let db = self.db.lock();
         let mut stmt = db.prepare(
-            "SELECT id, created_at, kind, source_text, result_text, provider, via_cloud, image_path
+            "SELECT id, created_at, kind, source_text, result_text, provider, via_cloud, image_path, model
              FROM history
              WHERE source_text LIKE ?1 ESCAPE '\\'
                 OR result_text LIKE ?1 ESCAPE '\\'
@@ -306,6 +355,7 @@ impl Storage {
                 provider: row.get(5)?,
                 via_cloud: row.get::<_, i32>(6)? != 0,
                 image_path: row.get(7)?,
+                model: row.get(8)?,
             })
         })?;
         rows.collect::<rusqlite::Result<Vec<_>>>()
@@ -387,8 +437,9 @@ impl Storage {
             let tx = db.transaction()?;
             let n = tx.execute(
                 "INSERT OR IGNORE INTO history
-              (id, created_at, kind, source_text, result_text, provider, via_cloud, image_path)
-              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+              (id, created_at, kind, source_text, result_text, provider, via_cloud, image_path,
+               model)
+              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
                 rusqlite::params![
                     entry.id,
                     entry.created_at,
@@ -397,7 +448,8 @@ impl Storage {
                     entry.result_text,
                     entry.provider,
                     entry.via_cloud as i32,
-                    entry.image_path
+                    entry.image_path,
+                    entry.model
                 ],
             )?;
             if n > 0 {
@@ -436,7 +488,7 @@ impl Storage {
         let db = self.db.lock();
         let found = db
             .query_row(
-                "SELECT id, created_at, kind, source_text, result_text, provider, via_cloud, image_path
+                "SELECT id, created_at, kind, source_text, result_text, provider, via_cloud, image_path, model
                  FROM history WHERE id = ?1",
                 [id],
                 |row| {
@@ -449,6 +501,7 @@ impl Storage {
                         provider: row.get(5)?,
                         via_cloud: row.get::<_, i32>(6)? != 0,
                         image_path: row.get(7)?,
+                model: row.get(8)?,
                     })
                 },
             )
@@ -476,13 +529,33 @@ impl Storage {
         target_language: &str,
         conversation: bool,
     ) -> Result<i64> {
+        self.begin_record(&RecordStart {
+            kind: crate::pipeline::history_kind::SUBTITLE,
+            model: None,
+            source,
+            source_language,
+            target_language,
+            conversation,
+        })
+    }
+
+    /// Start a timed record: its history row (`kind`, `model`) and session.
+    pub fn begin_record(&self, start: &RecordStart<'_>) -> Result<i64> {
+        let RecordStart {
+            kind,
+            model,
+            source,
+            source_language,
+            target_language,
+            conversation,
+        } = *start;
         self.write(|db| {
             let tx = db.transaction()?;
             tx.execute(
                 "INSERT INTO history
-              (created_at, kind, source_text, result_text, provider, via_cloud, image_path)
-              VALUES (?1, ?2, '', '', NULL, 0, NULL)",
-                rusqlite::params![now_seconds(), crate::pipeline::history_kind::SUBTITLE],
+              (created_at, kind, source_text, result_text, provider, via_cloud, image_path, model)
+              VALUES (?1, ?2, '', '', NULL, 0, NULL, ?3)",
+                rusqlite::params![now_seconds(), kind, model],
             )?;
             let id = tx.last_insert_rowid();
             tx.execute(

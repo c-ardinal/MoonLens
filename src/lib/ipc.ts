@@ -40,6 +40,8 @@ export interface TaskResult {
   task: string;
   output: TaskOutput;
   used_provider: string;
+  /** 使用モデルの表示名（内蔵のローカル LLM のみ）。 */
+  used_model?: string | null;
   via_cloud: boolean;
   latency_ms: number;
   fallback_reasons: string[];
@@ -706,6 +708,8 @@ export interface HistoryEntry {
   provider: string | null;
   via_cloud: boolean;
   image_path: string | null;
+  /** 翻訳モデルの表示名（記録前の履歴・QR 等は null）。 */
+  model?: string | null;
 }
 
 export const listHistory = (args: { limit?: number; query?: string } = {}) =>

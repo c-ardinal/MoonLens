@@ -47,6 +47,8 @@ describe('history filter', () => {
     expect(kindLabel('live')).toBe(kindLabel('capture'));
     expect(kindLabel('image')).toBe('ファイル翻訳');
     expect(filterOf('image')).toBe('file');
+    expect(kindLabel('file_subtitle')).toBe('ファイル翻訳');
+    expect(filterOf('file_subtitle')).toBe('file');
   });
 
   it('filters by kind', () => {

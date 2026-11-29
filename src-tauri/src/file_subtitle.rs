@@ -601,6 +601,7 @@ fn begin_next(
         // The file translates with the languages it started with; so
         // does its record, whatever the settings become meanwhile.
         let recorder = Recorder::new(storage.clone(), store.clone())
+            .kind(crate::pipeline::history_kind::FILE_SUBTITLE)
             .languages_fixed(&subtitle.source_language, &subtitle.target_language);
         recorder.observe(&SubtitleEvent::Started {
             device: name,
