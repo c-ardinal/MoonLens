@@ -1759,13 +1759,6 @@ pub fn model_label(s: &crate::settings::schema::Settings, provider: &str) -> Opt
     .filter(|l| !l.is_empty())
 }
 
-/// Model of the first translator in the translate chain (the one a new
-/// subtitle record most likely uses), when it is the built-in one.
-pub fn translation_model_label(s: &crate::settings::schema::Settings) -> Option<String> {
-    let chain = pick_chain(s, Capability::Translate);
-    chain.chain.first().and_then(|id| model_label(s, id))
-}
-
 fn pick_chain(s: &crate::settings::schema::Settings, cap: Capability) -> TaskChain {
     match cap {
         Capability::Translate => upgrade_llm_chain(s.providers.translate.clone(), LOCAL_LLM_ID),

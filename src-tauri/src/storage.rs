@@ -569,6 +569,18 @@ impl Storage {
         })
     }
 
+    /// Name the model of a record created before any line was translated
+    /// by one. A record that names one keeps it.
+    pub fn set_record_model(&self, history_id: i64, model: &str) -> Result<()> {
+        self.write(|db| {
+            db.execute(
+                "UPDATE history SET model = ?2 WHERE id = ?1 AND model IS NULL",
+                rusqlite::params![history_id, model],
+            )?;
+            Ok(())
+        })
+    }
+
     /// Append a line after the last one and extend the row's texts.
     /// Returns the line with its assigned `seq`.
     pub fn append_subtitle_line(

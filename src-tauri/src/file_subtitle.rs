@@ -66,7 +66,15 @@ pub trait Engine: Send + Sync {
     /// Segment times count from the start of `pcm`.
     async fn recognize(&self, pcm: &[i16]) -> Result<Vec<TranscriptSegment>, String>;
     /// `None` when the translation failed: the cue keeps its original.
-    async fn translate(&self, text: &str, history: &[(String, String)]) -> Option<String>;
+    async fn translate(&self, text: &str, history: &[(String, String)]) -> Option<Translated>;
+}
+
+/// A translation and the model that made it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Translated {
+    pub text: String,
+    /// Display name of the model (see [`crate::pipeline::model_label`]).
+    pub model: Option<String>,
 }
 
 /// One subtitle. Times count from the start of the file.
@@ -77,6 +85,9 @@ pub struct Cue {
     pub original: String,
     /// Empty when the translation failed.
     pub translated: String,
+    /// The model that translated it, for the history record.
+    #[serde(skip)]
+    pub model: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -218,10 +229,10 @@ async fn finish(
     open: Open,
     history: &mut Vec<(String, String)>,
 ) {
-    let translated = engine
+    let (translated, model) = engine
         .translate(&open.text, history)
         .await
-        .unwrap_or_default();
+        .map_or_else(Default::default, |t| (t.text, t.model));
     if !translated.is_empty() {
         history.push((open.text.clone(), translated.clone()));
         if history.len() > CONTEXT_CUES {
@@ -233,6 +244,7 @@ async fn finish(
         end_ms: open.end_ms,
         original: open.text,
         translated,
+        model,
     }));
 }
 
@@ -421,7 +433,7 @@ impl Engine for PipelineEngine {
         }
     }
 
-    async fn translate(&self, text: &str, history: &[(String, String)]) -> Option<String> {
+    async fn translate(&self, text: &str, history: &[(String, String)]) -> Option<Translated> {
         let input = TaskInput::Translate {
             text: text.to_string(),
             source_language: self.source_language.clone(),
@@ -433,7 +445,10 @@ impl Engine for PipelineEngine {
         };
         match self.pipeline.run(Capability::Translate, input).await {
             Ok(res) => match res.output {
-                TaskOutput::Text(s) => Some(s),
+                TaskOutput::Text(text) => Some(Translated {
+                    text,
+                    model: res.used_model,
+                }),
                 _ => None,
             },
             Err(e) => {
@@ -760,6 +775,7 @@ impl FileSubtitleService {
                                 speaker: None,
                                 language: inner.target_language.clone(),
                                 record: None,
+                                model: cue.model.clone(),
                             });
                             Some(cue)
                         }
@@ -839,6 +855,7 @@ impl FileSubtitleService {
                 end_ms: l.end_ms as u64,
                 original: l.original.clone(),
                 translated: l.translated.clone(),
+                model: None,
             })
             .collect()
     }
@@ -1057,9 +1074,12 @@ mod tests {
             }])
         }
 
-        async fn translate(&self, text: &str, history: &[(String, String)]) -> Option<String> {
+        async fn translate(&self, text: &str, history: &[(String, String)]) -> Option<Translated> {
             self.contexts.lock().push(history.to_vec());
-            (!self.no_translation).then(|| format!("訳：{text}"))
+            (!self.no_translation).then(|| Translated {
+                text: format!("訳：{text}"),
+                model: None,
+            })
         }
     }
 
@@ -1181,8 +1201,11 @@ mod tests {
             }])
         }
 
-        async fn translate(&self, text: &str, _: &[(String, String)]) -> Option<String> {
-            Some(format!("訳：{text}"))
+        async fn translate(&self, text: &str, _: &[(String, String)]) -> Option<Translated> {
+            Some(Translated {
+                text: format!("訳：{text}"),
+                model: None,
+            })
         }
     }
 
@@ -1379,7 +1402,7 @@ mod tests {
                 .collect())
         }
 
-        async fn translate(&self, _: &str, _: &[(String, String)]) -> Option<String> {
+        async fn translate(&self, _: &str, _: &[(String, String)]) -> Option<Translated> {
             None
         }
     }
