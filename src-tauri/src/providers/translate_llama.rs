@@ -778,8 +778,8 @@ mod engine {
         let backend = backend()?;
         let started = std::time::Instant::now();
         let load = |layers: u32| {
-            let mp = LlamaModelParams::default().with_n_gpu_layers(layers);
-            LlamaModel::load_from_file(backend, path, &mp)
+            let mp = crate::gpu::llama_model_params(layers).map_err(|e| e.to_string())?;
+            LlamaModel::load_from_file(backend, path, &mp).map_err(|e| e.to_string())
         };
         let gpu_free = (params.n_gpu_layers > 0)
             .then(crate::gpu::offload_memory_free)
