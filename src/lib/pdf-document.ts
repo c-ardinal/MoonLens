@@ -41,7 +41,7 @@ export interface RenderedPage {
 export async function openPdf(data: Uint8Array): Promise<PdfDocument> {
   const lib = await pdfjs();
   const base = new URL('/pdfjs/', location.href).href;
-  const doc: PDFDocumentProxy = await lib.getDocument({
+  const task = lib.getDocument({
     data,
     cMapUrl: `${base}cmaps/`,
     cMapPacked: true,
@@ -49,7 +49,15 @@ export async function openPdf(data: Uint8Array): Promise<PdfDocument> {
     wasmUrl: `${base}wasm/`,
     iccUrl: `${base}iccs/`,
     enableXfa: false
-  }).promise;
+  });
+  let doc: PDFDocumentProxy;
+  try {
+    doc = await task.promise;
+  } catch (e) {
+    // 暗号化・破損等の失敗時も読込器の資源を解放
+    await task.destroy().catch(() => {});
+    throw e;
+  }
   return {
     pages: doc.numPages,
     page: (n) => renderPage(lib, doc, n),
