@@ -94,7 +94,7 @@ const mockPlamoMissing = (ts, lang) => {
 export const launch = (options) => chromium.launch(options);
 export const wait = (pg, ms) => pg.waitForTimeout(ms);
 /** 状態への到達操作。失敗時は監査を中断（未到達の状態を計測済みと誤認しないため）。 */
-export const reach = async (state, f) => { try { await f(); } catch (e) { throw new Error(`状態「${state}」へ未到達：${String(e.message).split('\n')[0]}`); } };
+export const reach = async (state, f) => { try { await f(); } catch (e) { throw new Error(`状態「${state}」へ未到達：${String(e.message).split('\n')[0]}`, { cause: e }); } };
 
 /** 違反の集計：同一の違反は状態名を束ねて 1 件へ統合。 */
 export function collector() {

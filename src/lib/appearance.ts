@@ -6,6 +6,7 @@
 
 import { applyPalette, normalizeAccent } from './pixel/palette.svelte';
 import { textScale } from './pixel/text-scale.svelte';
+import type { Settings } from './ipc';
 
 /** 本文画面の文字寸法（CSS px）。ドット書体 16 ドットの整数 px 段階。 */
 export const TEXT_SIZE_PX: Record<string, number> = {
@@ -27,7 +28,7 @@ export function bodyZoom(textSize: unknown): number {
 /** 「システム設定」選択時の OS 配色監視の解除関数。 */
 let stopSystemWatch: (() => void) | null = null;
 
-export function applyAppearance(settings: any, root: HTMLElement = document.documentElement) {
+export function applyAppearance(settings: Settings, root: HTMLElement = document.documentElement) {
   const a = settings?.appearance ?? {};
   const theme = a.theme ?? 'dark';
   root.dataset.theme = theme;

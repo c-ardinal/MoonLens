@@ -1,4 +1,5 @@
 <script lang="ts">
+  import type { Settings } from '$lib/ipc';
   import { t } from '$lib/i18n';
   import { onDestroy, onMount } from 'svelte';
   import { Radio, Sparkles, X } from 'lucide-svelte';
@@ -16,8 +17,7 @@
     runTranslate,
     type CaptureFlowRect,
     type Intent,
-    type OverlayEvent,
-    type TaskResult
+    type OverlayEvent
   } from '$lib/ipc';
   import { extractText } from '$lib/result';
   import { errorText } from '$lib/errors';
@@ -47,7 +47,7 @@
     autoHideMs: 0
   });
 
-  function applySettings(s: any) {
+  function applySettings(s: Settings) {
     const o = s?.overlay ?? {};
     look = {
       maxWidth: o.max_width_px ?? 480,

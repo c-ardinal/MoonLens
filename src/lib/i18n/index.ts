@@ -12,6 +12,8 @@
  * 本モジュールは Svelte 非依存（Node のテストから利用可能）。画面の再描画は
  * `reactive.svelte.ts` が `setTracker` 経由で接続。
  */
+import type { Settings } from '../ipc';
+
 /** 基準の言語：文言の代替表示と、文体検査の対象。 */
 export const SOURCE_LOCALE = 'ja';
 /** OS の言語に該当する言語ファイルが無い場合の表示言語。 */
@@ -82,7 +84,7 @@ export function setLocale(next: Locale) {
 }
 
 /** 設定（get_settings／settings-changed の値）から表示言語を適用。 */
-export function applyLocale(settings: any) {
+export function applyLocale(settings: Settings) {
   setLocale(resolveLocale(settings?.appearance?.ui_language));
 }
 
@@ -102,7 +104,7 @@ export function setTracker(f: () => unknown) {
  */
 export function textEm(s: string): number {
   let em = 0;
-  for (const ch of s) em += /[\u0000-\u00ff]/.test(ch) ? 0.6 : 1;
+  for (const ch of s) em += ch.codePointAt(0)! <= 0xff ? 0.6 : 1;
   return Math.round(em * 10) / 10;
 }
 

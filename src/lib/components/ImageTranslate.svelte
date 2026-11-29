@@ -75,6 +75,7 @@
   let scale = $state(1);
   let blocks = $state<LensBlock[]>([]);
   /** Fitted font size of each drawn translation and the size shared by its label group, by block. */
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- 再描画の対象外（内部管理用）
   const fits = new Map<string, FittedSize>();
   let fontCaps = $state.raw<Record<string, number>>({});
   const blockKey = (b: LensBlock, i: number) => `${i}:${b.source}`;
@@ -194,7 +195,7 @@
   /** 画像枠の内寸を追跡（ウィンドウ寸法・文字サイズ・見出し行の折返しで変化）。 */
   function trackRoom(node: HTMLElement) {
     const ro = new ResizeObserver(
-      () => (room = { w: node.clientWidth, h: node.clientHeight, zoom: (node as any).currentCSSZoom ?? 1 })
+      () => (room = { w: node.clientWidth, h: node.clientHeight, zoom: (node as HTMLElement & { currentCSSZoom?: number }).currentCSSZoom ?? 1 })
     );
     ro.observe(node);
     return { destroy: () => ro.disconnect() };
@@ -210,7 +211,7 @@
   onMount(async () => {
     loadTarget(undefined);
     await getSettings()
-      .then((s: any) => loadTarget(s?.subtitle?.target_language))
+      .then((s) => loadTarget(s?.subtitle?.target_language))
       .catch(() => {});
     try {
       unlisteners.push(
