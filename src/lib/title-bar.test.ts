@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { planBar, type BarSlot } from './lens-bar';
+import { planBar, type BarSlot } from './title-bar';
 
 const ALWAYS = Number.POSITIVE_INFINITY;
 const SEP = 9;

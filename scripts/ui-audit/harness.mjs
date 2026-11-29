@@ -93,6 +93,13 @@ const mockPlamoMissing = (ts, lang) => {
 
 export const launch = (options) => chromium.launch(options);
 export const wait = (pg, ms) => pg.waitForTimeout(ms);
+/** タイトルバー（WindowTitleBar）の項目を押下。縦メニューへ収納中は縦メニュー経由。 */
+export async function pressAction(pg, key) {
+  const bar = `.wtb .tb[data-action="${key}"]:not(.off)`;
+  if (await pg.locator(bar).count()) return pg.click(bar, { timeout: 2000 });
+  if (!(await pg.locator('.wtb-menu').count())) await pg.click('.wtb-more:not(.off)', { timeout: 2000 });
+  await pg.click(`.wtb-menu .mi[data-action="${key}"]`, { timeout: 2000 });
+}
 /** 状態への到達操作。失敗時は監査を中断（未到達の状態を計測済みと誤認しないため）。 */
 export const reach = async (state, f) => { try { await f(); } catch (e) { throw new Error(`状態「${state}」へ未到達：${String(e.message).split('\n')[0]}`, { cause: e }); } };
 
@@ -300,18 +307,16 @@ export async function walkWindows(browser, url, { only = null, lang = 'ja' } = {
       await pg.evaluate(() => window.__emit('moonlens://lens-pause', false)); await wait(pg, 100);
       // 読上：ON と見送り理由の案内（縦メニューへ収納中の幅は縦メニュー経由）
       await reach(`lens-${w}-speak`, async () => {
-        if (await pg.locator('.tb[data-action="speak"]:not(.off)').count()) await pg.click('.tb[data-action="speak"]:not(.off)', { timeout: 2000 });
-        else { await pg.click('.more:not(.off)', { timeout: 2000 }); await pg.click('.mi[data-action="speak"]', { timeout: 2000 }); }
+        await pressAction(pg, 'speak');
       });
       await pg.evaluate(() => window.__emit('moonlens://speech', { kind: 'skipped', reason: 'no_voice', lang: 'ko' })); await wait(pg, 100); await visit(pg, `lens-${w}-speak`);
       // 縦メニューは収納項目が有る幅のみ表示
-      if (await pg.locator('.more:not(.off)').count()) { await reach(`lens-${w}-menu`, async () => { await pg.click('.more:not(.off)', { timeout: 2000 }); await pg.locator('.menu').waitFor({ timeout: 2000 }); }); await visit(pg, `lens-${w}-menu`); }
+      if (await pg.locator('.wtb-more:not(.off)').count()) { await reach(`lens-${w}-menu`, async () => { await pg.click('.wtb-more:not(.off)', { timeout: 2000 }); await pg.locator('.wtb-menu').waitFor({ timeout: 2000 }); }); await visit(pg, `lens-${w}-menu`); }
       // 吸着メニュー：吸着なし（候補一覧）・吸着中（配置・解除）。縦メニューへ収納中の幅は縦メニュー経由
       const attachMenu = async (state) => {
         await reach(state, async () => {
           if (await pg.locator('.am').count()) return;
-          if (await pg.locator('.tb[data-action="attach"]:not(.off)').count()) await pg.click('.tb[data-action="attach"]:not(.off)', { timeout: 2000 });
-          else { if (!(await pg.locator('.menu').count())) await pg.click('.more:not(.off)', { timeout: 2000 }); await pg.click('.mi[data-action="attach"]', { timeout: 2000 }); }
+          await pressAction(pg, 'attach');
           await pg.locator('.am .row').first().waitFor({ timeout: 2000 });
         });
         await visit(pg, state);
@@ -347,10 +352,16 @@ export async function walkWindows(browser, url, { only = null, lang = 'ja' } = {
       await emit({ kind: 'chunk', id: 1, original: 'And so, my fellow Americans,', translated: 'そして、同胞であるアメリカ国民の皆さん、' }); await m('chunk');
       await pg.mouse.move(w / 2, 20); await m('hover');
       await emit({ kind: 'candidate', phrase: 'Thank you.' }); await m('candidate');
+      // タイトルバーの縦メニュー（収納項目が有る幅のみ）
+      if (await pg.locator('.wtb-more:not(.off)').count()) {
+        await reach(`subtitle-${w}-menu`, async () => { await pg.click('.wtb-more:not(.off)', { timeout: 2000 }); await pg.locator('.wtb-menu').waitFor({ timeout: 2000 }); });
+        await m('menu');
+        await pg.click('.wtb-more:not(.off)', { timeout: 2000 });
+      }
       // 吸着メニュー：吸着なし（候補一覧）・吸着中（配置 6 種・解除）
       const attachMenu = async (n) => {
         await reach(`subtitle-${w}-${n}`, async () => {
-          if (!(await pg.locator('.am').count())) await pg.click('[data-action="attach"]', { timeout: 2000 });
+          if (!(await pg.locator('.am').count())) await pressAction(pg, 'attach');
           await pg.locator('.am .row').first().waitFor({ timeout: 2000 });
         });
         await m(n);
@@ -361,7 +372,7 @@ export async function walkWindows(browser, url, { only = null, lang = 'ja' } = {
       await pg.keyboard.press('Escape');
       // 読上：音源がアプリ単位の場合のみ操作可。ON と見送り理由の案内
       await emit({ kind: 'started', device: 'Visual Novel', source: { kind: 'app', pid: 4242 } });
-      await reach(`subtitle-${w}-speak`, async () => { await pg.click('[data-action="speak"]:not([disabled])', { timeout: 2000 }); });
+      await reach(`subtitle-${w}-speak`, async () => { await pressAction(pg, 'speak'); });
       await pg.evaluate(() => window.__emit('moonlens://speech', { kind: 'skipped', reason: 'blocked', lang: 'ja' })); await m('speak');
       await emit({ kind: 'error', message: label(lang)('subtitle:stopped_after_repeated_speech_recognition').replace('{detail}', 'model load failed') }); await emit({ kind: 'stopped' }); await m('error');
       await pg.context().close();
