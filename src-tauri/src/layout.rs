@@ -48,6 +48,11 @@ pub struct TextBlock {
     /// merged into one rect.
     #[serde(default)]
     pub lines: Vec<BBox>,
+    /// Single-row labels set in one font (a menu column, a row of tabs)
+    /// share an id here, unique within one reading: their translations
+    /// are drawn in one size.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size_group: Option<u32>,
 }
 
 /// Horizontal text alignment of a block.
@@ -169,6 +174,7 @@ pub fn group_lines(lines: &[OcrLine]) -> Vec<TextBlock> {
             line_count: usable.len(),
             align: Align::Left,
             lines: vec![],
+            size_group: None,
         }];
     }
 
@@ -285,6 +291,7 @@ pub fn group_lines(lines: &[OcrLine]) -> Vec<TextBlock> {
                 line_count: b.lines.len(),
                 align: detect_align(&b.lines.iter().map(|l| l.bbox).collect::<Vec<_>>()),
                 lines: merge_rows(b.lines.iter().map(|l| l.bbox)),
+                size_group: None,
             }
         })
         .collect();
@@ -303,27 +310,76 @@ pub fn group_lines(lines: &[OcrLine]) -> Vec<TextBlock> {
 }
 
 /// Even out the font-size hint of blocks set in the same font:
-/// single-row blocks stacked in one column (menus, lists, table cells)
-/// and paragraphs of one body text. OCR boxes of the same font vary
-/// with ascenders and descenders, which made neighbouring translations
-/// visibly different in size. Each such block takes the median height
-/// of the left-aligned single-row blocks of similar height (≤ 1.25×).
+/// single-row labels lined up in a column (menus, lists, table cells)
+/// or side by side on one row (tabs, buttons, a table row), and
+/// paragraphs of one body text. OCR boxes of the same font vary with
+/// ascenders and descenders, which made neighbouring translations
+/// visibly different in size. Labels linked through rows and columns
+/// form one group (a status screen's two columns share their rows) and
+/// take the group's median height; the group is also reported as
+/// [`TextBlock::size_group`] so the renderer can give its translations
+/// one size.
 fn harmonize_line_heights(blocks: &mut [TextBlock]) {
-    let single: Vec<(usize, f32, f32)> = blocks
+    let single: Vec<(usize, BBox)> = blocks
         .iter()
         .enumerate()
         .filter(|(_, b)| b.line_count == 1 && b.line_height > 0.0)
-        .map(|(i, b)| (i, b.bbox[0], b.line_height))
+        .map(|(i, b)| (i, [b.bbox[0], b.bbox[1], b.bbox[2], b.line_height]))
         .collect();
+    let mut label_group: Vec<usize> = (0..single.len()).collect();
+    // Per group root: linked side by side at least once.
+    let mut side_by_side = vec![false; single.len()];
+    fn root(g: &mut [usize], mut i: usize) -> usize {
+        while g[i] != i {
+            g[i] = g[g[i]];
+            i = g[i];
+        }
+        i
+    }
+    for a in 0..single.len() {
+        for b in 0..a {
+            let ((_, pa), (_, pb)) = (single[a], single[b]);
+            let (ha, hb) = (pa[3], pb[3]);
+            if (ha / hb).max(hb / ha) > 1.25 {
+                continue;
+            }
+            let h = ha.min(hb);
+            // Stacked: one left edge, next to each other (a row of tabs
+            // above a menu is another set of labels).
+            let v_gap = pa[1].max(pb[1]) - (pa[1] + pa[3]).min(pb[1] + pb[3]);
+            let same_column = (pa[0] - pb[0]).abs() <= h && v_gap <= ha.max(hb) * 1.5;
+            let centre = |p: &BBox| p[1] + p[3] / 2.0;
+            // Side by side: one row, at most a few line heights apart.
+            let gap = pa[0].max(pb[0]) - (pa[0] + pa[2]).min(pb[0] + pb[2]);
+            let same_row = (centre(&pa) - centre(&pb)).abs() <= h * 0.3 && gap <= ha.max(hb) * 8.0;
+            if same_column || same_row {
+                let (ra, rb) = (root(&mut label_group, a), root(&mut label_group, b));
+                label_group[ra] = rb;
+                side_by_side[rb] |= side_by_side[ra] || same_row;
+            }
+        }
+    }
     let mut updates = Vec::new();
-    for &(i, x, h) in &single {
-        let mut peers: Vec<f32> = single
-            .iter()
-            .filter(|&&(_, ox, oh)| (ox - x).abs() <= h.min(oh) && (oh / h).max(h / oh) <= 1.25)
-            .map(|&(_, _, oh)| oh)
+    for (g, &linked) in side_by_side.iter().enumerate() {
+        let members: Vec<usize> = (0..single.len())
+            .filter(|&m| root(&mut label_group, m) == g)
             .collect();
-        if peers.len() >= 3 {
-            updates.push((i, median(&mut peers)));
+        // Two stacked rows are often a name above its line (a speaker
+        // above dialogue) in different fonts: a column needs three.
+        if members.len() < if linked { 2 } else { 3 } {
+            continue;
+        }
+        let mut heights: Vec<f32> = members.iter().map(|&m| single[m].1[3]).collect();
+        let h = median(&mut heights);
+        // A chain of links may drift: members far from the group's
+        // size keep their own.
+        for &m in &members {
+            let own = single[m].1[3];
+            if (own / h).max(h / own) <= 1.25 {
+                let i = single[m].0;
+                blocks[i].size_group = Some(g as u32);
+                updates.push((i, h));
+            }
         }
     }
     // Paragraphs of the same body text: same row pitch (and left edge), a steadier measure of the font than the box heights (which
@@ -554,13 +610,14 @@ fn split_paragraphs(s: &str) -> Vec<String> {
 }
 
 /// Typical stroke thickness of the text in `bbox` relative to the line
-/// height, used to tell bold from regular text. Pixels are split into
-/// ink / background between the two estimated luminances, and the
-/// median horizontal ink run is taken: most runs cross vertical stems,
-/// whose width is the stroke weight. The ink threshold sits 65 % of the
-/// way from background to text colour so anti-aliased edges (which make
-/// light-on-dark text look heavier) are mostly excluded. `None` when
-/// there is too little ink to judge.
+/// height, used to tell bold from regular text. Each pixel gets an ink
+/// coverage between the two estimated luminances (0 = background,
+/// 1 = text colour), and every horizontal crossing of a stroke counts
+/// its summed coverage as its width: most crossings cut vertical stems,
+/// whose width is the stroke weight. Summing the coverage keeps the
+/// sub-pixel width that anti-aliasing spreads over the edge pixels;
+/// counting whole pixels made a 1.4 px stroke and a 2 px one look the
+/// same on small text. `None` when there is too little ink to judge.
 pub fn stroke_ratio(
     img: &RgbaImage,
     bbox: BBox,
@@ -577,43 +634,45 @@ pub fn stroke_ratio(
     if line_height < 6.0 || (bg - fg).abs() < 40.0 || x1 <= x0 || y1 <= y0 {
         return None;
     }
-    let mid = bg + (fg - bg) * 0.65;
-    let dark_ink = fg < bg;
     // Sample at most ~200 rows.
     let step = (((y1 - y0) / 200).max(1)) as usize;
-    let mut runs: Vec<u32> = Vec::new();
+    let mut widths: Vec<f32> = Vec::new();
     for y in (y0..y1).step_by(step) {
-        let mut run = 0u32;
+        // Coverage summed over the current crossing, and its peak: a
+        // crossing that never reaches 60 % is a faint fringe (glow,
+        // shadow, anti-aliasing of a stroke ending above or below).
+        let (mut sum, mut peak) = (0.0f32, 0.0f32);
         for x in x0..=x1 {
-            let ink = x < x1 && {
+            let cover = if x < x1 {
                 let p = img.get_pixel(x as u32, y as u32).0;
-                let l = luma([p[0], p[1], p[2]]);
-                if dark_ink {
-                    l < mid
-                } else {
-                    l > mid
-                }
+                ((luma([p[0], p[1], p[2]]) - bg) / (fg - bg)).clamp(0.0, 1.0)
+            } else {
+                0.0
             };
-            if ink {
-                run += 1;
-            } else if run > 0 {
-                runs.push(run);
-                run = 0;
+            if cover > 0.2 {
+                sum += cover;
+                peak = peak.max(cover);
+            } else if sum > 0.0 {
+                if peak > 0.6 {
+                    widths.push(sum);
+                }
+                (sum, peak) = (0.0, 0.0);
             }
         }
     }
-    if runs.len() < 20 {
+    if widths.len() < 20 {
         return None;
     }
-    runs.sort_unstable();
-    Some(runs[runs.len() / 2] as f32 / line_height)
+    widths.sort_unstable_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    Some(widths[widths.len() / 2] / line_height)
 }
 
 /// Whether the text in a block looks bold, from [`stroke_ratio`].
 /// CJK glyphs have thinner strokes relative to their height than Latin
 /// ones, so each script gets its own threshold (calibrated on rendered
-/// regular / bold samples at 13–32 px, 1x and 2x scale, light and dark
-/// backgrounds).
+/// regular / bold samples at 11–32 px, 1x and 2x scale, light and dark
+/// backgrounds, proportional and monospaced fonts, measured against the
+/// OCR row height).
 pub fn looks_bold(text: &str, stroke_ratio: Option<f32>) -> bool {
     let Some(r) = stroke_ratio else {
         return false;
@@ -626,7 +685,7 @@ pub fn looks_bold(text: &str, stroke_ratio: Option<f32>) -> bool {
             other += 1;
         }
     }
-    let threshold = if cjk >= other { 0.093 } else { 0.112 };
+    let threshold = if cjk >= other { 0.121 } else { 0.14 };
     r >= threshold
 }
 
@@ -941,6 +1000,80 @@ mod tests {
         let blocks = group_lines(&lines);
         let h: Vec<f32> = blocks.iter().map(|b| b.line_height).collect();
         assert_eq!(h, vec![19.0, 19.0, 19.0, 30.0]);
+    }
+
+    #[test]
+    fn labels_in_one_row_or_linked_columns_share_one_size() {
+        // PP-OCR boxes of a game menu, every label set at 20 px (tabs
+        // at 17 px): a row of tabs, a command column and a status
+        // column whose rows line up with the commands.
+        let lines = vec![
+            line("Party", 35.0, 6.0, 52.0, 26.0),
+            line("Equip", 116.0, 6.0, 55.0, 24.0),
+            line("Quests", 201.0, 7.0, 64.0, 22.0),
+            line("Map", 293.0, 6.0, 45.0, 24.0),
+            line("Options", 367.0, 7.0, 72.0, 22.0),
+            line("Items", 45.0, 80.0, 61.0, 23.0),
+            line("Strength", 282.0, 79.0, 89.0, 24.0),
+            line("Skills", 44.0, 117.0, 57.0, 24.0),
+            line("Agility", 281.0, 114.0, 66.0, 28.0),
+            line("Magic", 280.0, 149.0, 65.0, 28.0),
+            line("Equipment", 46.0, 157.0, 112.0, 23.0),
+            line("Luck", 282.0, 185.0, 54.0, 26.0),
+            line("Status", 44.0, 194.0, 69.0, 23.0),
+            line("Defense", 283.0, 223.0, 86.0, 24.0),
+            line("Formation", 45.0, 233.0, 104.0, 21.0),
+            line("Spirit", 280.0, 257.0, 61.0, 27.0),
+            line("Weight", 281.0, 293.0, 76.0, 27.0),
+        ];
+        let blocks = group_lines(&lines);
+        let of = |t: &str| blocks.iter().find(|b| b.text == t).unwrap();
+        let tabs: Vec<&TextBlock> = ["Party", "Equip", "Quests", "Map", "Options"]
+            .iter()
+            .map(|t| of(t))
+            .collect();
+        assert!(tabs.iter().all(|b| b.line_height == tabs[0].line_height));
+        assert!(tabs
+            .iter()
+            .all(|b| b.size_group.is_some() && b.size_group == tabs[0].size_group));
+        // The tabs above the menu are another set of labels.
+        assert_ne!(of("Party").size_group, of("Items").size_group);
+        // The two columns are linked through their rows.
+        let items = of("Items");
+        for t in [
+            "Strength",
+            "Skills",
+            "Agility",
+            "Equipment",
+            "Defense",
+            "Formation",
+            "Weight",
+        ] {
+            assert_eq!(of(t).line_height, items.line_height, "{t}");
+            assert_eq!(of(t).size_group, items.size_group, "{t}");
+        }
+    }
+
+    #[test]
+    fn a_speaker_name_above_one_line_of_dialogue_keeps_its_size() {
+        let lines = vec![
+            line("Mira", 40.0, 120.0, 38.0, 15.0),
+            line("We should rest here tonight.", 40.0, 140.0, 300.0, 18.0),
+        ];
+        let blocks = group_lines(&lines);
+        assert!(blocks.iter().all(|b| b.size_group.is_none()));
+        assert_eq!(blocks[0].line_height, 15.0);
+    }
+
+    #[test]
+    fn a_heading_beside_a_label_is_not_grouped_with_it() {
+        let lines = vec![
+            line("Inventory", 10.0, 10.0, 160.0, 34.0),
+            line("Sort", 200.0, 18.0, 40.0, 20.0),
+        ];
+        let blocks = group_lines(&lines);
+        assert!(blocks.iter().all(|b| b.size_group.is_none()));
+        assert_eq!(blocks[0].line_height, 34.0);
     }
 
     #[test]
@@ -1356,10 +1489,10 @@ mod tests {
         let thick = stroke_ratio(&stems(4), bbox, colors, 20.0).unwrap();
         assert!((thin - 0.1).abs() < 1e-6);
         assert!((thick - 0.2).abs() < 1e-6);
-        assert!(!looks_bold("Hello world", Some(0.09)));
-        assert!(looks_bold("Hello world", Some(0.13)));
-        assert!(!looks_bold("日本語の文章", Some(0.07)));
-        assert!(looks_bold("日本語の文章", Some(0.1)));
+        assert!(!looks_bold("Hello world", Some(0.12)));
+        assert!(looks_bold("Hello world", Some(0.15)));
+        assert!(!looks_bold("日本語の文章", Some(0.11)));
+        assert!(looks_bold("日本語の文章", Some(0.13)));
         assert!(!looks_bold("anything", None));
         // No contrast: undecidable.
         let flat = BlockColors {
@@ -1367,6 +1500,38 @@ mod tests {
             foreground: [120, 120, 120],
         };
         assert!(stroke_ratio(&stems(2), bbox, flat, 20.0).is_none());
+    }
+
+    #[test]
+    fn stroke_ratio_keeps_the_width_anti_aliasing_spreads_over_edges() {
+        // Small text: 1 px stems with a 40 % grey pixel on each side are
+        // 1.8 px wide, 2 px stems with the same fringe 2.8 px. Counting
+        // whole ink pixels saw 1 px and 2 px only, so a slightly heavier
+        // regular font crossed the bold threshold.
+        let stems = |core: u32| {
+            let mut img = RgbaImage::from_pixel(200, 16, Rgba([255, 255, 255, 255]));
+            for x0 in (10..190).step_by(8) {
+                for y in 2..14 {
+                    img.put_pixel(x0, y, Rgba([153, 153, 153, 255]));
+                    for x in x0 + 1..x0 + 1 + core {
+                        img.put_pixel(x, y, Rgba([0, 0, 0, 255]));
+                    }
+                    img.put_pixel(x0 + 1 + core, y, Rgba([153, 153, 153, 255]));
+                }
+            }
+            img
+        };
+        let colors = BlockColors {
+            background: [255, 255, 255],
+            foreground: [0, 0, 0],
+        };
+        let bbox = [0.0, 0.0, 200.0, 16.0];
+        let regular = stroke_ratio(&stems(1), bbox, colors, 16.0).unwrap();
+        let bold = stroke_ratio(&stems(2), bbox, colors, 16.0).unwrap();
+        assert!((regular * 16.0 - 1.8).abs() < 0.01, "{regular}");
+        assert!((bold * 16.0 - 2.8).abs() < 0.01, "{bold}");
+        assert!(!looks_bold("Health Potion", Some(regular)));
+        assert!(looks_bold("Health Potion", Some(bold)));
     }
 
     #[test]
@@ -1378,6 +1543,7 @@ mod tests {
             line_count: 1,
             align: Align::Left,
             lines: vec![],
+            size_group: None,
         };
         assert_eq!(join_blocks(&[b("a"), b("b")]), "a\n\nb");
     }

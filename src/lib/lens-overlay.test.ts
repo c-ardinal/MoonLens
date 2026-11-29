@@ -4,7 +4,9 @@ import {
   applyStreaming,
   blockCssRect,
   dragRect,
+  groupFontCaps,
   growRoom,
+  sizeGroupKey,
   joinedText,
   LANGUAGES,
   SOURCE_LANGUAGES,
@@ -263,5 +265,45 @@ describe('blockPaint', () => {
     const dark = { ...base, colors: { background: [200, 200, 200], foreground: [20, 20, 20] } as LensBlock['colors'] };
     expect(blockPaint({ ...dark, erase }, 1).outline).toBe('rgba(255,255,255,0.9)');
     expect(blockPaint({ ...dark, erase: { ...erase, outline: false } }, 1).outline).toBeNull();
+  });
+});
+
+describe('label groups', () => {
+  it('keys a group by its number and size hint', () => {
+    expect(sizeGroupKey(block())).toBeNull();
+    expect(sizeGroupKey(block({ size_group: 3, line_height: 23.5 }))).toBe('3:23.5');
+  });
+
+  it('gives every label of a group the size the tightest one fits at', () => {
+    const caps = groupFontCaps(
+      new Map([
+        ['tab-party', { group: 'g', fit: 15.5 }],
+        ['tab-map', { group: 'g', fit: 20 }],
+        ['tab-options', { group: 'g', fit: 18 }],
+        ['lone', { group: null, fit: 30 }],
+        ['single', { group: 'h', fit: 12 }]
+      ])
+    );
+    expect(caps.get('tab-party')).toBe(15.5);
+    expect(caps.get('tab-map')).toBe(15.5);
+    expect(caps.get('tab-options')).toBe(15.5);
+    // Not in a group, or alone in it: no shared size.
+    expect(caps.has('lone')).toBe(false);
+    expect(caps.has('single')).toBe(false);
+  });
+
+  it('does not let one far longer translation shrink the whole group', () => {
+    const caps = groupFontCaps(
+      new Map([
+        ['a', { group: 'g', fit: 20 }],
+        ['b', { group: 'g', fit: 19 }],
+        ['c', { group: 'g', fit: 20 }],
+        ['long', { group: 'g', fit: 9 }]
+      ])
+    );
+    expect(caps.get('a')).toBe(19);
+    expect(caps.get('c')).toBe(19);
+    // Its own fit (9) stays below the cap.
+    expect(caps.get('long')).toBe(19);
   });
 });

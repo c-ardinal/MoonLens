@@ -1,0 +1,5 @@
+- Translation windows: labels lined up in a row (tabs, buttons) or in linked columns (menus, status screens) now get one text size.
+- Translation windows: bold detection no longer marks small regular text, monospaced text or text on high-DPI screens as bold.
+- Translation windows: outlined game text keeps its fill colour and gets an outline, instead of turning into the outline colour; glowing titles on a picture are erased instead of covered by a box.
+- Translation windows: short, uncertain readings on pictures (grass, bricks, coins taken for text) are dropped, so they no longer leave boxes on the picture or join a nearby label.
+- Translation windows: words of letter-spaced text (title cards, monospaced and pixel fonts) no longer run together.
