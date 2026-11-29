@@ -449,7 +449,7 @@
       </ul>
 
       {#if current}
-        {@const alignment = alignmentFor(current.source_text, current.result_text)}
+        {@const alignment = alignmentFor(current.source_text, current.result_text, current.id)}
         {#snippet section(label: string, copyLabel: string, text: string, cls: string, side: Side)}
           <div>
             <div class="mb-1 flex items-center justify-between">

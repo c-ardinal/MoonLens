@@ -216,6 +216,16 @@ impl Storage {
                 original TEXT NOT NULL,
                 translated TEXT NOT NULL,
                 PRIMARY KEY (history_id, seq)
+             );
+             -- Phrase links of a row (`crate::align`), per text pair the
+             -- view matched (`pair` = hash of both texts). `version` names
+             -- the model and method; a mismatch means compute again.
+             CREATE TABLE IF NOT EXISTS phrase_links (
+                history_id INTEGER NOT NULL,
+                pair TEXT NOT NULL,
+                version TEXT NOT NULL,
+                links TEXT NOT NULL,
+                PRIMARY KEY (history_id, pair)
              );",
         )?;
         // Also additive: an older build leaves the column at its default.
@@ -708,7 +718,34 @@ impl Storage {
     fn purge_subtitle_orphans(db: &Connection) -> Result<()> {
         db.execute_batch(
             "DELETE FROM subtitle_line WHERE history_id NOT IN (SELECT id FROM history);
-             DELETE FROM subtitle_session WHERE history_id NOT IN (SELECT id FROM history);",
+             DELETE FROM subtitle_session WHERE history_id NOT IN (SELECT id FROM history);
+             DELETE FROM phrase_links WHERE history_id NOT IN (SELECT id FROM history);",
+        )?;
+        Ok(())
+    }
+
+    /// Stored phrase links of row `id` for text pair `pair`, when made
+    /// by `version` (JSON, as given to [`Storage::set_phrase_links`]).
+    pub fn phrase_links(&self, id: i64, pair: &str, version: &str) -> Result<Option<String>> {
+        let db = self.db.lock();
+        let mut q = db.prepare_cached(
+            "SELECT links FROM phrase_links WHERE history_id = ?1 AND pair = ?2 AND version = ?3",
+        )?;
+        let mut rows = q.query(rusqlite::params![id, pair, version])?;
+        Ok(match rows.next()? {
+            Some(r) => Some(r.get(0)?),
+            None => None,
+        })
+    }
+
+    /// Keep phrase links with row `id` (replacing older ones of `pair`).
+    /// Nothing is stored when the row is gone. Not a change of the
+    /// history list, so listeners are not told.
+    pub fn set_phrase_links(&self, id: i64, pair: &str, version: &str, links: &str) -> Result<()> {
+        self.db.lock().execute(
+            "INSERT OR REPLACE INTO phrase_links (history_id, pair, version, links)
+             SELECT ?1, ?2, ?3, ?4 WHERE EXISTS (SELECT 1 FROM history WHERE id = ?1)",
+            rusqlite::params![id, pair, version, links],
         )?;
         Ok(())
     }
@@ -867,6 +904,33 @@ fn now_seconds() -> i64 {
 mod tests {
     use super::*;
     use std::sync::Arc;
+
+    #[test]
+    fn phrase_links_follow_their_row_and_version() {
+        let s = Storage::open_in_memory().unwrap();
+        let id = s
+            .append("text", Some("a"), Some("b"), None, false, None)
+            .unwrap();
+        assert_eq!(s.phrase_links(id, "p", "v1").unwrap(), None);
+        s.set_phrase_links(id, "p", "v1", "[[0,1,0,1]]").unwrap();
+        assert_eq!(
+            s.phrase_links(id, "p", "v1").unwrap().as_deref(),
+            Some("[[0,1,0,1]]")
+        );
+        // Another method version computes again, then replaces.
+        assert_eq!(s.phrase_links(id, "p", "v2").unwrap(), None);
+        s.set_phrase_links(id, "p", "v2", "[]").unwrap();
+        assert_eq!(s.phrase_links(id, "p", "v1").unwrap(), None);
+        // Gone with the row, and never stored for a missing row.
+        s.delete(id).unwrap();
+        assert_eq!(s.phrase_links(id, "p", "v2").unwrap(), None);
+        s.set_phrase_links(id, "p", "v2", "[]").unwrap();
+        let n: i64 =
+            s.db.lock()
+                .query_row("SELECT COUNT(*) FROM phrase_links", [], |r| r.get(0))
+                .unwrap();
+        assert_eq!(n, 0);
+    }
 
     #[test]
     fn every_write_tells_the_listener_and_reads_do_not() {

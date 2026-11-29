@@ -143,4 +143,58 @@ mod tests {
             .iter()
             .any(|l| &a[l.a.clone()] == "study" && b[l.b.clone()].contains('勉')));
     }
+
+    /// A wrapped OCR paragraph against a translation with more
+    /// sentences: links stay in the matching sentences (reported:
+    /// "デカルトを" lit Descartes / Desargues / Cartes / every "to",
+    /// "school" lit 学校 of a later sentence).
+    #[test]
+    #[ignore]
+    fn real_model_keeps_links_in_their_sentences() {
+        let dir = crate::providers::ocr_ocrs::default_models_dir().expect("models dir");
+        let m = Labse::load(&dir).expect("load");
+        let a = "We may consider Descartes as the first of the modern school of\n\
+mathematics. René Descartes was born near Tours on March 31, 1596, and\n\
+died at Stockholm on February 11, 1650; thus he was a contemporary of\n\
+Galileo and Desargues. His father, who, as the name implies, was of good\n\
+family, was accustomed to spend half the year at Rennes when the local\n\
+parliament, in which he held a commission as councillor, was in session,\n\
+and the rest of the time on his family estate of Les Cartes at La Haye.\n\
+René, the second of a family of two sons and one daughter, was sent at\n\
+the age of eight years to the Jesuit School at La Flêche, and of the\n\
+admirable discipline and education there given he speaks most highly. On\n\
+account of his delicate health he was permitted to lie in bed till late\n\
+in the mornings; this was a custom which he always followed, and when he\n\
+visited Pascal in 1647 he told him that the only way to do good work in\n\
+mathematics and to preserve his health was never to allow anyone to make\n\
+him get up in the morning before he felt inclined to do so; an opinion\n\
+which I chronicle for the benefit of any schoolboy into whose hands this\n\
+work may fall.";
+        let b = "デカルトを近代数学派の先駆けと見なすことができるだろう。ルネ・デカルトは1596年3月31日にトゥール近郊で生まれ、1650年2月11日にストックホルムで没した。したがって、彼はガリレオやデザルグと同時代の人物であった。父は、その名の通り名家の出身であり、地元の議会（彼は議員として委員を務めていた）が開会している時は一年の半分をレンヌで過ごし、それ以外の時間はラ・アイの家族所有地レ・カルトで過ごすことに慣れていた。二男一女の家庭の次男であったルネは、8歳でラ・フレッシュのイエズス会学校に送られたが、そこでの見事な規律と教育ぶりについては、極めて高く評価されている。健康状態が優れていたため、彼は夜遅くまでベッドで過ごすことが許されていた。これは彼が常に守っていた習慣であり、1647年にパスカルを訪ねた際、数学において優れた成果を上げ健康を維持する唯一の方法は、本人がそうしたいと感じる前に朝に起き上がることを誰にも許さないことだと彼に語った。この見解は、本書が手にするかもしれないあらゆる学生のために記しておく。";
+        let started = std::time::Instant::now();
+        let links = crate::align::by_sentences(&m, a, b).expect("align");
+        eprintln!("aligned in {:?}", started.elapsed());
+        let to_a = |prefix_end: usize| -> Vec<&str> {
+            links
+                .iter()
+                .filter(|l| l.b.start < prefix_end)
+                .map(|l| &a[l.a.clone()])
+                .collect()
+        };
+        // "デカルトを" is the first 15 bytes of the translation.
+        let from_descartes = to_a("デカルトを".len());
+        eprintln!("デカルトを → {from_descartes:?}");
+        assert!(from_descartes.iter().any(|w| w.starts_with("Desc")));
+        assert!(links
+            .iter()
+            .filter(|l| l.b.start < 15)
+            .all(|l| l.a.start < 64));
+        let school: Vec<&str> = links
+            .iter()
+            .filter(|l| &a[l.a.clone()] == "school" && l.a.start < 64)
+            .map(|l| &b[l.b.clone()])
+            .collect();
+        eprintln!("school → {school:?}");
+        assert!(!school.is_empty() && school.iter().all(|t| !t.contains('校')));
+    }
 }

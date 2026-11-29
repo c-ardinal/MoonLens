@@ -340,8 +340,9 @@ export const onAlignModelChanged = (handler: () => void): Promise<UnlistenFn> =>
  * 原文・訳文の語句の対応（UTF-16 位置の `[原文開始, 原文終了, 訳文開始, 訳文終了]`）。
  * モデル未取得時は null。
  */
-export const alignTexts = (source: string, target: string) =>
-  safeInvoke<[number, number, number, number][] | null>('align_texts', { source, target }, null);
+/** 語句対応の算出。`historyId` 指定時は履歴の項目へ記録・再利用。 */
+export const alignTexts = (source: string, target: string, historyId: number | null = null) =>
+  safeInvoke<[number, number, number, number][] | null>('align_texts', { source, target, historyId }, null);
 export const showMain = () => safeInvoke<void>('show_main');
 /** メインウィンドウの画面構築完了の通知（起動時の表示切替）。 */
 export const mainWindowReady = () => safeInvoke<void>('main_window_ready');

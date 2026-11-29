@@ -51,6 +51,15 @@ describe('AlignedText', () => {
     expect(t.querySelectorAll('.ph.link')).toHaveLength(0);
   });
 
+  it('asks for links kept with the history entry it shows', async () => {
+    ipc.alignTexts.mockResolvedValue([[0, 4, 0, 2]]);
+    const a = new Alignment('Keep', '保持', 42);
+    const { s } = mount(a);
+    await fireEvent.pointerEnter(s.querySelector('.aligned')!);
+    await waitFor(() => expect(a.links).not.toBeNull());
+    expect(ipc.alignTexts).toHaveBeenLastCalledWith('Keep', '保持', 42);
+  });
+
   it('stays plain text without the model', async () => {
     ipc.alignTexts.mockResolvedValue(null);
     const a = new Alignment('Load', '読込');

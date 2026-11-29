@@ -17,7 +17,8 @@ tauri-build = { version = "2", features = [] }
 cc = "1"
 
 [dependencies]
-# Unicode punctuation (category P) for the phrase-alignment tokenizer.
+# Phrase alignment: sentence bounds, Unicode punctuation (category P) for the tokenizer.
+unicode-segmentation = "1"
 regex = { version = "1", default-features = false, features = ["std", "unicode-gencat"] }
 tauri = { version = "2", features = [
     "tray-icon",
