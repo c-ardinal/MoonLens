@@ -23,7 +23,7 @@ export function args(argv = process.argv.slice(2)) {
   return { opt, rest };
 }
 
-const MIME = { '.webm': 'video/webm', '.js': 'text/javascript', '.css': 'text/css', '.html': 'text/html', '.woff2': 'font/woff2', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png' };
+const MIME = { '.webm': 'video/webm', '.js': 'text/javascript', '.mjs': 'text/javascript', '.wasm': 'application/wasm', '.pdf': 'application/pdf', '.css': 'text/css', '.html': 'text/html', '.woff2': 'font/woff2', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png' };
 /** ビルド出力の配信。戻り値：URL 生成関数と停止関数。 */
 export async function serve(root) {
   const srv = createServer((q, r) => {
@@ -63,7 +63,7 @@ export const init = (label, mock, extra = '{}') => `(() => {
     async invoke(cmd, args) {
       if (cmd === 'plugin:event|listen') { listeners.push([args.event, args.handler]); return n++; }
       if (cmd.startsWith('plugin:')) return null;
-      if (cmd in M) return JSON.parse(JSON.stringify(M[cmd]));
+      if (cmd in M) return M[cmd] instanceof ArrayBuffer ? M[cmd].slice(0) : JSON.parse(JSON.stringify(M[cmd]));
       return null;
     }
   };
@@ -145,6 +145,29 @@ const IMAGE_RESULT = {
     result: { task: 'translate', output: { Text: IMAGE_BLOCKS.map((b) => b.translation).join('\n') }, used_provider: 'PLaMo', via_cloud: false, latency_ms: 2140, fallback_reasons: [] }
   }
 };
+/**
+ * PDF のページの翻訳の応答：900×700 pt のページ（`fixtures/document.pdf`、3 ページ）の描画画像
+ * （長辺 2000 px）へ画像翻訳と同一の段落を配置。
+ */
+const PDF_SCALE = 2000 / 900;
+const PDF_RESULT = {
+  pick_input_files: ['C:\\Users\\user\\Documents\\annual-report-2026-green-garden-restaurant-renewal.pdf'],
+  translate_document_page: {
+    ...IMAGE_RESULT.translate_image,
+    image_size: [2000, 1556],
+    blocks: IMAGE_BLOCKS.map((b) => ({
+      ...b,
+      bbox: b.bbox.map((v) => v * PDF_SCALE),
+      line_height: b.line_height * PDF_SCALE,
+      lines: b.lines.map((l) => l.map((v) => v * PDF_SCALE))
+    }))
+  }
+};
+/** ファイル翻訳で PDF（`fixtures/document.pdf`）を開始。内容の読込の応答をページ内で設定。 */
+export const openPdfFixture = async (pg, l) => {
+  await pg.evaluate(async () => { window.__mock.read_pdf_file = await (await fetch('/__fixtures/document.pdf')).arrayBuffer(); });
+  await pg.getByRole('button', { name: l('file:open_file') }).first().click({ timeout: 2000 });
+};
 /** ファイル字幕の進行通知：長時間・長名称のファイル、字幕 12 件（長文を含む）。 */
 const FILE_STATUS = { phase: 'running', name: 'conference-keynote-2026-11-27-full-recording-1080p.mp4', duration_ms: 3 * 3600_000 + 754_000, done_ms: 3600_000 + 125_000, ready_ms: 3600_000 + 120_000, cues: 12, error: null, file: 1, queued: [], finished: [] };
 const FILE_UPDATES = Array.from({ length: 12 }, (_, i) => ({
@@ -170,13 +193,13 @@ export const pasteImage = (pg) => pg.evaluate(async () => {
 /**
  * メインウィンドウの全状態を巡回し、各状態で visit(page, 状態名) を実行。
  * 状態：ホーム・パレット・テキスト翻訳（結果・通知・右クリックメニュー）・
- * ファイル翻訳（空・画像の結果・字幕の生成中・完了・失敗）・
+ * ファイル翻訳（空・画像の結果・PDF のページの結果・字幕の生成中・完了・失敗）・
  * 履歴（音声翻訳の記録・右クリックメニュー・出力の子メニュー・通知・他の操作・確認）・初期設定（許諾確認を含む）・設定の全分類（許諾確認を含む）。
  */
 export async function walkMain(browser, url, { textSize = 'medium', width = 1280, height = 800, scale = 1, lang = 'ja' } = {}, visit) {
   const l = label(lang);
   const ctx = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: scale, reducedMotion: 'reduce' });
-  await ctx.addInitScript(init('main', mockWith(textSize, lang), JSON.stringify({ ...TRANSLATED, ...IMAGE_RESULT, ...FILE_MEDIA })));
+  await ctx.addInitScript(init('main', mockWith(textSize, lang), JSON.stringify({ ...TRANSLATED, ...IMAGE_RESULT, ...PDF_RESULT, ...FILE_MEDIA })));
   const open = async (route) => { const pg = await ctx.newPage(); await pg.goto(url(route)); await wait(pg, 1200); return pg; };
   let pg = await open('/'); await visit(pg, 'home');
   await pg.keyboard.press('Control+k'); await wait(pg, 400); await visit(pg, 'palette'); await pg.close();
@@ -188,6 +211,9 @@ export async function walkMain(browser, url, { textSize = 'medium', width = 1280
   await pg.close();
   pg = await open('/file/'); await visit(pg, 'file');
   await reach('image-result', async () => { await pasteImage(pg); await pg.getByText('Phone: 555-0123').first().waitFor({ timeout: 5000 }); await wait(pg, 300); }); await visit(pg, 'image-result');
+  await pg.close();
+  pg = await open('/file/');
+  await reach('pdf-result', async () => { await openPdfFixture(pg, l); await pg.locator('[data-part="image-pager"]').waitFor({ timeout: 5000 }); await pg.getByText('Phone: 555-0123').first().waitFor({ timeout: 5000 }); await wait(pg, 300); }); await visit(pg, 'pdf-result');
   await pg.close();
   pg = await open('/file/');
   await reach('file-running', async () => { await pg.evaluate((updates) => updates.forEach((u) => window.__emit('moonlens://file-subtitle', u)), FILE_UPDATES); await pg.locator('ol li').nth(FILE_UPDATES.length - 1).waitFor({ timeout: 2000 }); }); await visit(pg, 'file-running');

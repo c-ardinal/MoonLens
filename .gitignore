@@ -35,3 +35,6 @@ Thumbs.db
 plugins-installed/
 logs/
 THIRD_PARTY_LICENSES.html
+
+# PDF の読込器の付属データ（vite.config.ts で node_modules から複写）
+static/pdfjs/

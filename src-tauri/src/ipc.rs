@@ -442,14 +442,26 @@ pub async fn translate_image(
         .await
         .map_err(|e| e.to_string())?
         .map_err(|_| user_error::coded("error", tr!("ipc:could_not_read_the_image_png_jpeg")))?;
-    let mut bundle = state
+    let bundle = state
         .pipeline
         .analyze_capture(png)
         .await
         .map_err(|e| user_error::provider(&e, Capability::Ocr))?;
+    translate_streamed(&webview, &state, bundle, run, &target).await
+}
+
+/// ファイル翻訳の画像・文書ページの翻訳：配置済みの未翻訳ブロックの通知、
+/// 各翻訳要求の直前の進行通知、最終結果の返却。
+async fn translate_streamed(
+    webview: &tauri::Webview,
+    state: &AppState,
+    mut bundle: CaptureFlowResult,
+    run: u32,
+    target: &str,
+) -> Result<CaptureFlowResult, String> {
     if bundle.needs_translation() {
         let label = webview.label().to_string();
-        state.pipeline.prepare_translation(&mut bundle, &target);
+        state.pipeline.prepare_translation(&mut bundle, target);
         webview
             .emit_to(
                 label.as_str(),
@@ -474,7 +486,7 @@ pub async fn translate_image(
             .pipeline
             .translate_capture_as(
                 &mut bundle,
-                &target,
+                target,
                 Some(&progress),
                 crate::pipeline::history_kind::IMAGE,
             )
@@ -482,6 +494,88 @@ pub async fn translate_image(
             .map_err(|e| user_error::provider(&e, Capability::Translate))?;
     }
     Ok(bundle)
+}
+
+/// ファイル翻訳の PDF の 1 ページを翻訳。本文の書式は
+/// [`crate::document_page::parse_request`]（画面側で描画したページ画像と
+/// テキスト層の行）。テキスト層の行が有る場合は OCR を省略し、その行を配置。
+/// 行が無い（スキャン画像等）場合は画像翻訳と同一の OCR。
+/// ヘッダー・通知は [`translate_image`] と同一。
+#[tauri::command]
+pub async fn translate_document_page(
+    request: tauri::ipc::Request<'_>,
+    webview: tauri::Webview,
+    state: State<'_, AppState>,
+) -> Result<CaptureFlowResult, String> {
+    let tauri::ipc::InvokeBody::Raw(raw) = request.body() else {
+        return Err(user_error::coded("error", tr!("ipc:no_image_data")));
+    };
+    let header = |name: &str| {
+        request
+            .headers()
+            .get(name)
+            .and_then(|v| v.to_str().ok())
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty())
+    };
+    let run: u32 = header("run").and_then(|v| v.parse().ok()).unwrap_or(0);
+    let target = header("target")
+        .unwrap_or_else(|| state.settings.snapshot().subtitle.target_language.clone());
+    let page = crate::document_page::parse_request(raw)
+        .map_err(|_| user_error::coded("error", tr!("ipc:no_image_data")))?;
+    if page.image.len() > capture::MAX_IMAGE_FILE_BYTES {
+        return Err(user_error::coded("error", image_too_large()));
+    }
+    let image = page.image.to_vec();
+    let meta = page.meta;
+    let (png, img) = tokio::task::spawn_blocking(move || {
+        let png = capture::image_file_png(&image)?;
+        let img = image::load_from_memory(&png)?;
+        anyhow::Ok((png, img))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|_| user_error::coded("error", tr!("file:could_not_read_the_pdf_page")))?;
+    let lines = crate::document_page::ocr_lines(&meta.lines, img.width(), img.height());
+    let mut bundle = if lines.is_empty() {
+        state
+            .pipeline
+            .analyze_capture(png)
+            .await
+            .map_err(|e| user_error::provider(&e, Capability::Ocr))?
+    } else {
+        state.pipeline.analyze_known_lines(&img, &lines)
+    };
+    bundle.earlier = meta.earlier;
+    translate_streamed(&webview, &state, bundle, run, &target).await
+}
+
+/// ファイル翻訳の PDF ファイルの内容（画面側で解析・描画）。
+#[tauri::command]
+pub async fn read_pdf_file(path: String) -> Result<tauri::ipc::Response, String> {
+    let p = std::path::PathBuf::from(&path);
+    if !is_pdf_path(&p) {
+        return Err(user_error::coded("error", tr!("file:not_a_pdf_file")));
+    }
+    let len = std::fs::metadata(&p)
+        .map_err(|e| user_error::coded("error", tr!("ipc:could_not_read_the_file_e", e = e)))?
+        .len();
+    if len as usize > crate::document_page::MAX_PDF_FILE_BYTES {
+        return Err(user_error::coded(
+            "error",
+            tr!("file:pdf_too_large_limit_200_mb"),
+        ));
+    }
+    let bytes = tokio::fs::read(&p)
+        .await
+        .map_err(|e| user_error::coded("error", tr!("ipc:could_not_read_the_file_e", e = e)))?;
+    Ok(tauri::ipc::Response::new(bytes))
+}
+
+fn is_pdf_path(p: &std::path::Path) -> bool {
+    p.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("pdf"))
 }
 
 /// Raw bytes of an image file dropped on the image translation page
@@ -1204,16 +1298,16 @@ pub async fn export_history_entry(
 /// Other files can still be dropped: a non-image goes to the subtitle
 /// decoder, where the content decides, not the name.
 const INPUT_EXTENSIONS: &[&str] = &[
-    "png", "jpg", "jpeg", "webp", "mp4", "m4v", "mov", "mkv", "webm", "mp3", "m4a", "aac", "wav",
-    "flac", "ogg", "oga", "aiff", "aif", "caf",
+    "png", "jpg", "jpeg", "webp", "pdf", "mp4", "m4v", "mov", "mkv", "webm", "mp3", "m4a", "aac",
+    "wav", "flac", "ogg", "oga", "aiff", "aif", "caf",
 ];
 
-/// ファイル翻訳の対象ファイル（画像・動画・音声）を選択（複数可）。取消は空。
+/// ファイル翻訳の対象ファイル（画像・PDF・動画・音声）を選択（複数可）。取消は空。
 #[tauri::command]
 pub async fn pick_input_files(app: AppHandle) -> Result<Vec<String>, String> {
     use tauri_plugin_dialog::DialogExt;
     let dialog = app.dialog().clone();
-    let label = crate::tr!("file:image_video_and_audio_files");
+    let label = crate::tr!("file:supported_files");
     let chosen = tokio::task::spawn_blocking(move || {
         dialog
             .file()

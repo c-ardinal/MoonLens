@@ -1,0 +1,108 @@
+/**
+ * ファイル翻訳の PDF：文書の読込・ページの描画・テキスト層の取得（画面側、pdfjs-dist）。
+ *
+ * 読込器は初回の使用時に読込（画像・動画の翻訳での読込を回避）。付属データは本体へ同梱
+ * （`static/pdfjs/`、`vite.config.ts`）。文書内のスクリプト・フォーム・XFA は不使用。
+ */
+import type { PDFDocumentProxy } from 'pdfjs-dist';
+import { buildLines, renderScale, usableLines, type PageLine, type TextPiece } from './pdf-lines';
+
+type PdfJs = typeof import('pdfjs-dist');
+let loading: Promise<PdfJs> | null = null;
+
+async function pdfjs(): Promise<PdfJs> {
+  loading ??= (async () => {
+    const [lib, worker] = await Promise.all([
+      import('pdfjs-dist'),
+      import('pdfjs-dist/build/pdf.worker.min.mjs?url')
+    ]);
+    lib.GlobalWorkerOptions.workerSrc = worker.default;
+    return lib;
+  })();
+  return loading;
+}
+
+/** 開いた PDF 文書。 */
+export interface PdfDocument {
+  pages: number;
+  /** ページ（1 始まり）の描画画像とテキスト層の行。 */
+  page(n: number): Promise<RenderedPage>;
+  close(): Promise<void>;
+}
+
+export interface RenderedPage {
+  /** 描画画像（PNG）。 */
+  png: Uint8Array;
+  /** テキスト層の行（描画画像の画素座標）。空：OCR で読取り。 */
+  lines: PageLine[];
+}
+
+/** PDF の内容（ファイルの全体）から文書を開始。暗号化・破損は例外。 */
+export async function openPdf(data: Uint8Array): Promise<PdfDocument> {
+  const lib = await pdfjs();
+  const base = new URL('/pdfjs/', location.href).href;
+  const task = lib.getDocument({
+    data,
+    cMapUrl: `${base}cmaps/`,
+    cMapPacked: true,
+    standardFontDataUrl: `${base}standard_fonts/`,
+    wasmUrl: `${base}wasm/`,
+    iccUrl: `${base}iccs/`,
+    enableXfa: false
+  });
+  let doc: PDFDocumentProxy;
+  try {
+    doc = await task.promise;
+  } catch (e) {
+    // 暗号化・破損等の失敗時も読込器の資源を解放
+    await task.destroy().catch(() => {});
+    throw e;
+  }
+  return {
+    pages: doc.numPages,
+    page: (n) => renderPage(lib, doc, n),
+    close: () => doc.loadingTask.destroy()
+  };
+}
+
+async function renderPage(lib: PdfJs, doc: PDFDocumentProxy, n: number): Promise<RenderedPage> {
+  const page = await doc.getPage(n);
+  try {
+    const base = page.getViewport({ scale: 1 });
+    const viewport = page.getViewport({ scale: renderScale(base.width, base.height) });
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.ceil(viewport.width);
+    canvas.height = Math.ceil(viewport.height);
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('canvas unavailable');
+    // 透過部分は白（紙面の既定）
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    await page.render({ canvas, canvasContext: ctx, viewport, annotationMode: lib.AnnotationMode.ENABLE })
+      .promise;
+    const blob = await new Promise<Blob | null>((ok) => canvas.toBlob(ok, 'image/png'));
+    if (!blob) throw new Error('page image unavailable');
+    const png = new Uint8Array(await blob.arrayBuffer());
+    canvas.width = canvas.height = 0;
+
+    const content = await page.getTextContent();
+    const pieces: TextPiece[] = [];
+    for (const item of content.items) {
+      if (!('str' in item)) continue;
+      const tx = lib.Util.transform(viewport.transform, item.transform);
+      pieces.push({
+        text: item.str,
+        x: tx[4],
+        y: tx[5],
+        width: item.width * viewport.scale,
+        size: Math.hypot(tx[2], tx[3]),
+        angle: Math.atan2(tx[1], tx[0]),
+        vertical: content.styles[item.fontName]?.vertical,
+        eol: item.hasEOL
+      });
+    }
+    return { png, lines: usableLines(buildLines(pieces)) };
+  } finally {
+    page.cleanup();
+  }
+}

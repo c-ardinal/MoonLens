@@ -138,7 +138,7 @@
       label: t('common:file'),
       title: t('common:file_translation'),
       icon: 'file',
-      desc: t('home:translates_image_video_and_audio_files'),
+      desc: t('home:translates_files'),
       hotkey: '',
       run: () => goto('/file/')
     },

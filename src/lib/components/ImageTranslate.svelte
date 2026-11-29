@@ -1,4 +1,6 @@
 <script module lang="ts">
+  import type { CaptureFlowResult } from '$lib/ipc';
+
   /**
    * 翻訳の実行番号。画面の再生成後も一意（本体側は破棄済みの画面の翻訳を継続し、
    * 進行通知へ実行番号を付与するため、再生成後の画面での誤受信を回避）。
@@ -19,7 +21,6 @@
     onImageProgress,
     onOverlay,
     translateImage,
-    type CaptureFlowResult,
     type LensBlock
   } from '$lib/ipc';
   import {
@@ -41,8 +42,18 @@
   import { copyText } from '$lib/toast.svelte';
   import { containSize } from '$lib/image-translate';
 
-  /** 翻訳対象の画像。`id` の変化で翻訳を開始（同一画像の再指定を含む）。 */
-  export type ImageInput = { id: number; bytes: Uint8Array; name: string };
+  /**
+   * 翻訳対象の画像。`id` の変化で翻訳を開始（同一画像の再指定を含む）。
+   * PDF のページ：`translate` で翻訳の経路を指定、`cached`・`ondone` で翻訳結果を保持（再表示時の再翻訳を回避）。
+   */
+  export type ImageInput = {
+    id: number;
+    bytes: Uint8Array;
+    name: string;
+    translate?: (bytes: Uint8Array, run: number, target: string) => Promise<CaptureFlowResult>;
+    cached?: (target: string) => CaptureFlowResult | null;
+    ondone?: (result: CaptureFlowResult, target: string) => void;
+  };
 
   let {
     image,
@@ -165,19 +176,29 @@
   async function start() {
     if (!imageBytes) return;
     const id = (run = ++lastRun);
-    busy = true;
-    phase = 'ocr';
+    const input = image;
+    const lang = target;
     error = null;
-    result = null;
-    blocks = [];
     streamBase = [];
     streamInto = undefined;
     streamed = '';
+    const kept = input.cached?.(lang);
+    if (kept) {
+      busy = false;
+      result = kept;
+      blocks = kept.blocks ?? [];
+      return;
+    }
+    busy = true;
+    phase = 'ocr';
+    result = null;
+    blocks = [];
     try {
-      const r = await translateImage(imageBytes, id, target);
+      const r = await (input.translate ?? translateImage)(imageBytes, id, lang);
       if (id !== run) return;
       result = r;
       blocks = r.blocks ?? [];
+      input.ondone?.(r, lang);
     } catch (e) {
       if (id === run) error = parseError(e);
     } finally {

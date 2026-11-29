@@ -43,6 +43,8 @@ macro_rules! all_commands {
             ipc::capture_and_process,
             ipc::translate_image,
             ipc::read_image_file,
+            ipc::translate_document_page,
+            ipc::read_pdf_file,
             ipc::install_ocr_models,
             ipc::ocr_models_status,
             ipc::ocr_scripts_status,
