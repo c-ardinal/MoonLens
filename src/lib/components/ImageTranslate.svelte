@@ -408,8 +408,8 @@
     </section>
 
     <aside class="flex min-h-0 flex-col rounded-ml border border-border bg-surface-elevated shadow-ml">
-      <div class="flex items-center justify-between gap-4 border-b border-border px-4 py-2.5 text-sm whitespace-nowrap">
-        <span class="font-medium">{t('image:recognized_text')}</span>
+      <div class="flex items-center gap-2 border-b border-border px-4 py-2.5 text-sm whitespace-nowrap">
+        <span class="min-w-0 truncate font-medium">{t('image:recognized_text')}</span>
         <span class="ml-auto text-xs text-ink-faint">{t('image:length_blocks', { length: blocks.length })}</span>
         {#if result && !busy}<InfoButton rows={resultInfo(result.result.used_model, result.result.latency_ms)} />{/if}
       </div>
