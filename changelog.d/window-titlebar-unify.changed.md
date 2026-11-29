@@ -1,0 +1,2 @@
+- Window translation and audio translation windows now share one title bar: same button look, separators, overflow (⋮) menu when narrow, and the title centered on the window width.
+- Audio translation windows gain a maximize button and a copy button for the shown subtitles; the resize grip matches window translation (18px).
