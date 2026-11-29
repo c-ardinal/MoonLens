@@ -304,11 +304,13 @@
     flex: none;
     display: inline-flex;
   }
-  /* 縦メニューへ収納中の項目：幅の計測用に配置は維持し、表示・操作の対象から除外 */
+  /* 縦メニューへ収納中の項目：幅の計測用に配置は維持し、表示・操作の対象から除外。
+     絶対配置の縮小を防止し、表示時と同一の幅で計測 */
   .off {
     position: absolute;
     left: 0;
     top: 0;
+    width: max-content;
     visibility: hidden;
     pointer-events: none;
   }
