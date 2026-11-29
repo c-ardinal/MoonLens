@@ -254,7 +254,8 @@
     border-radius: 8px 8px 0 0;
     user-select: none;
     color: #f4f4f5;
-    container-type: inline-size;
+    /* 縦メニューを本文・字幕行・リサイズ部より前面へ */
+    z-index: 5;
   }
   /* 左側・ドラッグ領域・右側。余白はウィンドウのドラッグ領域。 */
   .row {
