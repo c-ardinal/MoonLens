@@ -92,7 +92,7 @@ MoonLens/
 │     ├─ pipeline.rs   # チェーン実行、フォールバック、stickiness
 │     └─ ...
 ├─ src/                # Svelte 5 + SvelteKit フロント
-│  ├─ routes/          # overlay / subtitle / settings / history
+│  ├─ routes/          # lens / subtitle / settings / history
 │  └─ lib/
 │     ├─ design/       # デザイントークン、モーション
 │     └─ components/   # SchemaForm, CommandPalette, PrivacyBadge, ActionRibbon

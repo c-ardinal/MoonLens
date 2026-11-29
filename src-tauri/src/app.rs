@@ -40,7 +40,6 @@ macro_rules! all_commands {
             ipc::run_explain,
             ipc::run_reverse_image_search,
             ipc::capture_region_cmd,
-            ipc::capture_and_process,
             ipc::translate_image,
             ipc::read_image_file,
             ipc::translate_document_page,
@@ -63,7 +62,6 @@ macro_rules! all_commands {
             ipc::select_asr_model,
             ipc::show_main,
             ipc::main_window_ready,
-            ipc::hide_overlay,
             ipc::toggle_subtitle,
             ipc::subtitle_state,
             ipc::stop_subtitle,
@@ -279,15 +277,15 @@ pub fn build() -> Result<()> {
                 plugins.clone(),
             ));
             pipeline.preload_local_llm();
-            // Forward LLM streaming chunks to the overlay webview so
-            // the UI renders tokens in real time.
+            // Forward LLM streaming chunks to the webviews (file
+            // translation renders tokens in real time).
             {
                 let emit_handle = handle.clone();
                 pipeline.set_chunk_sink(Some(Arc::new(move |delta, done| {
                     let _ = tauri::Emitter::emit(
                         &emit_handle,
-                        "moonlens://overlay",
-                        crate::overlay::OverlayEvent::Chunk { delta, done },
+                        "moonlens://translate-chunk",
+                        crate::pipeline::TranslateChunk { delta, done },
                     );
                 })));
             }

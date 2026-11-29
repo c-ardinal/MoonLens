@@ -11,7 +11,7 @@ use crate::{
     capture::{self, CaptureRect},
     clipboard, hotkey, intent,
     lens::{self, geometry::LensInsets, LensDescriptor},
-    lens_fit, lens_text, overlay,
+    lens_fit, lens_text,
     pipeline::{CaptureFlowResult, TaskResult, LOCAL_ASSIST_ID, LOCAL_LLM_ID},
     plugins::PluginDescriptor,
     providers::{
@@ -232,7 +232,7 @@ pub async fn run_reverse_image_search(
         .map_err(|e| e.to_string())?;
     // The provider returns the URL that should be visited — actually
     // open it in the default browser so the user sees results instead
-    // of just a raw string in the overlay.
+    // of just a raw string.
     if let crate::providers::TaskOutput::OpenedExternalUrl(url) = &result.output {
         tauri_plugin_opener::OpenerExt::opener(&app)
             .open_url(url, None::<&str>)
@@ -274,129 +274,6 @@ pub async fn capture_region_cmd(
     .map_err(|e| e.to_string())?;
     let image_png = capture::png_bytes(&img).map_err(|e| e.to_string())?;
     Ok(CapturedRegion { image_png })
-}
-
-#[tauri::command]
-pub async fn capture_and_process(
-    args: Option<RegionArgs>,
-    app: AppHandle,
-    state: State<'_, AppState>,
-) -> Result<CaptureFlowResult, String> {
-    overlay::emit(
-        &app,
-        overlay::OverlayEvent::Processing {
-            message: tr!("ipc:capturing"),
-        },
-    )
-    .ok();
-
-    let args_for_capture = args.clone();
-    let png = tokio::task::spawn_blocking(move || -> anyhow::Result<Vec<u8>> {
-        let img = match args_for_capture {
-            Some(a) => capture::capture_rect(CaptureRect {
-                monitor_index: a.monitor_index,
-                x: a.x,
-                y: a.y,
-                w: a.w,
-                h: a.h,
-            })?,
-            None => capture::capture_primary_full()?,
-        };
-        capture::png_bytes(&img)
-    })
-    .await
-    .map_err(|e| e.to_string())?
-    .map_err(|e| e.to_string())?;
-
-    let mut bundle =
-        capture_flow(&state.pipeline, png, crate::pipeline::history_kind::CAPTURE).await?;
-    // Record the rect we actually captured so the overlay can pin the
-    // region watcher onto it. Full-monitor captures resolve to the
-    // primary monitor's bounds.
-    bundle.source_rect = Some(match args {
-        Some(a) => crate::pipeline::CaptureFlowRect {
-            monitor_index: a.monitor_index,
-            x: a.x,
-            y: a.y,
-            w: a.w,
-            h: a.h,
-        },
-        None => {
-            let monitors = xcap::Monitor::all().map_err(|e| e.to_string())?;
-            let m = monitors.first().ok_or("no monitor")?;
-            crate::pipeline::CaptureFlowRect {
-                monitor_index: 0,
-                x: 0,
-                y: 0,
-                w: m.width().map_err(|e| e.to_string())?,
-                h: m.height().map_err(|e| e.to_string())?,
-            }
-        }
-    });
-
-    apply_clipboard_policy(&app, &state, &bundle);
-
-    overlay::show_centered(&app).ok();
-    overlay::emit(
-        &app,
-        overlay::OverlayEvent::Result {
-            source_text: bundle.source_text.clone(),
-            intent: Some(bundle.intent),
-            result: bundle.result.clone(),
-            source_rect: bundle.source_rect.clone(),
-        },
-    )
-    .ok();
-    Ok(bundle)
-}
-
-/// Honour the clipboard policy: translation for text captures, QR
-/// payload for QR captures. Source text is only copied when the user
-/// opted in (default off). All of this is no-op safe when the user
-/// disabled the relevant setting.
-fn apply_clipboard_policy(app: &AppHandle, state: &AppState, bundle: &CaptureFlowResult) {
-    let clipboard_cfg = state.settings.snapshot().clipboard.clone();
-    if let Some(src) = &bundle.source_text {
-        clipboard::auto_copy(app, clipboard::Kind::Source, src, &clipboard_cfg);
-    }
-    match &bundle.result.output {
-        crate::providers::TaskOutput::Text(t) => {
-            let kind = match bundle.intent {
-                crate::providers::Intent::Qr => clipboard::Kind::Qr,
-                _ => clipboard::Kind::Translation,
-            };
-            clipboard::auto_copy(app, kind, t, &clipboard_cfg);
-        }
-        crate::providers::TaskOutput::Ocr { lines } => {
-            let joined = lines
-                .iter()
-                .map(|l| l.text.as_str())
-                .collect::<Vec<_>>()
-                .join("\n");
-            clipboard::auto_copy(app, clipboard::Kind::Source, &joined, &clipboard_cfg);
-        }
-        _ => {}
-    }
-}
-
-/// [`crate::pipeline::Pipeline::run_capture_flow`] with errors worded for
-/// the step that failed (OCR vs translation).
-async fn capture_flow(
-    pipeline: &crate::pipeline::Pipeline,
-    png: Vec<u8>,
-    history_kind: &str,
-) -> Result<CaptureFlowResult, String> {
-    let mut bundle = pipeline
-        .analyze_capture(png)
-        .await
-        .map_err(|e| user_error::provider(&e, Capability::Ocr))?;
-    if bundle.needs_translation() {
-        pipeline
-            .translate_capture_recorded_as(&mut bundle, history_kind)
-            .await
-            .map_err(|e| user_error::provider(&e, Capability::Translate))?;
-    }
-    Ok(bundle)
 }
 
 /// Events of one "translate an image file" run, sent to the window that
@@ -1176,11 +1053,6 @@ pub async fn show_main(app: AppHandle) -> Result<(), String> {
         w.set_focus().map_err(|e| e.to_string())?;
     }
     Ok(())
-}
-
-#[tauri::command]
-pub async fn hide_overlay(app: AppHandle) -> Result<(), String> {
-    overlay::hide(&app).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -2210,9 +2082,6 @@ pub async fn restore_lens(
 }
 
 /// Capture the observed rect of a lens window and run the full pipeline.
-/// Emits overlay events to the regular overlay window so the result can
-/// be displayed either inside the lens body (via the lens page) or over
-/// it (legacy overlay).
 #[tauri::command]
 pub async fn capture_lens_now(
     id: String,
@@ -2264,23 +2133,12 @@ pub async fn capture_lens_now(
         clipboard::auto_copy(&app, kind, t, &clipboard_cfg);
     }
     // Push the result to the lens-specific event channel so the lens
-    // renderer updates in place; also emit the generic overlay event so
-    // the floating panel can mirror it if opened.
+    // renderer updates in place.
     let _ = app.emit_to(
         tauri::EventTarget::WebviewWindow { label: id.clone() },
         "moonlens://lens-result",
         bundle.clone(),
     );
-    overlay::emit(
-        &app,
-        overlay::OverlayEvent::Result {
-            source_text: bundle.source_text.clone(),
-            intent: Some(bundle.intent),
-            result: bundle.result.clone(),
-            source_rect: bundle.source_rect.clone(),
-        },
-    )
-    .ok();
     Ok(bundle)
 }
 
