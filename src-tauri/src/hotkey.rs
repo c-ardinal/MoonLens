@@ -40,6 +40,9 @@ pub enum Action {
     ToggleSubtitle,
     /// Subtitle: mouse through the windows / operate them.
     ToggleSubtitleOperate,
+    /// Translation windows: auto-hide of the title bar and frame on / off
+    /// (every window, saved in the settings).
+    ToggleAutoHide,
     OpenHistory,
     OpenCommandPalette,
 }
@@ -72,6 +75,11 @@ impl Action {
             Action::ToggleSubtitleOperate => {
                 crate::subtitle_mouse::toggle_operate(app, &state.subtitle_mouse);
             }
+            Action::ToggleAutoHide => {
+                if let Err(e) = crate::auto_hide::toggle(&state.settings) {
+                    tracing::warn!("auto-hide toggle: {e:#}");
+                }
+            }
             // History and the command palette live in the main window:
             // bring it up first, or the event lands in a hidden window
             // and nothing happens. (Reverse image search is not bound: it
@@ -87,7 +95,7 @@ impl Action {
 }
 
 /// The shortcut of every action.
-fn shortcuts(h: &Hotkeys) -> [(Action, &str); 9] {
+fn shortcuts(h: &Hotkeys) -> [(Action, &str); 10] {
     [
         (Action::OpenWindow, &h.capture_region),
         (Action::ToggleWindows, &h.toggle_pin_overlay),
@@ -96,13 +104,14 @@ fn shortcuts(h: &Hotkeys) -> [(Action, &str); 9] {
         (Action::HoldOriginal, &h.hold_window_original),
         (Action::ToggleSubtitle, &h.toggle_subtitle),
         (Action::ToggleSubtitleOperate, &h.toggle_subtitle_operate),
+        (Action::ToggleAutoHide, &h.toggle_auto_hide_title_bar),
         (Action::OpenHistory, &h.open_history),
         (Action::OpenCommandPalette, &h.open_command_palette),
     ]
 }
 
 /// The extra trigger of every action (see `trigger.rs` for the text form).
-pub fn triggers(t: &Triggers) -> [(Action, &str); 9] {
+pub fn triggers(t: &Triggers) -> [(Action, &str); 10] {
     [
         (Action::OpenWindow, &t.capture_region),
         (Action::ToggleWindows, &t.toggle_pin_overlay),
@@ -111,6 +120,7 @@ pub fn triggers(t: &Triggers) -> [(Action, &str); 9] {
         (Action::HoldOriginal, &t.hold_window_original),
         (Action::ToggleSubtitle, &t.toggle_subtitle),
         (Action::ToggleSubtitleOperate, &t.toggle_subtitle_operate),
+        (Action::ToggleAutoHide, &t.toggle_auto_hide_title_bar),
         (Action::OpenHistory, &t.open_history),
         (Action::OpenCommandPalette, &t.open_command_palette),
     ]
@@ -208,7 +218,7 @@ mod tests {
 
     #[test]
     fn every_shortcut_action_has_an_extra_trigger() {
-        let actions = |pairs: [(Action, &str); 9]| pairs.map(|(a, _)| a);
+        let actions = |pairs: [(Action, &str); 10]| pairs.map(|(a, _)| a);
         assert_eq!(
             actions(shortcuts(&Hotkeys::default())),
             actions(triggers(&Triggers::default()))

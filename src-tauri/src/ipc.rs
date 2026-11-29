@@ -2111,14 +2111,16 @@ pub async fn set_lens_operate(
 }
 
 /// Whether a lens window's body takes the mouse (operate mode or the
-/// text view) instead of letting it through.
+/// text view) instead of letting it through, and whether its title bar
+/// and frame stay shown (`hold`: open menus; see [`crate::auto_hide`]).
 #[tauri::command]
 pub async fn set_lens_interactive(
     id: String,
     on: bool,
+    hold: Option<bool>,
     state: State<'_, AppState>,
 ) -> Result<(), String> {
-    state.lenses.set_interactive(&id, on);
+    state.lenses.set_interactive(&id, on, hold.unwrap_or(false));
     Ok(())
 }
 

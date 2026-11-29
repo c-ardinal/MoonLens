@@ -77,6 +77,7 @@
   import { fontWeight } from '$lib/window-text';
   import { windowText } from '$lib/window-text.svelte';
   import { displayAccelerator } from '$lib/hotkey';
+  import { listenChrome } from '$lib/auto-hide';
   import { unspoken, type Spoken } from '$lib/speech';
   import { Speaker } from '$lib/speech.svelte';
 
@@ -451,8 +452,10 @@
   let operate = $state(false);
   let operateKey = $state('');
   $effect(() => {
-    setLensInteractive(id, operate || textInside || menuOpen || attachOpen).catch(() => {});
+    setLensInteractive(id, operate || textInside || menuOpen || attachOpen, menuOpen || attachOpen).catch(() => {});
   });
+  /** タイトルバー・枠の表示（自動非表示モード時は Rust 側の判定に追従）。 */
+  let chromeShown = $state(true);
   function setOperate(on: boolean) {
     operate = on;
     setLensOperate(id, on).catch(() => {});
@@ -668,6 +671,7 @@
         .catch(() => {});
       // Operate-mode hotkey (all windows at once).
       unlisteners.push(await win.listen<boolean>('moonlens://lens-operate', (e) => setOperate(e.payload)));
+      unlisteners.push(await listenChrome(win, (shown) => (chromeShown = shown)));
       // Outside text window: it asks for the content once it listens,
       // and passes on what the user does there.
       unlisteners.push(await win.listen(TEXT_READY_EVENT, () => textReady++));
@@ -746,10 +750,14 @@
     paused ? (pauseKey ? t('lens:paused_press_key_to_resume', { key: pauseKey }) : t('common:paused')) : null
   );
   const status = $derived(pauseStatus ?? fitStatus ?? speaker.note ?? lastError ?? activity);
+  const statusError = $derived(!pauseStatus && !fitStatus && !!(speaker.note ?? lastError));
+  /** タイトルバーの非表示中も表示：一時停止・エラーのみ（進捗は走査演出で判別可能）。 */
+  const statusKept = $derived(!!pauseStatus || statusError);
 </script>
 
-<main class="lens">
+<main class="lens" class:chrome-off={!chromeShown}>
   <LensActions
+    concealed={!chromeShown}
     bind:el={headerEl}
     bind:menuOpen
     {continuous}
@@ -859,8 +867,8 @@
       </aside>
     {/if}
 
-    {#if status}
-      <div class="status" class:error={!pauseStatus && !fitStatus && !!(speaker.note ?? lastError)}>{status}</div>
+    {#if status && (chromeShown || statusKept)}
+      <div class="status" class:error={statusError}>{status}</div>
     {/if}
     {#key snapped}
       {#if snapped}<div class="snap" aria-hidden="true"></div>{/if}
@@ -929,6 +937,13 @@
     box-shadow: none;
     outline: 2px dashed color-mix(in srgb, var(--ml-accent) 70%, white);
     outline-offset: -2px;
+  }
+  /* 自動非表示：枠線・つまみを非表示（処理中の走査演出・状態表示は維持） */
+  .lens.chrome-off .body {
+    box-shadow: none;
+  }
+  .lens.chrome-off .grip {
+    visibility: hidden;
   }
   .box {
     position: absolute;

@@ -16,6 +16,7 @@
     lead,
     children,
     menuOpen = $bindable(false),
+    concealed = false,
     el = $bindable()
   }: {
     items: BarItem[];
@@ -27,6 +28,8 @@
     children?: Snippet;
     /** 縦メニューの表示中（表示中はウィンドウ本体でのマウス操作の受付が必要）。 */
     menuOpen?: boolean;
+    /** 非表示（自動非表示モード）：寸法は維持し、背面を透視。 */
+    concealed?: boolean;
     el?: HTMLElement;
   } = $props();
 
@@ -189,7 +192,7 @@
   {/if}
 {/snippet}
 
-<header class="wtb" bind:this={el} data-tauri-drag-region>
+<header class="wtb" class:wtb-hidden={concealed} bind:this={el} data-tauri-drag-region>
   <div class="row" bind:this={rowEl} role="group" aria-label={label} data-tauri-drag-region>
     <div class="side" bind:this={leftEl} data-tauri-drag-region>
       {#each items as it, i (it.key)}
@@ -256,6 +259,11 @@
     color: #f4f4f5;
     /* 縦メニューを本文・字幕行・リサイズ部より前面へ */
     z-index: 5;
+  }
+  /* 自動非表示：高さは維持（翻訳範囲・字幕位置の不変） */
+  .wtb.wtb-hidden,
+  .wtb.wtb-hidden .mid.shown {
+    visibility: hidden;
   }
   /* 左側・ドラッグ領域・右側。余白はウィンドウのドラッグ領域。 */
   .row {

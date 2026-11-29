@@ -5,6 +5,7 @@
   import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
   import { AppWindow, ArrowLeftRight, Check, ClipboardCopy, Eraser, Mic, Monitor, RotateCw, Video } from 'lucide-svelte';
   import WindowTitleBar from '$lib/components/WindowTitleBar.svelte';
+  import { listenChrome } from '$lib/auto-hide';
   import {
     addItem,
     attachItem,
@@ -149,6 +150,8 @@
     const interactive = menuOpen || barMenuOpen || attachOpen || !!candidate || !view.running;
     setSubtitleMouse(operate, interactive).catch(() => {});
   });
+  /** タイトルバー・枠の表示（自動非表示モード時は Rust 側の判定に追従）。 */
+  let chromeShown = $state(true);
   function setOperate(on: boolean) {
     operate = on;
     if (!on) window.getSelection()?.removeAllRanges();
@@ -547,6 +550,7 @@
       unlisteners.push(await win.listen<Attachment>(ATTACH_EVENT, (e) => applyAttachment(e.payload)));
       // 操作透過のショートカット（全ウィンドウ一括）。
       unlisteners.push(await win.listen<boolean>('moonlens://subtitle-operate', (e) => setOperate(e.payload)));
+      unlisteners.push(await listenChrome(win, (shown) => (chromeShown = shown)));
       applyAttachment(await windowAttachment(label));
     } catch {
       /* not running inside Tauri */
@@ -555,8 +559,8 @@
   onDestroy(() => unlisteners.forEach((u) => u?.()));
 </script>
 
-<main class="sub" class:operate>
-  <WindowTitleBar {items} label={t('subtitle:audio_translation_controls')} bind:menuOpen={barMenuOpen}>
+<main class="sub" class:operate class:chrome-off={!chromeShown}>
+  <WindowTitleBar {items} label={t('subtitle:audio_translation_controls')} concealed={!chromeShown} bind:menuOpen={barMenuOpen}>
     {#snippet lead()}
       <span class="title" data-tauri-drag-region>{conversation ? t('subtitle:conversation') : t('common:audio_translation')}</span>
     {/snippet}
@@ -715,6 +719,14 @@
     background: rgba(24, 24, 28, 0.82);
     /* ウィンドウ翻訳の範囲枠と同色 */
     box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ml-accent) 60%, transparent);
+  }
+  /* 自動非表示：タイトルバー位置は透明、枠線・つまみは非表示（字幕欄の背景・処理中の表示は維持） */
+  .sub.chrome-off {
+    background: linear-gradient(transparent 32px, rgba(24, 24, 28, 0.82) 32px);
+    box-shadow: none;
+  }
+  .sub.chrome-off .grip {
+    visibility: hidden;
   }
   /* ウィンドウ翻訳のタイトルバーと同一寸法・配色 */
   /* 操作モード：枠を破線へ変更（ウィンドウ翻訳と同一の識別）、字幕を選択可能化 */

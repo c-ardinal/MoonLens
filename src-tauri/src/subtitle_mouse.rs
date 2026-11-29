@@ -8,7 +8,8 @@
 //!
 //! The renderer owns the mode (button and shortcut event) and reports
 //! it with whether its own popups cover the body ([`Mouse`]); a poll per
-//! window applies it ([`run`]).
+//! window applies it ([`run`]). The same poll drives the auto-hide of the
+//! title bar and frame ([`crate::auto_hide`]).
 
 use std::collections::HashMap;
 use std::time::Duration;
@@ -100,16 +101,34 @@ pub fn toggle_operate(app: &AppHandle, windows: &Windows) -> bool {
 pub async fn run(app: AppHandle, label: String) {
     let mut applied: Option<bool> = None;
     let mut since_apply = 0u32;
+    let started = std::time::Instant::now();
+    let mut reveal = crate::auto_hide::Reveal::new(0);
     loop {
         tokio::time::sleep(Duration::from_millis(POLL_MS)).await;
         let Some(win) = app.get_webview_window(&label) else {
             break;
         };
         let windows = &app.state::<crate::app::AppState>().subtitle_mouse;
-        let take = windows.body(&label) || pointer_on_controls(&app, &win);
+        let body = windows.body(&label);
+        let zone = pointer_zone(&app, &win);
         since_apply += 1;
+        let resend = since_apply >= 25;
+        // Operate mode and the renderer's popups keep the title bar shown
+        // (see `crate::auto_hide`).
+        let shown = crate::auto_hide::poll(
+            &app,
+            &win,
+            &mut reveal,
+            started.elapsed().as_millis() as u64,
+            zone,
+            body,
+            resend,
+        );
+        // Unknown pointer: keep the window usable rather than unreachable.
+        // Hidden controls let the mouse through like the body.
+        let take = body || (shown && zone.is_none_or(|z| z.on_controls()));
         // Re-apply now and then: showing the window again can reset it.
-        if applied != Some(take) || since_apply >= 25 {
+        if applied != Some(take) || resend {
             if win.set_ignore_cursor_events(!take).is_ok() {
                 applied = Some(take);
             }
@@ -121,15 +140,16 @@ pub async fn run(app: AppHandle, label: String) {
         .forget(&label);
 }
 
-fn pointer_on_controls(app: &AppHandle, win: &WebviewWindow) -> bool {
+/// Where the pointer is relative to subtitle window `win`. `None`:
+/// unknown.
+fn pointer_zone(app: &AppHandle, win: &WebviewWindow) -> Option<geometry::Zone> {
     let (Some(p), Ok(inner), Ok(pos), Ok(size)) = (
         crate::lens::pointer_position(app),
         crate::lens::inner_rect(win),
         win.outer_position(),
         win.outer_size(),
     ) else {
-        // Unknown: keep the window usable rather than unreachable.
-        return true;
+        return None;
     };
     let scale = win.scale_factor().unwrap_or(1.0);
     let outer = geometry::LensOuterRect {
@@ -139,7 +159,7 @@ fn pointer_on_controls(app: &AppHandle, win: &WebviewWindow) -> bool {
         h: size.height,
     };
     let px = |v: f64| (v * scale).ceil() as u32;
-    geometry::hits_controls(
+    Some(geometry::pointer_zone(
         outer,
         inner,
         px(HEADER_CSS as f64),
@@ -147,7 +167,7 @@ fn pointer_on_controls(app: &AppHandle, win: &WebviewWindow) -> bool {
         px(crate::lens::GRIP_CSS),
         p.0,
         p.1,
-    )
+    ))
 }
 
 #[cfg(test)]

@@ -232,8 +232,14 @@ pub fn build() -> Result<()> {
                 while let Ok(snapshot) = reload_rx.recv().await {
                     crate::apply_log_level(snapshot.privacy.log_level);
                     crate::models_dir::apply(&snapshot.storage.models_dir);
+                    let auto_hide_switched = reload_handle
+                        .try_state::<Arc<crate::auto_hide::Mode>>()
+                        .is_some_and(|m| m.apply(&snapshot.appearance));
                     if crate::i18n::apply(&snapshot.appearance.ui_language) {
                         retitle(&reload_handle);
+                    } else if auto_hide_switched {
+                        // The tray shows the mode with a check mark.
+                        refresh_tray(&reload_handle);
                     }
                     if snapshot.startup.launch_at_login != launch_at_login {
                         launch_at_login = snapshot.startup.launch_at_login;
@@ -323,6 +329,9 @@ pub fn build() -> Result<()> {
                 tracing::warn!("{e}");
             }
             app.manage(crate::attach::Handle::default());
+            app.manage(Arc::new(crate::auto_hide::Mode::new(
+                &settings.snapshot().appearance,
+            )));
             let layout_sets = crate::layout_sets::LayoutSets::open(&storage.data_dir);
             app.manage(layout_sets.clone());
             app.manage(crate::stream::Handle::default());
@@ -441,13 +450,24 @@ fn tray_menu(app: &AppHandle) -> Result<Menu<tauri::Wry>> {
     }
     let subtitle = item("subtitle", tr!("common:audio_translation_start_stop"))?;
     let conversation = item("conversation", tr!("command-palette:start_conversation"))?;
+    let auto_hide_on = app
+        .try_state::<Arc<crate::auto_hide::Mode>>()
+        .is_some_and(|m| m.on());
+    let auto_hide = tauri::menu::CheckMenuItem::with_id(
+        app,
+        "auto-hide",
+        tr!("settings:auto_hide_title_bar"),
+        true,
+        auto_hide_on,
+        None::<&str>,
+    )?;
     let file = item("file", tr!("common:file_translation"))?;
     let text = item("text", tr!("common:text_translation"))?;
     let history = item("history", tr!("common:history"))?;
     let settings = item("settings", tr!("common:settings"))?;
     let plugins = item("plugins", tr!("common:extensions"))?;
     let quit = item("quit", tr!("app:quit"))?;
-    let (sep1, sep2, sep3, sep4) = (sep()?, sep()?, sep()?, sep()?);
+    let (sep1, sep2, sep3, sep4, sep5) = (sep()?, sep()?, sep()?, sep()?, sep()?);
 
     let mut items: Vec<&dyn IsMenuItem<tauri::Wry>> = vec![
         &open,
@@ -459,6 +479,8 @@ fn tray_menu(app: &AppHandle) -> Result<Menu<tauri::Wry>> {
         &subtitle,
         &conversation,
         &sep3,
+        &auto_hide,
+        &sep5,
         &file,
         &text,
         &history,
@@ -482,6 +504,8 @@ enum TrayAction {
     RestoreLayout(String),
     ToggleSubtitle,
     Conversation,
+    /// Auto-hide of the translation windows' title bars on / off.
+    ToggleAutoHide,
     /// Main window on this route.
     Route(&'static str),
     Quit,
@@ -496,6 +520,7 @@ impl TrayAction {
             "layout-save" => Self::SaveLayout,
             "subtitle" => Self::ToggleSubtitle,
             "conversation" => Self::Conversation,
+            "auto-hide" => Self::ToggleAutoHide,
             "file" => Self::Route("/file/"),
             "text" => Self::Route("/translate/"),
             "history" => Self::Route("/history/"),
@@ -518,6 +543,14 @@ impl TrayAction {
             Self::RestoreLayout(id) => crate::layout_sets::from_tray(app, Some(id)),
             Self::ToggleSubtitle => app.state::<AppState>().subtitle.toggle_checked(app),
             Self::Conversation => start_conversation_from_tray(app),
+            Self::ToggleAutoHide => {
+                // The check mark follows the saved setting (settings
+                // subscriber), also when the save fails.
+                if let Err(e) = crate::auto_hide::toggle(&app.state::<AppState>().settings) {
+                    tracing::warn!("auto-hide toggle: {e:#}");
+                    refresh_tray(app);
+                }
+            }
             Self::Route(path) => route_main(app, path),
             Self::Quit => app.exit(0),
         }
@@ -629,6 +662,7 @@ mod tests {
         "layout-save",
         "subtitle",
         "conversation",
+        "auto-hide",
         "file",
         "text",
         "history",

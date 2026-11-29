@@ -9,6 +9,7 @@ pub mod app_identity;
 pub mod attach;
 pub mod audio;
 pub mod audio_apps;
+pub mod auto_hide;
 pub mod autostart;
 pub mod capture;
 pub mod clipboard;

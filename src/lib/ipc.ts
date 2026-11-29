@@ -408,8 +408,9 @@ export type LensReadMode = 'subtitle' | 'ui';
 export const setLensReadMode = (id: string, mode: LensReadMode) =>
   safeInvoke<void>('set_lens_read_mode', { id, mode });
 export const setLensOperate = (id: string, on: boolean) => safeInvoke<void>('set_lens_operate', { id, on });
-export const setLensInteractive = (id: string, on: boolean) =>
-  safeInvoke<void>('set_lens_interactive', { id, on });
+/** `on`：本体がマウスを受付。`hold`：タイトルバー・枠を表示維持（メニュー展開中等、自動非表示モード）。 */
+export const setLensInteractive = (id: string, on: boolean, hold = false) =>
+  safeInvoke<void>('set_lens_interactive', { id, on, hold });
 /** テキスト表示をウィンドウ外へ配置（`null`：ウィンドウ外表示を終了）。 */
 export const setLensTextDock = (
   id: string,

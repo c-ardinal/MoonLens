@@ -120,6 +120,12 @@ const HOTKEY_FIELDS: Extract<Field, { kind: 'hotkey' }>[] = [
         label: 'settings:audio_translation_click_through_interact',
         help: 'settings:switches_every_audio_translation_window_click_through'
       },
+      {
+        kind: 'hotkey',
+        path: 'hotkeys.toggle_auto_hide_title_bar',
+        label: 'settings:auto_hide_title_bar_on_off',
+        help: 'settings:switches_every_translation_window'
+      },
       { kind: 'hotkey', path: 'hotkeys.open_command_palette', label: 'settings:command_palette' },
       { kind: 'hotkey', path: 'hotkeys.open_history', label: 'settings:open_history' }
     ];
@@ -555,6 +561,22 @@ const ALL_SECTIONS: Section[] = [
         path: 'appearance.accent',
         label: 'settings:accent_color',
         help: 'settings:base_color_of_the_main_window_hue'
+      },
+      {
+        kind: 'toggle',
+        path: 'appearance.auto_hide_title_bar',
+        label: 'settings:auto_hide_title_bar',
+        help: 'settings:auto_hide_title_bar_help'
+      },
+      {
+        kind: 'number',
+        path: 'appearance.auto_hide_delay_s',
+        label: 'settings:auto_hide_delay',
+        min: 1,
+        max: 10,
+        step: 0.5,
+        unit: 'settings:s',
+        slider: true
       },
       {
         kind: 'toggle',

@@ -97,6 +97,8 @@ pub mod geometry {
 
     use serde::{Deserialize, Serialize};
 
+    pub use crate::auto_hide::Zone;
+
     /// Global screen-space rect covered by a lens window's **outer**
     /// frame (i.e. what [`WebviewWindow::outer_position`] and
     /// [`WebviewWindow::outer_size`] return in physical pixels).
@@ -182,12 +184,12 @@ pub mod geometry {
         at
     }
 
-    /// Whether a pointer at (`px`, `py`) should reach the lens window
-    /// rather than the app underneath: on the header, on the resize band
-    /// along the edges (including the frame outside the client area) or
-    /// on the resize grip. `outer` is the window frame, `inner` the
-    /// client area; `header`, `edge` and `grip` are physical pixels.
-    pub fn hits_controls(
+    /// Where a pointer at (`px`, `py`) is relative to a lens window: on
+    /// the header, on the resize band along the edges (including the
+    /// frame outside the client area) or the resize grip, on the body, or
+    /// outside. `outer` is the window frame, `inner` the client area;
+    /// `header`, `edge` and `grip` are physical pixels.
+    pub fn pointer_zone(
         outer: LensOuterRect,
         inner: LensOuterRect,
         header: u32,
@@ -195,7 +197,7 @@ pub mod geometry {
         grip: u32,
         px: i32,
         py: i32,
-    ) -> bool {
+    ) -> Zone {
         let inside = |r: LensOuterRect, m: i32| {
             px >= r.x + m && py >= r.y + m && px < r.x + r.w as i32 - m && py < r.y + r.h as i32 - m
         };
@@ -206,12 +208,32 @@ pub mod geometry {
             h: outer.h.max(inner.h),
         };
         if !inside(frame, 0) && !inside(inner, 0) {
-            return false;
+            return Zone::Outside;
         }
         let right = inner.x + inner.w as i32;
         let bottom = inner.y + inner.h as i32;
         let on_grip = px >= right - grip as i32 && py >= bottom - grip as i32;
-        py < inner.y + header as i32 || !inside(inner, edge as i32) || on_grip
+        if inside(inner, 0) && py < inner.y + header as i32 {
+            Zone::Bar
+        } else if !inside(inner, edge as i32) || on_grip {
+            Zone::Edge
+        } else {
+            Zone::Body
+        }
+    }
+
+    /// Whether a pointer at (`px`, `py`) should reach the lens window
+    /// rather than the app underneath (see [`pointer_zone`]).
+    pub fn hits_controls(
+        outer: LensOuterRect,
+        inner: LensOuterRect,
+        header: u32,
+        edge: u32,
+        grip: u32,
+        px: i32,
+        py: i32,
+    ) -> bool {
+        pointer_zone(outer, inner, header, edge, grip, px, py).on_controls()
     }
 
     #[cfg(test)]
@@ -312,6 +334,14 @@ pub mod geometry {
             assert!(hit(95, 250), "invisible frame outside the client area");
             assert!(hit(490, 390), "resize grip");
             assert!(!hit(50, 50), "outside the window");
+            let zone = |x, y| pointer_zone(outer, inner, 34, 6, 18, x, y);
+            assert_eq!(zone(300, 110), Zone::Bar);
+            assert_eq!(zone(300, 101), Zone::Bar, "top edge of the header");
+            assert_eq!(zone(300, 250), Zone::Body);
+            assert_eq!(zone(102, 250), Zone::Edge);
+            assert_eq!(zone(95, 250), Zone::Edge);
+            assert_eq!(zone(490, 390), Zone::Edge);
+            assert_eq!(zone(50, 50), Zone::Outside);
         }
 
         #[test]
@@ -430,6 +460,9 @@ struct LensEntry {
     /// Operate mode as the user set it (button or hotkey). Separate from
     /// `interactive`, which the text view also turns on.
     operate: bool,
+    /// The renderer keeps its title bar and frame shown (operate mode,
+    /// open menus; see [`crate::auto_hide`]).
+    hold_chrome: bool,
     /// Text view shown outside the window (see [`crate::lens_text`]).
     text: Option<Follow>,
     /// View state of the renderer, kept as it reports it.
@@ -519,6 +552,7 @@ impl LensRegistry {
                 read_mode,
                 interactive: false,
                 operate: false,
+                hold_chrome: false,
                 text: None,
                 view,
             },
@@ -564,10 +598,22 @@ impl LensRegistry {
         }
     }
 
-    pub fn set_interactive(&self, id: &str, on: bool) {
+    /// `hold`: the title bar and frame stay shown (see
+    /// [`crate::auto_hide`]).
+    pub fn set_interactive(&self, id: &str, on: bool, hold: bool) {
         if let Some((_, e)) = self.entries.lock().iter_mut().find(|(i, _)| i == id) {
             e.interactive = on;
+            e.hold_chrome = hold;
         }
+    }
+
+    /// Whether lens `id` keeps its title bar and frame shown.
+    fn holds_chrome(&self, id: &str) -> bool {
+        self.entries
+            .lock()
+            .iter()
+            .find(|(i, _)| i == id)
+            .is_some_and(|(_, e)| e.hold_chrome || e.operate)
     }
 
     /// Record a lens's operate mode (see [`toggle_operate`]).
@@ -1043,10 +1089,13 @@ fn place_beside(win: &WebviewWindow, source: &WebviewWindow) -> Result<()> {
 /// Let the mouse through the lens body to the app underneath, but keep
 /// the header, the resize edges and the grip clickable. Windows can only
 /// ignore the cursor as a whole, so the pointer position decides. The
-/// same poll keeps an outside text view next to the lens.
+/// same poll keeps an outside text view next to the lens and drives the
+/// auto-hide of the header and frame ([`crate::auto_hide`]).
 async fn run_passthrough(app: AppHandle, registry: LensRegistryHandle, id: String) {
     let mut applied: Option<bool> = None;
     let mut since_apply = 0u32;
+    let started = std::time::Instant::now();
+    let mut reveal = crate::auto_hide::Reveal::new(0);
     loop {
         tokio::time::sleep(Duration::from_millis(PASSTHROUGH_POLL_MS)).await;
         let Some(win) = app.get_webview_window(&id) else {
@@ -1057,11 +1106,24 @@ async fn run_passthrough(app: AppHandle, registry: LensRegistryHandle, id: Strin
         };
         let hidden = app.state::<attach::Handle>().hidden(&id);
         lens_text::follow(&app, &registry, &id, &win, lens_text::Cause::Poll, hidden);
-        let take = body_interactive || pointer_on_controls(&app, &win, &registry, &id);
+        let zone = pointer_zone(&app, &win, &registry, &id);
         since_apply += 1;
+        let resend = since_apply >= 25;
+        let shown = crate::auto_hide::poll(
+            &app,
+            &win,
+            &mut reveal,
+            started.elapsed().as_millis() as u64,
+            zone,
+            registry.holds_chrome(&id),
+            resend,
+        );
+        // Unknown pointer: keep the window usable rather than unreachable.
+        // Hidden controls let the mouse through like the body.
+        let take = body_interactive || (shown && zone.is_none_or(|z| z.on_controls()));
         // Re-apply now and then: hiding and showing the window for a
         // capture (Linux) can reset it.
-        if applied != Some(take) || since_apply >= 25 {
+        if applied != Some(take) || resend {
             if win.set_ignore_cursor_events(!take).is_ok() {
                 applied = Some(take);
             }
@@ -1078,20 +1140,21 @@ async fn run_passthrough(app: AppHandle, registry: LensRegistryHandle, id: Strin
     crate::stream::attachment_changed(&app, &id);
 }
 
-fn pointer_on_controls(
+/// Where the pointer is relative to lens `id` (see
+/// [`geometry::pointer_zone`]). `None`: unknown.
+fn pointer_zone(
     app: &AppHandle,
     win: &WebviewWindow,
     registry: &LensRegistryHandle,
     id: &str,
-) -> bool {
+) -> Option<geometry::Zone> {
     let (Some(p), Ok(inner), Ok(pos), Ok(size)) = (
         pointer_position(app),
         inner_rect(win),
         win.outer_position(),
         win.outer_size(),
     ) else {
-        // Unknown: keep the window usable rather than unreachable.
-        return true;
+        return None;
     };
     let scale = win.scale_factor().unwrap_or(1.0);
     let outer = geometry::LensOuterRect {
@@ -1102,7 +1165,15 @@ fn pointer_on_controls(
     };
     let header = scale_insets(registry.insets(id).unwrap_or_default(), scale).top;
     let px = |v: f64| (v * scale).ceil() as u32;
-    geometry::hits_controls(outer, inner, header, px(EDGE_CSS), px(GRIP_CSS), p.0, p.1)
+    Some(geometry::pointer_zone(
+        outer,
+        inner,
+        header,
+        px(EDGE_CSS),
+        px(GRIP_CSS),
+        p.0,
+        p.1,
+    ))
 }
 
 /// Pointer position on the screen (physical pixels).
@@ -1683,10 +1754,15 @@ mod tests {
         assert_eq!(r.interactive("a"), Some(false));
         assert!(!r.any_operate());
         // The text view takes the mouse without being operate mode.
-        r.set_interactive("a", true);
+        r.set_interactive("a", true, false);
         assert_eq!(r.interactive("a"), Some(true));
         assert!(!r.any_operate());
+        // ...and does not keep the title bar shown; menus and operate do.
+        assert!(!r.holds_chrome("a"));
+        r.set_interactive("a", true, true);
+        assert!(r.holds_chrome("a"));
         r.set_operate("b", true);
+        assert!(r.holds_chrome("b"));
         assert!(r.any_operate());
         assert_eq!(r.interactive("b"), Some(false));
         // Gone: the click-through loop stops.
