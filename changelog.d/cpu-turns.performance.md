@@ -1,0 +1,1 @@
+- Translation on the CPU no longer slows to a crawl while OCR or speech recognition runs at the same time: the local engines now take turns on the CPU and share it by time (measured on 4 cores: a translation beside continuous OCR took 3.1 s instead of 9-10 s; 1.2 s alone). The translation model and speech recognition also use one thread per physical core on every CPU.

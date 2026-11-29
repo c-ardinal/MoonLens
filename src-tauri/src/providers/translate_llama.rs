@@ -670,6 +670,9 @@ mod engine {
         n_gpu_layers: u32,
         /// The weights really sit on a GPU (not the CPU fallback).
         on_gpu: bool,
+        /// Some layers (or all) are computed on the CPU: evaluation
+        /// steps then take their turn there (`crate::cpu`).
+        cpu_bound: bool,
         template: Option<String>,
         /// [`warm_up`] ran on this load: the GPU's pipelines are built,
         /// and a second run would only drop the prompt cache.
@@ -843,11 +846,14 @@ mod engine {
             started.elapsed().as_secs_f32(),
             if on_gpu { "GPU" } else { "CPU" }
         );
+        // All layers plus the output layer, as llama.cpp counts them.
+        let cpu_bound = !on_gpu || layers < model.n_layer() + 1;
         *slot = Some(Loaded {
             session: None,
             path: path.to_path_buf(),
             n_gpu_layers: params.n_gpu_layers,
             on_gpu,
+            cpu_bound,
             template,
             warmed: false,
             model: Box::new(model),
@@ -904,13 +910,9 @@ mod engine {
         if requested > 0 {
             return requested as i32;
         }
-        let logical = std::thread::available_parallelism()
-            .map(|n| n.get())
-            .unwrap_or(4);
         // Token generation is memory-bound and SMT siblings mostly
-        // contend; roughly the physical core count works best.
-        let n = if logical >= 8 { logical / 2 } else { logical };
-        n.clamp(1, 16) as i32
+        // contend: one thread per physical core.
+        crate::cpu::compute_threads().clamp(1, 16) as i32
     }
 
     fn other<E: std::fmt::Display>(e: E) -> ProviderError {
@@ -1087,6 +1089,7 @@ mod engine {
         cancel: &AtomicBool,
     ) -> Result<String, ProviderError> {
         let on_gpu = loaded.on_gpu;
+        let cpu_bound = loaded.cpu_bound;
         let need = (tokens.len() as u32 + 256).max(params.n_ctx);
         let (sess, model) = session_for(loaded, params, need)?;
         let vocab = model.vocab();
@@ -1112,6 +1115,14 @@ mod engine {
             sess.cached.truncate(keep);
         }
 
+        // The CPU is held for the whole evaluation and shared between
+        // steps (crate::cpu).
+        let mut turn = cpu_bound.then(crate::cpu::turn);
+        let mut share = || {
+            if let Some(t) = turn.as_mut() {
+                t.between_steps();
+            }
+        };
         let mut batch = LlamaBatch::new(N_BATCH, 1);
         let rest = &tokens[keep..];
         let prompt_started = Instant::now();
@@ -1126,6 +1137,7 @@ mod engine {
                     .add(*t, pos as i32, &[0], pos == tokens.len() - 1)
                     .map_err(other)?;
             }
+            share();
             sess.ctx.decode(&mut batch).map_err(other)?;
             sess.cached.extend_from_slice(chunk);
         }
@@ -1177,11 +1189,13 @@ mod engine {
             batch.clear();
             batch.add(tok, pos, &[0], true).map_err(other)?;
             logits_idx = 0;
+            share();
             sess.ctx.decode(&mut batch).map_err(other)?;
             sess.cached.push(tok);
             generated += 1;
         }
         // Speed of one request, to tell a slow device from a long text.
+        drop(turn);
         let gen_s = gen_started.elapsed().as_secs_f32();
         tracing::info!(
             "local model: prompt {} tokens ({} cached) in {:.2}s, generated {} tokens in {:.2}s ({:.0} tokens/s), {}",
@@ -1260,6 +1274,78 @@ mod engine {
             let after = generate(&path, &params, &job, None, &cancel).unwrap();
             assert!(!before.is_empty());
             assert_eq!(before, after);
+        }
+
+        /// A translation on the CPU while OCR reads one screen after
+        /// another (`crate::cpu`). Needs the 0.8B model in the models
+        /// folder and the PP-OCR models in `MOONLENS_PPOCR_DIR`:
+        /// `cargo test --release --lib translation_beside_ocr -- --ignored --nocapture`.
+        #[test]
+        #[ignore]
+        fn translation_beside_ocr_keeps_its_pace() {
+            use crate::providers::ocr_ppocr::{engine::PpOcr, engine::Want, Params};
+            use std::sync::atomic::AtomicUsize;
+            let path = crate::providers::llm_models::default_models_dir()
+                .unwrap()
+                .join("plamo-3-translate-0.8b-Q4_K_M.gguf");
+            let params = GenParams {
+                n_gpu_layers: 0,
+                ..GenParams::default()
+            };
+            let job = Job::Pfml3 {
+                text: "The north wind and the sun were disputing which was the stronger, \
+                       when a traveller came along wrapped in a warm cloak. They agreed that \
+                       the one who first succeeded in making the traveller take his cloak off \
+                       should be considered stronger than the other."
+                    .into(),
+                target: "ja".into(),
+                glossary: Vec::new(),
+                form: None,
+                context: Default::default(),
+            };
+            let cancel = AtomicBool::new(false);
+            let ocr_dir = PathBuf::from(std::env::var("MOONLENS_PPOCR_DIR").unwrap());
+            let ocr = PpOcr::load(&ocr_dir, Want::default()).unwrap();
+            let img = image::open(
+                Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/lens/screen_fhd.png"),
+            )
+            .unwrap();
+            generate(&path, &params, &job, None, &cancel).unwrap(); // load
+            let timed = || {
+                let started = Instant::now();
+                let out = generate(&path, &params, &job, None, &cancel).unwrap();
+                (out, started.elapsed().as_secs_f32())
+            };
+            let (alone, alone_s) = timed();
+            let started = Instant::now();
+            ocr.recognize(&img, &Params::default()).unwrap();
+            let read_s = started.elapsed().as_secs_f32();
+
+            let stop = AtomicBool::new(false);
+            let reads = AtomicUsize::new(0);
+            let (beside, beside_s) = std::thread::scope(|scope| {
+                scope.spawn(|| {
+                    while !stop.load(Ordering::SeqCst) {
+                        ocr.recognize(&img, &Params::default()).unwrap();
+                        reads.fetch_add(1, Ordering::SeqCst);
+                    }
+                });
+                let r = timed();
+                stop.store(true, Ordering::SeqCst);
+                r
+            });
+            let reads = reads.load(Ordering::SeqCst);
+            eprintln!(
+                "translation alone {alone_s:.2}s, beside OCR {beside_s:.2}s \
+                 ({reads} reads of {read_s:.2}s each)"
+            );
+            assert_eq!(alone, beside);
+            // Sharing the CPU by time, the translation gets about half
+            // of it, give or take the read under way when it starts.
+            assert!(
+                beside_s < alone_s * 2.5 + read_s * 1.5,
+                "{beside_s:.2}s beside OCR, {alone_s:.2}s alone, reads of {read_s:.2}s"
+            );
         }
     }
 

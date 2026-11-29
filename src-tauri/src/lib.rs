@@ -13,6 +13,7 @@ pub mod autostart;
 pub mod capture;
 pub mod clipboard;
 pub mod conversation;
+pub mod cpu;
 pub mod document_page;
 pub mod erase;
 pub mod file_subtitle;
