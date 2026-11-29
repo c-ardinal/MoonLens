@@ -8,6 +8,7 @@
 
 pub mod matching;
 pub mod model;
+pub mod sentences;
 pub mod wordpiece;
 
 #[cfg(feature = "ocr-onnx")]
@@ -86,9 +87,50 @@ fn load(_models_dir: &Path) -> anyhow::Result<Arc<dyn PhraseAligner>> {
 /// Links between `a` and `b`, or `None` without the model.
 pub fn align(models_dir: &Path, a: &str, b: &str) -> anyhow::Result<Option<Vec<Link>>> {
     match aligner(models_dir)? {
-        Some(x) => x.align(a, b).map(Some),
+        Some(x) => by_sentences(&*x, a, b).map(Some),
         None => Ok(None),
     }
+}
+
+/// Two passes: a coarse one over the whole texts picks which sentences
+/// translate which ([`sentences::group`]), then each group is matched
+/// on its own. Matching whole paragraphs links look-alike words and
+/// function words across sentences (hover hit 0.52 vs 0.79,
+/// `docs/phrase-alignment.md`).
+pub fn by_sentences(x: &dyn PhraseAligner, a: &str, b: &str) -> anyhow::Result<Vec<Link>> {
+    let sa = sentences::sentences(a);
+    let sb = sentences::sentences(b);
+    let coarse = x.align(a, b)?;
+    if sa.len() < 2 && sb.len() < 2 {
+        return Ok(coarse);
+    }
+    let pairs: Vec<(usize, usize)> = coarse
+        .iter()
+        .filter_map(|l| {
+            Some((
+                sentences::sentence_of(&sa, l.a.start)?,
+                sentences::sentence_of(&sb, l.b.start)?,
+            ))
+        })
+        .collect();
+    let Some(groups) = sentences::group(&pairs, sa.len(), sb.len()) else {
+        return Ok(coarse);
+    };
+    if groups.len() < 2 {
+        return Ok(coarse);
+    }
+    let mut out = Vec::new();
+    for (ga, gb) in groups {
+        let ra = sa[ga.start].start..sa[ga.end - 1].end;
+        let rb = sb[gb.start].start..sb[gb.end - 1].end;
+        for l in x.align(&a[ra.clone()], &b[rb.clone()])? {
+            out.push(Link {
+                a: l.a.start + ra.start..l.a.end + ra.start,
+                b: l.b.start + rb.start..l.b.end + rb.start,
+            });
+        }
+    }
+    Ok(out)
 }
 
 /// Free the model (deleted, or unused for `limit`).
@@ -124,6 +166,7 @@ fn utf16_index(text: &str) -> impl Fn(usize) -> u32 + '_ {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use unicode_segmentation::UnicodeSegmentation;
 
     #[test]
     fn ranges_count_utf16_units() {
@@ -138,6 +181,56 @@ mod tests {
         fn align(&self, _: &str, _: &str) -> anyhow::Result<Vec<Link>> {
             Ok(vec![Link { a: 0..1, b: 0..1 }])
         }
+    }
+
+    /// Links every pair of equal words, wherever they are.
+    struct SameWord;
+    impl PhraseAligner for SameWord {
+        fn align(&self, a: &str, b: &str) -> anyhow::Result<Vec<Link>> {
+            let words = |t: &str| {
+                t.split_word_bound_indices()
+                    .filter(|(_, w)| w.chars().any(char::is_alphanumeric))
+                    .map(|(i, w)| (i..i + w.len(), w.to_lowercase()))
+                    .collect::<Vec<_>>()
+            };
+            let wb = words(b);
+            Ok(words(a)
+                .into_iter()
+                .flat_map(|(ra, w)| {
+                    wb.iter()
+                        .filter(move |(_, v)| *v == w)
+                        .map(move |(rb, _)| Link {
+                            a: ra.clone(),
+                            b: rb.clone(),
+                        })
+                        .collect::<Vec<_>>()
+                })
+                .collect())
+        }
+    }
+
+    #[test]
+    fn links_stay_inside_their_sentence_group() {
+        let a = "Alpha beta gamma eta theta school.\nDelta iota kappa school epsilon.";
+        let b = "ALPHA BETA GAMMA ETA THETA SCHOOL. DELTA IOTA KAPPA SCHOOL EPSILON.";
+        let links = by_sentences(&SameWord, a, b).unwrap();
+        let text = |l: &Link| {
+            (
+                &a[l.a.clone()],
+                &b[l.b.clone()],
+                l.a.start < 35,
+                l.b.start < 35,
+            )
+        };
+        let schools: Vec<_> = links.iter().map(text).filter(|t| t.0 == "school").collect();
+        // Each "school" links only to the one in its own sentence.
+        assert_eq!(
+            schools,
+            [
+                ("school", "SCHOOL", true, true),
+                ("school", "SCHOOL", false, false)
+            ]
+        );
     }
 
     #[test]
