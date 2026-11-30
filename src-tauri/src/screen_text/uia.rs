@@ -12,6 +12,15 @@
 //! Calls into other processes are bounded: short connection and
 //! transaction timeouts, and a time budget for the whole read. What is
 //! not read in time is left to OCR.
+//!
+//! An application answers these calls on the thread that handles its
+//! input (Chromium-based browsers among them): while it builds one
+//! answer, it cannot react to the mouse. So the tree is fetched one
+//! level at a time ([`IUIAutomationElement::BuildUpdatedCache`] of an
+//! element and its children), only down the branches that reach into
+//! the area, never the whole window in one call; and nothing is asked
+//! while a mouse button is held (a drag or a click in progress), the
+//! rest then left to OCR.
 
 use std::cell::RefCell;
 use std::time::{Duration, Instant};
@@ -30,6 +39,9 @@ use windows::Win32::System::Ole::{
 };
 use windows::Win32::System::Variant::VARIANT;
 use windows::Win32::UI::Accessibility::*;
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    GetAsyncKeyState, VK_LBUTTON, VK_MBUTTON, VK_RBUTTON, VK_XBUTTON1, VK_XBUTTON2,
+};
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GetWindowLongW, GetWindowThreadProcessId, IsIconic, IsWindowVisible, GWL_EXSTYLE,
     WS_EX_LAYERED, WS_EX_TRANSPARENT,
@@ -58,6 +70,9 @@ pub struct Automation;
 
 impl ScreenText for Automation {
     fn read(&self, area: GlobalRect, see_through: &[isize]) -> Vec<ScreenLine> {
+        if mouse_held() {
+            return Vec::new();
+        }
         let deadline = Instant::now() + BUDGET;
         let read = with_client(|client| read_area(client, area, see_through, deadline));
         match read {
@@ -259,7 +274,7 @@ fn read_area(
         cover_only,
     } in windows_over(area, see_through)
     {
-        if Instant::now() >= deadline {
+        if Instant::now() >= deadline || mouse_held() {
             break;
         }
         if cover_only {
@@ -278,7 +293,7 @@ fn read_area(
         };
         if let Ok(root) = root {
             let mut lines = Vec::new();
-            collect(&root, area, deadline, &mut lines);
+            collect(&root, &cache, area, deadline, &mut lines);
             out.extend(lines.into_iter().filter(|l| {
                 let r = Rect {
                     l: l.rect[0],
@@ -315,7 +330,8 @@ fn cache_request(client: &IUIAutomation) -> windows::core::Result<IUIAutomationC
         ] {
             cache.AddProperty(p)?;
         }
-        cache.SetTreeScope(TreeScope_Subtree)?;
+        // One level per call (see the module comment).
+        cache.SetTreeScope(TreeScope(TreeScope_Element.0 | TreeScope_Children.0))?;
         let onscreen =
             client.CreatePropertyCondition(UIA_IsOffscreenPropertyId, &VARIANT::from(false))?;
         let filter = client.CreateAndCondition(&client.ControlViewCondition()?, &onscreen)?;
@@ -339,9 +355,25 @@ fn shows_its_name(t: UIA_CONTROLTYPE_ID) -> bool {
     .contains(&t)
 }
 
-/// Text of `el` and its cached descendants inside `area`.
-fn collect(el: &IUIAutomationElement, area: Rect, deadline: Instant, out: &mut Vec<ScreenLine>) {
-    if Instant::now() >= deadline {
+/// A mouse button is down: the user is clicking or dragging, maybe on
+/// the window being read.
+fn mouse_held() -> bool {
+    [VK_LBUTTON, VK_RBUTTON, VK_MBUTTON, VK_XBUTTON1, VK_XBUTTON2]
+        .into_iter()
+        // SAFETY: plain query of the asynchronous key state.
+        .any(|k| unsafe { GetAsyncKeyState(i32::from(k.0)) } as u16 & 0x8000 != 0)
+}
+
+/// Text of `el` (itself and its children cached with `cache`) and of
+/// its descendants inside `area`, fetched level by level.
+fn collect(
+    el: &IUIAutomationElement,
+    cache: &IUIAutomationCacheRequest,
+    area: Rect,
+    deadline: Instant,
+    out: &mut Vec<ScreenLine>,
+) {
+    if Instant::now() >= deadline || mouse_held() {
         return;
     }
     // SAFETY: cached property reads of a cached element.
@@ -399,9 +431,26 @@ fn collect(el: &IUIAutomationElement, area: Rect, deadline: Instant, out: &mut V
     }
     if let Some(children) = children {
         for i in 0..count {
+            // Checked before every request: a press stops the whole walk,
+            // not only the branch it was noticed in.
+            if Instant::now() >= deadline || mouse_held() {
+                return;
+            }
             // SAFETY: index inside the array's length.
-            if let Ok(child) = unsafe { children.GetElement(i) } {
-                collect(&child, area, deadline, out);
+            let Ok(child) = (unsafe { children.GetElement(i) }) else {
+                continue;
+            };
+            // Its box is cached with the parent: a child outside the
+            // area is not asked for its own children.
+            // SAFETY: cached property read.
+            if let Ok(rect) = unsafe { child.CachedBoundingRectangle() }.map(Rect::of) {
+                if !rect.empty() && !rect.intersects(&area) {
+                    continue;
+                }
+            }
+            // SAFETY: COM call on a live element; a stale one fails.
+            if let Ok(child) = unsafe { child.BuildUpdatedCache(cache) } {
+                collect(&child, cache, area, deadline, out);
             }
         }
     }
@@ -445,7 +494,7 @@ unsafe fn range_lines(
             TextPatternRangeEndpoint_Start,
         )?;
         for _ in 0..MAX_LINES_PER_RANGE {
-            if Instant::now() >= deadline {
+            if Instant::now() >= deadline || mouse_held() {
                 break;
             }
             line.ExpandToEnclosingUnit(TextUnit_Line)?;

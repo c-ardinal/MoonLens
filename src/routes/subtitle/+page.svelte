@@ -327,7 +327,9 @@
 
   /**
    * タイトルバー（共通部品 WindowTitleBar の項目定義）。
-   * 左側：ウィンドウ追加 | コピー・消去。右側：音源・言語 | 原文・読上 | 操作透過・吸着 | 縦メニュー | 最大化・閉じる。
+   * 常時表示：音源 | 翻訳先 | 操作透過 | 縦メニュー | 位置固定・最大化・閉じる（幅不足時は保持順位の低い順に
+   * 縦メニューへ収納）。他は最初から縦メニュー内へ名称付きで配置（ON/OFF は右端のスイッチ）。
+   * 縦メニューの順：ウィンドウ追加 | コピー・消去 | 原文・読上 | 自動非表示・吸着。
    */
   const items = $derived<BarItem[]>([
     addItem(t('subtitle:add_audio_translation_window'), addWindow),
@@ -336,7 +338,7 @@
       key: 'copy',
       side: 0,
       group: 1,
-      keep: 3,
+      menu: true,
       icon: ClipboardCopy,
       label: t('common:copy'),
       title: t('subtitle:copy_subtitles'),
@@ -348,7 +350,7 @@
       key: 'clear',
       side: 0,
       group: 1,
-      keep: 9,
+      menu: true,
       icon: Eraser,
       label: t('subtitle:clear_subtitles'),
       title: t('subtitle:clear_subtitles_history_is_kept'),
@@ -391,7 +393,7 @@
           )
         ]
       : []),
-    originalItem(showOriginal, () => (showOriginal = !showOriginal), { side: 1, group: 3, keep: 8 }),
+    originalItem(showOriginal, () => (showOriginal = !showOriginal), { side: 1, group: 3, menu: true }),
     speakItem(
       speakOn && speakable,
       !speakable
@@ -400,16 +402,16 @@
           ? t('speech:read_aloud_on_subtitle')
           : t('speech:read_aloud_off_subtitle'),
       toggleSpeak,
-      { side: 1, group: 3, keep: 4 },
+      { side: 1, group: 3, menu: true },
       !speakable
     ),
     operateItem(operate, operateKey, () => setOperate(!operate), { side: 1, group: 4, keep: 11 }),
-    autoHideItem(autoHide.on, autoHide.key, toggleAutoHide, { side: 1, group: 4, keep: 13 }),
+    autoHideItem(autoHide.on, autoHide.key, toggleAutoHide, { side: 1, group: 4, menu: true }),
     attachItem(
       attached.target ? targetName(attached.target) : '',
       attachOpen,
       toggleAttach,
-      { side: 1, group: 4, keep: 10 }
+      { side: 1, group: 4, menu: true }
     ),
     ...windowItems(maximized, toggleMaximize, close, 4, { pinned, run: togglePin })
   ]);

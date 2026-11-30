@@ -4,6 +4,7 @@
   import { RotateCcw } from 'lucide-svelte';
   import type { Field } from '$lib/settings-meta';
   import HotkeyInput from './HotkeyInput.svelte';
+  import Switch from './Switch.svelte';
   import TriggerInput from './TriggerInput.svelte';
   import VoiceSelect from './VoiceSelect.svelte';
   import FfmpegPathInput from './FfmpegPathInput.svelte';
@@ -75,19 +76,15 @@
         <span class="tc" class:on={!value}>OFF</span>
       </label>
     {:else if field.kind === 'toggle'}
-      <label class="relative inline-flex cursor-pointer items-center">
+      <label class="inline-flex cursor-pointer items-center">
         <input
           {id}
           type="checkbox"
-          class="peer sr-only"
+          class="sr-only"
           checked={!!value}
           onchange={(e) => onChange((e.currentTarget as HTMLInputElement).checked)}
         />
-        <span class="h-5 w-9 rounded-full bg-surface-muted ring-1 ring-border transition peer-checked:bg-accent"></span>
-        <span
-          data-grid-exempt
-          class="absolute left-0.5 top-0.5 h-4 w-4 rounded-full bg-white shadow transition peer-checked:translate-x-4"
-        ></span>
+        <Switch on={!!value} />
       </label>
     {:else if field.kind === 'select'}
       <select

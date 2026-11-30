@@ -410,7 +410,6 @@
   "lens-actions:add_window_same_size_placed_alongside": "Add window (same size, placed alongside)",
   "lens-actions:attach_follow_another_apps_window": "Attach: follow another app's window",
   "lens-actions:attached_name_follows_moves_and_resizes": "Attached: {name} (follows moves and resizes)",
-  "lens-actions:click_through_mode": "Click-through mode",
   "lens-actions:click_through_mode_clicks_pass_to_what": "Click-through mode: clicks pass to what is behind (click for interact mode)",
   "lens-actions:close_esc": "Close (Esc)",
   "lens-actions:continuous_off_click_to_follow_screen": "Continuous: OFF (click to follow screen changes)",

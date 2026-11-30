@@ -41,6 +41,12 @@ describe('planBar', () => {
     expect(p.visible).toEqual([true, false, false, false, false, true, true]);
   });
 
+  it('keeps menu-only items in the menu and shows the menu button even when everything fits', () => {
+    const withMenu = slots.map((s, i) => (i === 2 ? { ...s, menu: true } : s));
+    const p = planBar(withMenu, 10_000, SEP);
+    expect(p.visible).toEqual([true, true, false, true, true, true, true]);
+  });
+
   it('handles an empty row', () => {
     expect(planBar([], 0, SEP)).toEqual({ visible: [], sepBefore: [] });
   });
