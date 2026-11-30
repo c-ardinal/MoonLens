@@ -846,6 +846,17 @@ export const exportFileSubtitle = (format: SubtitleExportFormat, content: Subtit
 export const exportDocumentText = (name: string, source: string | null, text: string) =>
   safeInvoke<string | null>('export_document_text', { name, source, text }, null);
 
+/** ファイル翻訳の翻訳済み PDF を保存（保存先ダイアログ）。戻り値は保存先、取消は null。 */
+export async function exportDocumentPdf(name: string, source: string | null, pdf: Uint8Array): Promise<string | null> {
+  if (!hasTauri()) return null;
+  const json = new TextEncoder().encode(JSON.stringify({ name, source }));
+  const body = new Uint8Array(4 + json.length + pdf.length);
+  new DataView(body.buffer).setUint32(0, json.length, true);
+  body.set(json, 4);
+  body.set(pdf, 4 + json.length);
+  return (await invoke('export_document_pdf', body)) as string | null;
+}
+
 /** 生成済みの字幕を動画へ合成。戻り値は保存先、取消は null。進行は `onFileBurn` で受信。 */
 export const burnFileSubtitle = (content: SubtitleExportContent) =>
   safeInvoke<string | null>('burn_file_subtitle', { content }, null);

@@ -44,6 +44,8 @@ export interface RenderedPage {
   lines: PageLine[];
   /** 適用した回転（時計回り、ページ自体の回転指定に加算）。 */
   turn: number;
+  /** 回転後のページの寸法（ポイント）。 */
+  points: [number, number];
 }
 
 /** PDF の内容（ファイルの全体）から文書を開始。暗号化・破損は例外。 */
@@ -116,7 +118,7 @@ async function renderPage(lib: PdfJs, doc: PDFDocumentProxy, n: number, turn?: n
     if (!blob) throw new Error('page image unavailable');
     const png = new Uint8Array(await blob.arrayBuffer());
     canvas.width = canvas.height = 0;
-    return { png, lines: usableLines(buildLines(textPieces(lib, content, viewport))), turn: applied };
+    return { png, lines: usableLines(buildLines(textPieces(lib, content, viewport))), turn: applied, points: [base.width, base.height] };
   } finally {
     page.cleanup();
   }

@@ -139,6 +139,7 @@ macro_rules! all_commands {
             ipc::file_subtitle_status,
             ipc::export_file_subtitle,
             ipc::export_document_text,
+            ipc::export_document_pdf,
             ipc::get_history_entry,
             ipc::burn_file_subtitle,
             ipc::ffmpeg_status,

@@ -1591,15 +1591,15 @@ pub async fn export_file_subtitle(
     Ok(Some(path.to_string_lossy().to_string()))
 }
 
-/// ファイル翻訳の一括翻訳の訳文・原文をテキストで保存（内容は画面側で作成）。
-/// `source`：先頭の入力ファイル（保存先ダイアログの初期フォルダー）。取消は `None`。
-#[tauri::command]
-pub async fn export_document_text(
+/// ファイル翻訳の一括翻訳の書出し先（保存ダイアログ）。`name`：画面側の提案の名称、
+/// `source`：先頭の入力ファイル（ダイアログの初期フォルダー）。取消は `None`。
+async fn choose_document_path(
+    app: &AppHandle,
     name: String,
     source: Option<String>,
-    text: String,
-    app: AppHandle,
-) -> Result<Option<String>, String> {
+    label: String,
+    extension: &'static str,
+) -> Result<Option<std::path::PathBuf>, String> {
     use tauri_plugin_dialog::DialogExt;
     let folder = source
         .as_deref()
@@ -1617,13 +1617,12 @@ pub async fn export_document_text(
             }
         })
         .collect();
-    let label = crate::tr!("common:text");
     let dialog = app.dialog().clone();
     let chosen = tokio::task::spawn_blocking(move || {
         let mut dialog = dialog
             .file()
             .set_file_name(name)
-            .add_filter(label, &["txt"]);
+            .add_filter(label, &[extension]);
         if let Some(folder) = folder {
             dialog = dialog.set_directory(folder);
         }
@@ -1632,9 +1631,63 @@ pub async fn export_document_text(
     .await
     .map_err(|e| e.to_string())?;
     let Some(file) = chosen else { return Ok(None) };
-    let path = file.into_path().map_err(|e| e.to_string())?;
+    file.into_path().map(Some).map_err(|e| e.to_string())
+}
+
+/// ファイル翻訳の一括翻訳の訳文・原文をテキストで保存（内容は画面側で作成）。
+/// `source`：先頭の入力ファイル（保存先ダイアログの初期フォルダー）。取消は `None`。
+#[tauri::command]
+pub async fn export_document_text(
+    name: String,
+    source: Option<String>,
+    text: String,
+    app: AppHandle,
+) -> Result<Option<String>, String> {
+    let label = crate::tr!("common:text");
+    let Some(path) = choose_document_path(&app, name, source, label, "txt").await? else {
+        return Ok(None);
+    };
     std::fs::write(&path, text).map_err(|e| e.to_string())?;
     Ok(Some(path.to_string_lossy().to_string()))
+}
+
+/// 翻訳済み PDF の書出しの名称・初期フォルダー（本文の先頭の JSON）。
+#[derive(serde::Deserialize)]
+struct DocumentPdfMeta {
+    name: String,
+    source: Option<String>,
+}
+
+/// ファイル翻訳の翻訳済み PDF を保存（PDF は画面側で作成）。本文：u32 LE の JSON 長＋
+/// JSON（`name`・`source`）＋PDF。取消は `None`。
+#[tauri::command]
+pub async fn export_document_pdf(
+    request: tauri::ipc::Request<'_>,
+    app: AppHandle,
+) -> Result<Option<String>, String> {
+    let tauri::ipc::InvokeBody::Raw(raw) = request.body() else {
+        return Err(user_error::coded("error", tr!("ipc:no_image_data")));
+    };
+    let (meta, pdf) = split_document_pdf(raw).map_err(|e| e.to_string())?;
+    let label = crate::tr!("common:pdf");
+    let Some(path) = choose_document_path(&app, meta.name, meta.source, label, "pdf").await? else {
+        return Ok(None);
+    };
+    std::fs::write(&path, pdf).map_err(|e| e.to_string())?;
+    Ok(Some(path.to_string_lossy().to_string()))
+}
+
+fn split_document_pdf(raw: &[u8]) -> anyhow::Result<(DocumentPdfMeta, &[u8])> {
+    let len = raw
+        .get(..4)
+        .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize)
+        .ok_or_else(|| anyhow::anyhow!("short body"))?;
+    let json = raw
+        .get(4..4 + len)
+        .ok_or_else(|| anyhow::anyhow!("short body"))?;
+    let pdf = &raw[4 + len..];
+    anyhow::ensure!(pdf.starts_with(b"%PDF-"), "not a PDF");
+    Ok((serde_json::from_slice(json)?, pdf))
 }
 
 /// 字幕合成用の ffmpeg の状態（利用者が配置、MoonLens は同梱・取得しない）。
@@ -2874,6 +2927,23 @@ mod tests {
         assert!(cost <= crate::translate_plan::HISTORY);
         assert!(ctx.history.last().unwrap().0.starts_with('9'));
         assert!(translate_context(vec![]).is_empty());
+    }
+
+    #[test]
+    fn document_pdf_body_splits_into_meta_and_pdf() {
+        let json = br#"{"name":"report.ja.pdf","source":null}"#;
+        let mut body = (json.len() as u32).to_le_bytes().to_vec();
+        body.extend_from_slice(json);
+        body.extend_from_slice(b"%PDF-1.7 ...");
+        let (meta, pdf) = split_document_pdf(&body).unwrap();
+        assert_eq!(meta.name, "report.ja.pdf");
+        assert!(meta.source.is_none());
+        assert_eq!(pdf, b"%PDF-1.7 ...");
+        // 短い本文・PDF 以外は拒否
+        assert!(split_document_pdf(&body[..3]).is_err());
+        let mut bad = body[..4 + json.len()].to_vec();
+        bad.extend_from_slice(b"GIF89a");
+        assert!(split_document_pdf(&bad).is_err());
     }
 }
 
