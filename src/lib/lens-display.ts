@@ -237,7 +237,13 @@ export function placeRuby(
   const cap = lineHeight * 0.6;
   // 行の外側の余白：横方向に重なる他の段落・領域の端までの距離
   const spanX = (l: CssRect, o: CssRect) => o.left < l.left + l.width && l.left < o.left + o.width;
-  const isOwn = (o: CssRect) => lines.some((l) => overlaps(o, l));
+  // 自段落：全行を包含する矩形のみ（近接する他段落の余白付き矩形は行と交差しても包含せず、障害物として維持）
+  const contains = (o: CssRect, l: CssRect) =>
+    o.left <= l.left + 0.5 &&
+    o.top <= l.top + 0.5 &&
+    o.left + o.width >= l.left + l.width - 0.5 &&
+    o.top + o.height >= l.top + l.height - 0.5;
+  const isOwn = (o: CssRect) => lines.every((l) => contains(o, l));
   const others = obstacles.filter((o) => !isOwn(o));
   const roomBelow = (l: CssRect) =>
     Math.min(

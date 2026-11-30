@@ -215,4 +215,16 @@ describe('ruby', () => {
     expect(out.slots[0].top).toBeGreaterThanOrEqual(50);
     for (const s of out.slots) expect(overlaps(s, other)).toBe(false);
   });
+
+  it('keeps a close neighbouring paragraph as an obstacle', async () => {
+    const { placeRuby } = await import('./lens-display');
+    const pad = (x: ReturnType<typeof r>) => r(x.left - 2, x.top - 2, x.width + 4, x.height + 4);
+    const a = r(10, 50, 200, 20);
+    const b = r(10, 71, 200, 20);
+    const out = placeRuby([a], [pad(a), pad(b)], { width: 400, height: 110 });
+    // 直下は隣接段落と重複：直上へ配置
+    expect(out).not.toBeNull();
+    for (const s of out!.slots) expect(overlaps(s, b)).toBe(false);
+    expect(out!.slots[0].top + out!.slots[0].height).toBeLessThanOrEqual(50);
+  });
 });
