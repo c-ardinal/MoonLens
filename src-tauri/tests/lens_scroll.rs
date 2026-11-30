@@ -182,6 +182,8 @@ struct Run {
     code: Arc<Mutex<bool>>,
     /// Rows read above and below the region (the scan margin).
     margin: u32,
+    /// Text the application reports, in capture pixels.
+    known: Vec<OcrLine>,
 }
 
 impl Run {
@@ -231,6 +233,7 @@ impl Run {
             events: Arc::default(),
             code,
             margin: 0,
+            known: Vec::new(),
         }
     }
 
@@ -261,6 +264,7 @@ impl Run {
                 w: W,
                 h: H,
             }),
+            known: self.known.clone(),
         };
         self.tracker.tick(frame, false, &env).await
     }
@@ -374,6 +378,39 @@ async fn only_the_rows_that_came_into_view_are_read_and_translated() {
     assert_eq!(
         find(&blocks, "w6 w7 w8").translation.as_deref(),
         Some("<w6 w7 w8>")
+    );
+}
+
+/// With text known from the application the whole capture is read
+/// again after a scroll; a paragraph partly scrolled out still reads
+/// whole and is not translated again.
+#[tokio::test]
+async fn a_scroll_with_known_text_keeps_the_lines_above_the_capture() {
+    let mut run = Run::new();
+    // A label in the empty right part of the region.
+    run.known = vec![OcrLine {
+        text: "label".into(),
+        bbox: [300.0, 150.0, 80.0, 16.0],
+        confidence: 1.0,
+    }];
+    assert_eq!(run.tick(0).await, Ok(Tick::Settling));
+    assert!(matches!(run.tick(0).await, Ok(Tick::Translated { .. })));
+    let before = run.requests.lock().len();
+
+    assert_eq!(run.tick(60).await, Ok(Tick::Settling));
+    // Read in full, not just the rows that came into view.
+    assert_eq!(run.heights.lock().last(), Some(&H));
+    let tick = run.tick(60).await.unwrap();
+    assert!(matches!(tick, Tick::Translated { .. }), "{tick:?}");
+    let (blocks, hidden) = run.shown();
+    assert!(hidden.is_empty());
+    let first = find(&blocks, "w0 w1 w2");
+    assert_eq!(first.translation.as_deref(), Some("<w0 w1 w2>"));
+    assert_eq!(first.bbox[1], 10.0 - 60.0);
+    let requests = run.requests.lock().clone();
+    assert!(
+        requests[before..].iter().all(|r| !r.contains("w1")),
+        "{requests:?}"
     );
 }
 

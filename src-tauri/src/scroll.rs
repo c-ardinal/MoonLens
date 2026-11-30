@@ -159,6 +159,29 @@ impl Memory {
             .collect()
     }
 
+    /// Shown lines a scroll took out of the picture (after
+    /// [`Self::follow`]): a fresh reading of the picture lacks them.
+    pub fn out_of_picture(&self) -> Vec<OcrLine> {
+        let Some(height) = self.picture.as_ref().map(GrayImage::height) else {
+            return Vec::new();
+        };
+        self.lines
+            .iter()
+            .filter(|k| k.shown && rows_in_view(k.line.bbox, height).is_none())
+            .map(|k| k.line.clone())
+            .collect()
+    }
+
+    /// Lines of [`Self::out_of_picture`] back with a fresh reading
+    /// (after [`Self::remember`]).
+    pub fn keep_out_of_picture(&mut self, lines: Vec<OcrLine>) {
+        self.lines.extend(lines.into_iter().map(|line| Known {
+            line,
+            cut: false,
+            shown: true,
+        }));
+    }
+
     /// Whether `image` is the remembered picture scrolled. If so the
     /// memory moves on to `image`: lines that moved along are shifted,
     /// the others dropped, and the returned [`Step`] says which rows are

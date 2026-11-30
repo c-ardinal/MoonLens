@@ -97,6 +97,7 @@ impl Run<'_> {
             image: image.clone(),
             geometry,
             visible: None,
+            known: Vec::new(),
         };
         let t = Instant::now();
         let tick = self.tracker.tick(frame, false, &env).await.unwrap();

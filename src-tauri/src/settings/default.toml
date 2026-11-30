@@ -130,6 +130,8 @@ models_dir = ""
 streaming_debounce_ms = 50
 region_watcher_poll_ms = 250
 scan_margin_px = 32
+# ウィンドウ翻訳：アプリの文字を OS 経由で直接取得（取得不可の範囲は文字認識）。
+read_app_text = true
 max_concurrent_tasks = 4
 use_gpu_if_available = true
 # 未使用モデルの自動解放までの時間（分）。0：無効（常駐）。

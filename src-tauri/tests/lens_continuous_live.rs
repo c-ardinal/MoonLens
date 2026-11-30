@@ -93,6 +93,7 @@ impl Run {
                     image,
                     geometry,
                     visible: None,
+                    known: Vec::new(),
                 },
                 false,
                 &env,

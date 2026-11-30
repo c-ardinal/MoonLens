@@ -530,6 +530,10 @@ pub struct PerformanceSettings {
     /// stay inside the window. 0: read the window only.
     #[schemars(range(min = 0, max = 128))]
     pub scan_margin_px: u32,
+    /// Translation windows take the text of other applications from the
+    /// OS accessibility interface where those report it, and read the
+    /// rest of the picture by OCR (see `screen_text`).
+    pub read_app_text: bool,
     #[schemars(range(min = 1, max = 8))]
     pub max_concurrent_tasks: u32,
     pub use_gpu_if_available: bool,
@@ -545,6 +549,7 @@ impl Default for PerformanceSettings {
             streaming_debounce_ms: 50,
             region_watcher_poll_ms: 250,
             scan_margin_px: 32,
+            read_app_text: true,
             max_concurrent_tasks: 4,
             use_gpu_if_available: true,
             model_idle_unload_minutes: 10,

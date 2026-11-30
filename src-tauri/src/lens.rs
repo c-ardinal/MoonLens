@@ -1427,11 +1427,39 @@ pub struct Grab {
     pub observed: geometry::LensOuterRect,
     /// Where that rect lies in `image`.
     pub visible: Visible,
+    /// Text of the capture the applications under it report, in
+    /// capture pixels (see [`crate::screen_text`]). Empty when reading
+    /// it is off or none is reported.
+    pub known: Vec<crate::providers::OcrLine>,
+}
+
+/// What [`grab`] takes besides the picture.
+#[derive(Debug, Clone, Copy)]
+pub struct GrabOptions {
+    /// CSS pixels read beyond the frame on every side (see [`scan_margin`]).
+    pub margin: u32,
+    /// Also take the text the applications under the window report.
+    pub app_text: bool,
+}
+
+impl GrabOptions {
+    pub fn of(settings: &crate::settings::Settings) -> Self {
+        Self {
+            margin: settings.performance.scan_margin_px,
+            app_text: settings.performance.read_app_text,
+        }
+    }
 }
 
 /// Capture the observed rect, `margin` CSS pixels wider on every side
 /// (see [`scan_margin`]), without the lens window in the frame.
-pub fn grab(app: &AppHandle, registry: &LensRegistryHandle, id: &str, margin: u32) -> Result<Grab> {
+pub fn grab(
+    app: &AppHandle,
+    registry: &LensRegistryHandle,
+    id: &str,
+    options: GrabOptions,
+) -> Result<Grab> {
+    let GrabOptions { margin, app_text } = options;
     use crate::capture::{self, rect::GlobalRect};
 
     let observed = observed(app, registry, id)?;
@@ -1455,9 +1483,10 @@ pub fn grab(app: &AppHandle, registry: &LensRegistryHandle, id: &str, margin: u3
             h: wanted.h,
         };
         let windows = shield(app, registry, Some((id, covered)));
-        lens_shield::excluded(&windows, hidden_from_captures(app), || {
+        let result = lens_shield::excluded(&windows, hidden_from_captures(app), || {
             capture::capture_global_rect_clipped(wanted)
-        })
+        });
+        (result, windows)
     } else {
         // No content protection: hide the window for the moment of the
         // grab, with a brief pause so the compositor unmaps it first.
@@ -1465,14 +1494,64 @@ pub fn grab(app: &AppHandle, registry: &LensRegistryHandle, id: &str, margin: u3
         std::thread::sleep(std::time::Duration::from_millis(60));
         let result = capture::capture_global_rect_clipped(wanted);
         win.show().ok();
-        result
+        (result, handle(&win).into_iter().collect())
     };
+    // The windows left out of the picture: what lies under them is read.
+    let (captured, left_out) = captured;
     let (image, covered) = captured?;
+    let mut known = Vec::new();
+    let reported = match app_text {
+        true => known_text(app, &image, covered, &left_out),
+        false => Vec::new(),
+    };
+    if !reported.is_empty() {
+        // The text was asked for after the picture was taken: a line
+        // that changed in between (typed, scrolled) belongs to another
+        // picture. Taken again, the lines whose pixels moved are left
+        // to OCR.
+        let again = match EXCLUDED_FROM_CAPTURE {
+            true => lens_shield::excluded(&left_out, hidden_from_captures(app), || {
+                capture::capture_global_rect_clipped(covered)
+            })
+            .ok(),
+            false => None,
+        };
+        if let Some((after, _)) = again.filter(|(_, at)| *at == covered) {
+            known = crate::screen_text::still(&image.to_rgba8(), &after.to_rgba8(), reported);
+        }
+    }
     Ok(Grab {
         image,
         observed,
         visible: scan_margin::visible_in(region, covered),
+        known,
     })
+}
+
+/// The text the applications in `covered` (the screen rect `image`
+/// shows) report, as lines of `image`.
+fn known_text(
+    app: &AppHandle,
+    image: &DynamicImage,
+    covered: crate::capture::rect::GlobalRect,
+    left_out: &[lens_shield::Handle],
+) -> Vec<crate::screen_text::KnownLine> {
+    let Some(source) = app.try_state::<crate::screen_text::Handle>() else {
+        return Vec::new();
+    };
+    let started = std::time::Instant::now();
+    let lines = source.0.read(covered, left_out);
+    if lines.is_empty() {
+        return Vec::new();
+    }
+    let known = crate::screen_text::known_lines(&image.to_rgba8(), (covered.x, covered.y), &lines);
+    tracing::info!(
+        "window translation: {} of {} reported lines drawn, {} ms",
+        known.len(),
+        lines.len(),
+        started.elapsed().as_millis()
+    );
+    known
 }
 
 /// Compute the observed rect and capture it without the lens window in
@@ -1481,10 +1560,14 @@ pub fn capture_lens(
     app: &AppHandle,
     registry: &LensRegistryHandle,
     id: &str,
-    margin: u32,
-) -> Result<(Vec<u8>, Visible)> {
-    let grab = grab(app, registry, id, margin)?;
-    Ok((crate::capture::png_bytes(&grab.image)?, grab.visible))
+    options: GrabOptions,
+) -> Result<(Vec<u8>, Visible, Vec<crate::providers::OcrLine>)> {
+    let grab = grab(app, registry, id, options)?;
+    Ok((
+        crate::capture::png_bytes(&grab.image)?,
+        grab.visible,
+        grab.known,
+    ))
 }
 
 /// Switch continuous reading of a lens on or off.
@@ -1643,8 +1726,8 @@ async fn run_watch(
 
         let (a, r, i) = (app.clone(), registry.clone(), id.clone());
         let started = std::time::Instant::now();
-        let margin = settings.snapshot().performance.scan_margin_px;
-        let grabbed = tokio::task::spawn_blocking(move || grab(&a, &r, &i, margin)).await;
+        let options = GrabOptions::of(&settings.snapshot());
+        let grabbed = tokio::task::spawn_blocking(move || grab(&a, &r, &i, options)).await;
         let capture_ms = started.elapsed().as_millis();
         let grab = match grabbed {
             Ok(Ok(g)) => g,
@@ -1658,6 +1741,7 @@ async fn run_watch(
             image: grab.image,
             geometry: as_geometry(grab.observed),
             visible: Some(grab.visible),
+            known: grab.known,
         };
         let (width, height) = (frame.image.width(), frame.image.height());
         let started = std::time::Instant::now();
