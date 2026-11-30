@@ -190,6 +190,8 @@ windows = { version = "0.62", features = [
     "Win32_System_Ole",
     "Win32_System_Variant",
     "Win32_Graphics_Dwm",
+    # Time since the last user input (src/screen_text/uia.rs).
+    "Win32_System_SystemInformation",
 ] }
 windows-future = "0.3"
 
