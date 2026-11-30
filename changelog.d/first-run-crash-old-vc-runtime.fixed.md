@@ -1,0 +1,1 @@
+- Windows: MoonLens no longer crashes during the first-run hardware check on PCs with an older Visual C++ runtime (access violation in MSVCP140.dll); the C/C++ runtime is now built into the executable.
