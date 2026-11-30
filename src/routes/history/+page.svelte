@@ -14,11 +14,11 @@
   import PixelTitle from '$lib/components/PixelTitle.svelte';
   import SubtitleRecordDetail from '$lib/components/SubtitleRecordDetail.svelte';
   import MenuButton from '$lib/components/MenuButton.svelte';
-  import AlignedText from '$lib/components/AlignedText.svelte';
-  import { alignmentFor, type Side } from '$lib/align.svelte';
+  import VirtualList from '$lib/components/VirtualList.svelte';
+  import HistoryText from '$lib/components/HistoryText.svelte';
   import { onDestroy, onMount, untrack } from 'svelte';
   import { replay, type Effect } from '$lib/pixel/transition';
-  import { Search, Copy, EllipsisVertical } from 'lucide-svelte';
+  import { Search, EllipsisVertical } from 'lucide-svelte';
   import InfoButton from '$lib/components/InfoButton.svelte';
   import { historyInfo } from '$lib/info-rows';
   import { offerContextItems, type ContextItem } from '$lib/context-menu';
@@ -31,6 +31,7 @@
     bothText,
     countByFilter,
     hasRecord,
+    hasTimedRecord,
     kindLabel,
     nextSelection,
     rangeIds,
@@ -42,6 +43,7 @@
   import {
     getSettings,
     exportHistoryEntries,
+    getHistoryEntry,
     getSubtitleRecord,
     listHistory,
     onHistoryChanged,
@@ -96,7 +98,31 @@
     selectedId = e.id;
   }
 
-  let listEl = $state<HTMLUListElement>();
+  let listEl = $state<HTMLDivElement | null>(null);
+
+  /** 全文の行（一覧の項目は先頭のみ）。全文の項目はそのまま。 */
+  async function fullOf(e: HistoryEntry): Promise<HistoryEntry> {
+    if (!e.truncated) return e;
+    return (await getHistoryEntry(e.id).catch(() => null)) ?? e;
+  }
+
+  /** 詳細欄の項目の全文（読込中は null）。 */
+  let detail = $state<HistoryEntry | null>(null);
+  $effect(() => {
+    const e = current;
+    if (!e) {
+      detail = null;
+      return;
+    }
+    if (!e.truncated) {
+      detail = e;
+      return;
+    }
+    if (detail?.id !== e.id) detail = null;
+    fullOf(e).then((full) => {
+      if (current?.id === full.id) detail = full;
+    });
+  });
   /** 一覧のキー操作（一覧へのフォーカス中のみ）：Ctrl＋A で表示中の全件、Esc で選択解除。 */
   function onListKey(ev: KeyboardEvent) {
     if (!listEl?.contains(document.activeElement)) return;
@@ -113,7 +139,8 @@
   /** コピー：複数件は表示順で連結（項目間は空行区切り）。 */
   async function copy(list: HistoryEntry[], which: CopyWhich) {
     const parts = await Promise.all(
-      list.map(async (e) => {
+      list.map(async (item) => {
+        const e = await fullOf(item);
         if (which === 'source') return e.source_text ?? '';
         if (which === 'result') return e.result_text ?? '';
         // 字幕記録：行単位で原文・訳文を交互に配置
@@ -196,7 +223,7 @@
         children: contentChildren(list, 'txt', (c) => save(list, 'txt', c), false)
       }
     ];
-    if (list.some((x) => hasRecord(x.kind))) {
+    if (list.some((x) => hasTimedRecord(x.kind))) {
       items.push({
         id: 'srt',
         label: t('common:export_srt'),
@@ -271,9 +298,9 @@
     let failure: unknown = null;
     for (const entry of snapshots) {
       try {
-        const { deleted, record } = await deleteHistoryEntry(entry.id);
-        // 削除済みの項目（0 行）：取消の対象なし
-        if (deleted > 0) done.push({ entry, record });
+        const deleted = await deleteHistoryEntry(entry.id);
+        // 削除済みの項目（0 行）：取消の対象なし。取消は削除前の全文で復元（一覧の項目は先頭のみ）
+        if (deleted.deleted > 0) done.push({ entry: deleted.entry ?? entry, record: deleted.record });
       } catch (e) {
         failure = e;
       }
@@ -407,19 +434,22 @@
     </div>
 
     <div class="grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)] gap-3 sm:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
-      <ul
-        class="scrollbar-minimal flex min-h-0 flex-col gap-1.5 overflow-y-auto"
-        aria-label={t('history:history_list')}
-        bind:this={listEl}
-        use:replay={{ key: filter, effect: filterMotion }}
-      >
-        {#if visible.length === 0}
-          <li class="rounded-ml border border-dashed border-border p-6 text-center text-sm text-ink-muted">
-            {t('common:no_results')}
-          </li>
-        {/if}
-        {#each visible as e (e.id)}
-          <li>
+      <div class="flex min-h-0 flex-col" use:replay={{ key: filter, effect: filterMotion }}>
+        <VirtualList
+          items={visible}
+          key={(e) => e.id}
+          estimate={64}
+          gap={6}
+          class="scrollbar-minimal min-h-0 flex-1"
+          label={t('history:history_list')}
+          bind:element={listEl}
+        >
+          {#snippet empty()}
+            <div class="rounded-ml border border-dashed border-border p-6 text-center text-sm text-ink-muted" role="listitem">
+              {t('common:no_results')}
+            </div>
+          {/snippet}
+          {#snippet row(e)}
             <button
               class="w-full rounded-ml border px-2.5 py-[var(--ml-row-pad)] text-left transition {targetIds.includes(e.id)
                 ? 'border-accent/60 bg-accent-soft'
@@ -444,29 +474,16 @@
                 {e.result_text ?? e.source_text ?? ''}
               </span>
             </button>
-          </li>
-        {/each}
-      </ul>
+          {/snippet}
+        </VirtualList>
+      </div>
 
       {#if current}
-        {@const alignment = alignmentFor(current.source_text, current.result_text, current.id)}
-        {#snippet section(label: string, copyLabel: string, text: string, cls: string, side: Side)}
-          <div>
-            <div class="mb-1 flex items-center justify-between">
-              <h2 class="text-xs font-medium text-ink-muted">{label}</h2>
-              <button class="sbtn icon neutral" title={copyLabel} aria-label={copyLabel} onclick={() => copyText(text, label)}>
-                <Copy class="h-3.5 w-3.5" />
-              </button>
-            </div>
-            <p class="leading-relaxed break-words whitespace-pre-wrap {cls}">{#if alignment}<AlignedText {alignment} {side} />{:else}{text}{/if}</p>
-          </div>
-        {/snippet}
         {#snippet plain()}
-          {#if current.source_text}
-            {@render section(t('common:source'), t('common:copy_source'), current.source_text, 'font-mono text-xs text-ink-muted', 'source')}
-          {/if}
-          {#if current.result_text}
-            {@render section(resultLabel([current]), resultCopyLabel([current]), current.result_text, 'text-sm', 'target')}
+          {#if detail}
+            <HistoryText entry={detail} resultLabel={resultLabel([detail])} resultCopyLabel={resultCopyLabel([detail])} />
+          {:else}
+            <p class="p-4 text-sm text-ink-muted">{t('common:loading')}</p>
           {/if}
         {/snippet}
 
@@ -476,15 +493,17 @@
           use:replay={{ key: current.id, effect: 'open' }}
         >
           {#if hasRecord(current.kind)}
-            <SubtitleRecordDetail entry={current} {plain} />
+            {#if detail}
+              <SubtitleRecordDetail entry={detail} {plain} />
+            {:else}
+              <p class="p-4 text-sm text-ink-muted">{t('common:loading')}</p>
+            {/if}
           {:else}
             <div class="flex flex-wrap items-center gap-2 border-b border-border px-4 py-3 text-xs text-ink-faint">
               <time datetime={new Date(current.created_at * 1000).toISOString()}>{formatDate(current.created_at)}</time>
               <span class="ml-auto"><InfoButton rows={historyInfo(current)} /></span>
             </div>
-            <div class="scrollbar-minimal flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-4">
-              {@render plain()}
-            </div>
+            {@render plain()}
           {/if}
         </section>
       {/if}

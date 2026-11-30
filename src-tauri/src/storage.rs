@@ -37,6 +37,11 @@ pub struct HistoryEntry {
     /// it was recorded, and for rows no model produced, e.g. QR).
     #[serde(default)]
     pub model: Option<String>,
+    /// The texts are the leading part only (history list, see
+    /// [`Storage::recent_previews`]): read the row with [`Storage::entry`]
+    /// for the whole texts.
+    #[serde(default)]
+    pub truncated: bool,
 }
 
 /// What a new timed record (live or file subtitles) starts with.
@@ -309,65 +314,92 @@ impl Storage {
     }
 
     pub fn recent(&self, limit: usize) -> Result<Vec<HistoryEntry>> {
-        let db = self.db.lock();
-        // Tie-break by `id` so entries inserted within the same second
-        // still return newest-first deterministically.
-        let mut stmt = db.prepare(
-            "SELECT id, created_at, kind, source_text, result_text, provider, via_cloud, image_path, model
-             FROM history ORDER BY created_at DESC, id DESC LIMIT ?1",
-        )?;
-        let rows = stmt.query_map([limit as i64], |row| {
-            Ok(HistoryEntry {
-                id: row.get(0)?,
-                created_at: row.get(1)?,
-                kind: row.get(2)?,
-                source_text: row.get(3)?,
-                result_text: row.get(4)?,
-                provider: row.get(5)?,
-                via_cloud: row.get::<_, i32>(6)? != 0,
-                image_path: row.get(7)?,
-                model: row.get(8)?,
-            })
-        })?;
-        let mut out = Vec::new();
-        for r in rows {
-            out.push(r?);
-        }
-        Ok(out)
+        self.list(None, limit, None)
+    }
+
+    /// [`Self::recent`] with only the first `chars` characters of each
+    /// text (`truncated` marks a cut row): the history list stays light
+    /// however long a record grows.
+    pub fn recent_previews(&self, limit: usize, chars: usize) -> Result<Vec<HistoryEntry>> {
+        self.list(None, limit, Some(chars))
     }
 
     /// Newest-first entries whose text, provider or kind contains
     /// `needle` (case-insensitive for ASCII), searched over the whole
     /// history rather than only the most recent rows.
     pub fn search(&self, needle: &str, limit: usize) -> Result<Vec<HistoryEntry>> {
-        let escaped = needle
-            .replace('\\', "\\\\")
-            .replace('%', "\\%")
-            .replace('_', "\\_");
-        let pattern = format!("%{escaped}%");
-        let db = self.db.lock();
-        let mut stmt = db.prepare(
-            "SELECT id, created_at, kind, source_text, result_text, provider, via_cloud, image_path, model
-             FROM history
-             WHERE source_text LIKE ?1 ESCAPE '\\'
+        self.list(Some(needle), limit, None)
+    }
+
+    /// [`Self::search`] over the whole texts, returning previews as
+    /// [`Self::recent_previews`].
+    pub fn search_previews(
+        &self,
+        needle: &str,
+        limit: usize,
+        chars: usize,
+    ) -> Result<Vec<HistoryEntry>> {
+        self.list(Some(needle), limit, Some(chars))
+    }
+
+    /// Newest-first rows, optionally matching `needle`, with whole texts
+    /// or (`preview`) their first characters. Tie-break by `id` so rows
+    /// inserted within the same second still come newest-first.
+    fn list(
+        &self,
+        needle: Option<&str>,
+        limit: usize,
+        preview: Option<usize>,
+    ) -> Result<Vec<HistoryEntry>> {
+        let column = |col: &str| match preview {
+            Some(_) => format!("substr({col}, 1, ?3), length({col}) > ?3"),
+            None => format!("{col}, 0"),
+        };
+        let filter = if needle.is_some() {
+            "WHERE source_text LIKE ?1 ESCAPE '\\'
                 OR result_text LIKE ?1 ESCAPE '\\'
                 OR provider LIKE ?1 ESCAPE '\\'
-                OR kind LIKE ?1 ESCAPE '\\'
+                OR kind LIKE ?1 ESCAPE '\\'"
+        } else {
+            "WHERE ?1 IS NULL"
+        };
+        let sql = format!(
+            "SELECT id, created_at, kind, {}, {}, provider, via_cloud, image_path, model
+             FROM history {filter}
              ORDER BY created_at DESC, id DESC LIMIT ?2",
-        )?;
-        let rows = stmt.query_map(rusqlite::params![pattern, limit as i64], |row| {
+            column("source_text"),
+            column("result_text")
+        );
+        let pattern = needle.map(|n| {
+            let escaped = n
+                .replace('\\', "\\\\")
+                .replace('%', "\\%")
+                .replace('_', "\\_");
+            format!("%{escaped}%")
+        });
+        let db = self.db.lock();
+        let mut stmt = db.prepare(&sql)?;
+        let map = |row: &rusqlite::Row<'_>| {
             Ok(HistoryEntry {
                 id: row.get(0)?,
                 created_at: row.get(1)?,
                 kind: row.get(2)?,
                 source_text: row.get(3)?,
-                result_text: row.get(4)?,
-                provider: row.get(5)?,
-                via_cloud: row.get::<_, i32>(6)? != 0,
-                image_path: row.get(7)?,
-                model: row.get(8)?,
+                result_text: row.get(5)?,
+                provider: row.get(7)?,
+                via_cloud: row.get::<_, i32>(8)? != 0,
+                image_path: row.get(9)?,
+                model: row.get(10)?,
+                truncated: row.get::<_, Option<bool>>(4)?.unwrap_or(false)
+                    || row.get::<_, Option<bool>>(6)?.unwrap_or(false),
             })
-        })?;
+        };
+        let rows = match preview {
+            Some(chars) => {
+                stmt.query_map(rusqlite::params![pattern, limit as i64, chars as i64], map)?
+            }
+            None => stmt.query_map(rusqlite::params![pattern, limit as i64], map)?,
+        };
         rows.collect::<rusqlite::Result<Vec<_>>>()
             .map_err(Into::into)
     }
@@ -443,6 +475,8 @@ impl Storage {
         entry: &HistoryEntry,
         record: Option<&SubtitleRecord>,
     ) -> Result<usize> {
+        // A preview would put back only the leading part of the texts.
+        anyhow::ensure!(!entry.truncated, "history entry {} is a preview", entry.id);
         self.write(|db| {
             let tx = db.transaction()?;
             let n = tx.execute(
@@ -512,6 +546,7 @@ impl Storage {
                         via_cloud: row.get::<_, i32>(6)? != 0,
                         image_path: row.get(7)?,
                 model: row.get(8)?,
+                truncated: false,
                     })
                 },
             )
@@ -705,6 +740,42 @@ impl Storage {
             let next = revision_of(&tx, id)?;
             tx.commit()?;
             Ok(next)
+        })
+    }
+
+    /// Replace the lines of page `page` of a document record (kind
+    /// `document`: `start_ms` and `end_ms` hold the page) by `lines`
+    /// (original, translated), keeping the lines in page order: pages
+    /// arrive in any order (the shown page first, a page translated
+    /// again after a turn). Fails when the row has no record.
+    pub fn replace_record_page(
+        &self,
+        id: i64,
+        page: i64,
+        lines: &[(String, String)],
+    ) -> Result<()> {
+        self.write(|db| {
+            let tx = db.transaction()?;
+            require_session(&tx, id)?;
+            let mut all: Vec<SubtitleLine> = read_lines(&tx, id)?
+                .into_iter()
+                .filter(|l| l.start_ms != page)
+                .collect();
+            let at = all.partition_point(|l| l.start_ms < page);
+            all.splice(
+                at..at,
+                lines.iter().map(|(original, translated)| SubtitleLine {
+                    seq: 0,
+                    start_ms: page,
+                    end_ms: page,
+                    original: original.clone(),
+                    translated: translated.clone(),
+                }),
+            );
+            write_lines(&tx, id, &all)?;
+            rebuild_texts(&tx, id)?;
+            tx.commit()?;
+            Ok(())
         })
     }
 

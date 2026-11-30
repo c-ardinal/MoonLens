@@ -1,0 +1,1 @@
+- File translation: opening a PDF or several images now translates every page in the background, starting with the shown page; progress, stop/resume and text export (translation, source or both) sit next to the page controls.

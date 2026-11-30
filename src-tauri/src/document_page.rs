@@ -31,6 +31,19 @@ pub struct PageMeta {
     /// 前ページの末尾の原文・訳文（古い順）。翻訳の文脈。
     #[serde(default)]
     pub earlier: Vec<(String, String)>,
+    /// 記録先の文書：ファイル単位の履歴（[`crate::document_record`]）へ段落を記録。
+    /// 無し：ページ単位の画像の履歴。
+    #[serde(default)]
+    pub document: Option<DocumentRef>,
+}
+
+/// ページの所属する文書。
+#[derive(Debug, Clone, Deserialize)]
+pub struct DocumentRef {
+    /// 文書のファイルのパス（ファイル単位の履歴の識別・名称）。
+    pub path: String,
+    /// ページ番号（1 始まり）。
+    pub page: u32,
 }
 
 /// 受領したページ：描画画像（PNG 等）と付帯情報。

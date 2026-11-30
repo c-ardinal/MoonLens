@@ -138,6 +138,8 @@ macro_rules! all_commands {
             ipc::cancel_file_subtitle,
             ipc::file_subtitle_status,
             ipc::export_file_subtitle,
+            ipc::export_document_text,
+            ipc::get_history_entry,
             ipc::burn_file_subtitle,
             ipc::ffmpeg_status,
             ipc::pick_ffmpeg,
@@ -177,6 +179,8 @@ pub struct AppState {
     /// Click-through of the subtitle windows.
     pub subtitle_mouse: crate::subtitle_mouse::Windows,
     pub file_subtitle: Arc<crate::file_subtitle::FileSubtitleService>,
+    /// ファイル単位の文書の履歴（ファイル翻訳の PDF）。
+    pub documents: crate::document_record::DocumentRecords,
     pub lenses: LensRegistryHandle,
     pub speech: Arc<crate::speech::SpeechService>,
     /// Background watcher that re-reads `config.toml` when the user
@@ -362,6 +366,7 @@ pub fn build() -> Result<()> {
                 subtitle,
                 subtitle_mouse: Default::default(),
                 file_subtitle,
+                documents: Default::default(),
                 lenses,
                 speech: Arc::new(crate::speech::SpeechService::new(handle.clone())),
                 _settings_watcher: settings_watcher,
