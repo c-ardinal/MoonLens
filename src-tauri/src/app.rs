@@ -295,7 +295,7 @@ pub fn build() -> Result<()> {
                 storage.clone(),
                 plugins.clone(),
             ));
-            pipeline.preload_local_llm();
+            let llm_loading = pipeline.preload_local_llm();
             // Forward LLM streaming chunks to the webviews (file
             // translation renders tokens in real time).
             {
@@ -310,7 +310,17 @@ pub fn build() -> Result<()> {
             }
             {
                 let pipeline = pipeline.clone();
-                tauri::async_runtime::spawn(async move { pipeline.warm_up().await });
+                tauri::async_runtime::spawn(async move {
+                    pipeline.warm_up().await;
+                    // The first window translation should not wait for
+                    // the recogniser. After the translation model, so
+                    // that its loading does not skew the measurement of
+                    // the OCR backends.
+                    if let Some(loading) = llm_loading {
+                        let _ = tauri::async_runtime::spawn_blocking(move || loading.join()).await;
+                    }
+                    pipeline.preload_ocr();
+                });
             }
             let subtitle = Arc::new(SubtitleService::new(
                 settings.clone(),

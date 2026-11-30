@@ -551,15 +551,20 @@ pub fn cpu_supported() -> bool {
 }
 
 /// Load `path` in the background so the first capture does not wait for
-/// it. Errors are logged; a later request retries.
-pub fn preload(path: PathBuf, use_gpu: bool, cfg: &serde_json::Value) {
+/// it. Errors are logged; a later request retries. The handle ends when
+/// the model is loaded and warmed up.
+pub fn preload(
+    path: PathBuf,
+    use_gpu: bool,
+    cfg: &serde_json::Value,
+) -> Option<std::thread::JoinHandle<()>> {
     #[cfg(feature = "local-llm")]
     {
         if !path.is_file() || !cpu_supported() {
-            return;
+            return None;
         }
         let params = GenParams::from_config(cfg, use_gpu);
-        std::thread::spawn(move || {
+        Some(std::thread::spawn(move || {
             if let Err(e) = engine::ensure_loaded(&path, &params) {
                 tracing::warn!("preloading {}: {e}", path.display());
                 return;
@@ -567,10 +572,13 @@ pub fn preload(path: PathBuf, use_gpu: bool, cfg: &serde_json::Value) {
             if let Err(e) = engine::warm_up(&path, &params) {
                 tracing::warn!("warming up {}: {e}", path.display());
             }
-        });
+        }))
     }
     #[cfg(not(feature = "local-llm"))]
-    let _ = (path, use_gpu, cfg);
+    {
+        let _ = (path, use_gpu, cfg);
+        None
+    }
 }
 
 /// Count `path` as used now, so [`unload_idle`] keeps it: for a model

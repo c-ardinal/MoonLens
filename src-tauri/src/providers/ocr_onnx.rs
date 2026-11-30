@@ -254,13 +254,15 @@ async fn fetch(
 pub mod runtime {
     //! Sessions on the loaded library.
 
-    use std::path::Path;
-    use std::sync::OnceLock;
+    use std::collections::{HashMap, HashSet};
+    use std::path::{Path, PathBuf};
+    use std::sync::{Arc, OnceLock};
+    use std::time::Instant;
 
     use anyhow::{anyhow, Result};
     use ort::environment::Environment;
     use ort::session::Session;
-    use ort::value::Tensor;
+    use ort::value::{Tensor, ValueType};
     use parking_lot::Mutex;
 
     use super::library_path;
@@ -368,21 +370,41 @@ pub mod runtime {
     }
 
     /// A recognition network on one device: one session per concurrent
-    /// caller (see [`Recognizer::run`]).
-    pub struct Recognizer(Vec<Mutex<Session>>);
+    /// caller (see [`Recognizer::run`]), and on the GPU sessions of
+    /// fixed shape beside them (see [`FixedShapes`]).
+    pub struct Recognizer {
+        sessions: Vec<Mutex<Session>>,
+        fixed: Option<Arc<FixedShapes>>,
+    }
 
     impl Recognizer {
         /// `callers`: how many threads will call [`Recognizer::run`]
         /// at the same time; the cores are split between them.
         pub fn load(models_dir: &Path, file: &str, device: Device, callers: usize) -> Result<Self> {
             let callers = callers.clamp(1, cores());
-            Ok(Self(
-                (0..callers)
-                    .map(|_| {
-                        open(models_dir, file, device, (cores() / callers).max(1)).map(Mutex::new)
-                    })
-                    .collect::<Result<_>>()?,
-            ))
+            let sessions: Vec<Mutex<Session>> = (0..callers)
+                .map(|_| open(models_dir, file, device, (cores() / callers).max(1)).map(Mutex::new))
+                .collect::<Result<_>>()?;
+            let fixed = if device == Device::DirectMl {
+                FixedShapes::new(models_dir, file, device, &sessions[0].lock())
+            } else {
+                None
+            };
+            Ok(Self { sessions, fixed })
+        }
+
+        /// Run every width on a session of fixed shape, made at its
+        /// first call (on the GPU only widths seen often get one, made
+        /// in the background).
+        #[cfg(test)]
+        pub fn with_fixed_shapes(mut self, models_dir: &Path, file: &str, device: Device) -> Self {
+            self.fixed =
+                FixedShapes::new(models_dir, file, device, &self.sessions[0].lock()).map(|f| {
+                    let mut f = Arc::into_inner(f).expect("just made");
+                    f.eager = true;
+                    Arc::new(f)
+                });
+            self
         }
 
         /// Run recognition on `n` lines of `[3, h, w]`.
@@ -393,14 +415,217 @@ pub mod runtime {
             h: usize,
             w: usize,
         ) -> Result<(Vec<f32>, Vec<usize>)> {
+            if let Some(fixed) = &self.fixed {
+                if let Some(session) = fixed.session(w) {
+                    return run_fixed(&session, input, n, h, w);
+                }
+                fixed.note(h, w);
+                if fixed.eager {
+                    if let Some(session) = fixed.session(w) {
+                        return run_fixed(&session, input, n, h, w);
+                    }
+                }
+            }
             // A free session when there is one, else wait for the first.
             let session = self
-                .0
+                .sessions
                 .iter()
                 .find_map(|s| s.try_lock())
-                .unwrap_or_else(|| self.0[0].lock());
+                .unwrap_or_else(|| self.sessions[0].lock());
             run(session, input, [n, 3, h, w])
         }
+    }
+
+    /// Recognition sessions of one fixed input shape each, by width.
+    ///
+    /// DirectML optimises a network as a whole only when its input
+    /// shape is known when the session is created; with the width open
+    /// it pays a fixed cost on every call (about 60 ms on an RTX 4080,
+    /// whatever the lines). Widths that keep coming back get a session
+    /// of their own, made in the background so that no reading waits
+    /// for it. The network and its weights are the same, so is the
+    /// text.
+    struct FixedShapes {
+        models_dir: PathBuf,
+        file: String,
+        device: Device,
+        /// The symbols of the open input dimensions: lines and width.
+        lines_symbol: String,
+        width_symbol: String,
+        state: Mutex<FixedState>,
+        /// One session made at a time.
+        making: Mutex<()>,
+        /// Made at the first call, before it returns (tests).
+        eager: bool,
+    }
+
+    #[derive(Default)]
+    struct FixedState {
+        ready: Vec<FixedSession>,
+        seen: HashMap<usize, u32>,
+        /// Being made, or failed to make (not tried again).
+        pending: HashSet<usize>,
+    }
+
+    struct FixedSession {
+        width: usize,
+        session: Arc<Mutex<Session>>,
+        used: Instant,
+    }
+
+    impl FixedShapes {
+        /// Lines per call. Fewer lines are padded with blank ones, more
+        /// take several calls.
+        const LINES: usize = 4;
+        /// Sessions kept, the least recently used dropped first: each
+        /// holds the network on the GPU once more.
+        const KEEP: usize = 16;
+        /// Calls of a width before it gets its own session.
+        const CALLS_BEFORE: u32 = 3;
+
+        fn new(models_dir: &Path, file: &str, device: Device, open: &Session) -> Option<Arc<Self>> {
+            let input = open.inputs().first()?;
+            let ValueType::Tensor {
+                dimension_symbols, ..
+            } = input.dtype()
+            else {
+                return None;
+            };
+            let [lines, _, _, width] = &dimension_symbols[..] else {
+                return None;
+            };
+            if lines.is_empty() || width.is_empty() {
+                return None;
+            }
+            Some(Arc::new(Self {
+                models_dir: models_dir.to_path_buf(),
+                file: file.to_string(),
+                device,
+                lines_symbol: lines.clone(),
+                width_symbol: width.clone(),
+                state: Mutex::new(FixedState::default()),
+                making: Mutex::new(()),
+                eager: false,
+            }))
+        }
+
+        fn session(&self, width: usize) -> Option<Arc<Mutex<Session>>> {
+            let mut state = self.state.lock();
+            let ready = state.ready.iter_mut().find(|r| r.width == width)?;
+            ready.used = Instant::now();
+            Some(ready.session.clone())
+        }
+
+        /// Count a call of `width` on the open session.
+        fn note(self: &Arc<Self>, height: usize, width: usize) {
+            let mut state = self.state.lock();
+            if state.pending.contains(&width) {
+                return;
+            }
+            let calls = state.seen.entry(width).or_default();
+            *calls += 1;
+            if *calls < Self::CALLS_BEFORE && !self.eager {
+                return;
+            }
+            state.pending.insert(width);
+            drop(state);
+            if self.eager {
+                return self.build(height, width);
+            }
+            let this = self.clone();
+            let spawned = std::thread::Builder::new()
+                .name("ocr-fixed-shape".into())
+                .spawn(move || this.build(height, width));
+            if let Err(e) = spawned {
+                tracing::warn!("ocr: no thread for a fixed-shape session: {e}");
+            }
+        }
+
+        fn build(&self, height: usize, width: usize) {
+            let _one = self.making.lock();
+            let started = Instant::now();
+            let made = self.open(width).and_then(|session| {
+                // The first run pays the one-time costs.
+                let blank = vec![0.0; Self::LINES * 3 * height * width];
+                let session = Mutex::new(session);
+                run(session.lock(), blank, [Self::LINES, 3, height, width])?;
+                Ok(session)
+            });
+            let mut state = self.state.lock();
+            match made {
+                Ok(session) => {
+                    state.pending.remove(&width);
+                    if state.ready.len() >= Self::KEEP {
+                        if let Some(oldest) =
+                            (0..state.ready.len()).min_by_key(|&i| state.ready[i].used)
+                        {
+                            let gone = state.ready.swap_remove(oldest);
+                            state.seen.remove(&gone.width);
+                        }
+                    }
+                    state.ready.push(FixedSession {
+                        width,
+                        session: Arc::new(session),
+                        used: Instant::now(),
+                    });
+                    tracing::info!(
+                        "ocr: fixed-shape recognition for width {width} ready in {} ms ({} kept)",
+                        started.elapsed().as_millis(),
+                        state.ready.len()
+                    );
+                }
+                // Stays pending: the open session keeps the width.
+                Err(e) => {
+                    debug_assert!(!self.eager, "fixed-shape session for width {width}: {e:#}");
+                    tracing::warn!("ocr: fixed-shape session for width {width}: {e:#}");
+                }
+            }
+        }
+
+        fn open(&self, width: usize) -> Result<Session> {
+            let env = environment(&self.models_dir)?;
+            let builder = Session::builder(env)
+                .map_err(|e| anyhow!("{e}"))?
+                .with_dimension_override(&self.lines_symbol, Self::LINES as i64)
+                .map_err(|e| anyhow!("{e}"))?
+                .with_dimension_override(&self.width_symbol, width as i64)
+                .map_err(|e| anyhow!("{e}"))?;
+            let mut builder = match self.device {
+                Device::Cpu => builder
+                    .with_intra_threads(cores())
+                    .map_err(|e| anyhow!("{e}"))?,
+                Device::DirectMl => directml(builder)?,
+            };
+            builder
+                .commit_from_file(self.models_dir.join(&self.file))
+                .map_err(|e| anyhow!("load {}: {e}", self.file))
+        }
+    }
+
+    /// `n` lines through a session of [`FixedShapes::LINES`] lines.
+    fn run_fixed(
+        session: &Mutex<Session>,
+        input: Vec<f32>,
+        n: usize,
+        h: usize,
+        w: usize,
+    ) -> Result<(Vec<f32>, Vec<usize>)> {
+        let line = 3 * h * w;
+        let lines = FixedShapes::LINES;
+        let mut data = Vec::new();
+        let mut out_shape = Vec::new();
+        for chunk in input.chunks(lines * line).take(n.div_ceil(lines)) {
+            let real = chunk.len() / line;
+            let mut batch = chunk.to_vec();
+            batch.resize(lines * line, 0.0);
+            let (out, shape) = run(session.lock(), batch, [lines, 3, h, w])?;
+            let [_, steps, classes] = shape[..] else {
+                return Err(anyhow!("unexpected rec output shape {shape:?}"));
+            };
+            data.extend_from_slice(&out[..real * steps * classes]);
+            out_shape = vec![n, steps, classes];
+        }
+        Ok((data, out_shape))
     }
 
     fn run(

@@ -1,0 +1,2 @@
+- The text recogniser now loads, and on a GPU measures its backends, right after startup, so the first window translation no longer waits several seconds for it.
+- On the GPU (DirectML), line widths that keep coming back get a recognition session prepared for that width in the background, removing the fixed cost each call paid. The text read is the same.

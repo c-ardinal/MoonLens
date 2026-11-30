@@ -1350,6 +1350,26 @@ pub mod engine {
             Ok(engine)
         }
 
+        /// The GPU plan on the CPU, every width on a session of fixed
+        /// shape: what DirectML does with widths seen often.
+        #[cfg(all(test, feature = "ocr-onnx"))]
+        pub(super) fn load_cpu_fixed_shapes(dir: &Path) -> Result<Self> {
+            let mut engine = Self::load_cpu_with_gpu_plan(dir)?;
+            let generation = Generation::on_disk(dir).ok_or_else(|| anyhow!("no models"))?;
+            let mut networks = OnnxNetworks::load(dir, generation, Backend::OnnxCpu, false)?;
+            networks.plan = OnnxNetworks::GPU_PLAN;
+            let (_, rec) = generation.onnx_files();
+            networks.rec = OnnxReader(
+                Recognizer::load(dir, rec, Device::Cpu, 1)?.with_fixed_shapes(
+                    dir,
+                    rec,
+                    Device::Cpu,
+                ),
+            );
+            engine.networks = Box::new(networks);
+            Ok(engine)
+        }
+
         /// The backend the models run on.
         pub fn backend(&self) -> Backend {
             self.networks.backend()
@@ -2128,6 +2148,10 @@ mod tests {
                 PpOcr::load_cpu_with_gpu_plan(&dir).unwrap(),
             ),
             ("shared on cpu", PpOcr::load_cpu_shared(&dir).unwrap()),
+            (
+                "fixed shapes on cpu",
+                PpOcr::load_cpu_fixed_shapes(&dir).unwrap(),
+            ),
         ];
         // Where DirectML starts (any Windows with a Direct3D 12 adapter,
         // the software one included) it must read the same text too.
