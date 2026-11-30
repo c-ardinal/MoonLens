@@ -1681,6 +1681,7 @@ async fn run_watch(
             .unwrap_or_else(|| settings.snapshot().subtitle.target_language.clone());
         // Text read from a window of another application is cached
         // (and counted on the settings page) under that application.
+        let attachment = app.state::<attach::Handle>().attachment(&id);
         let attached_to = app.state::<attach::Handle>().app(&id);
         let env = TickEnv {
             pipeline: &pipeline,
@@ -1688,6 +1689,7 @@ async fn run_watch(
             mode: registry.read_mode(&id).unwrap_or_default(),
             history_kind: crate::pipeline::history_kind::LENS,
             app: attached_to.as_ref().map(|a| a.key.as_str()),
+            follows: attachment.pinned && attachment.target.is_some(),
             emit: &emit,
             geometry_now: &geometry_now,
         };

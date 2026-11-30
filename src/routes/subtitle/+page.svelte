@@ -5,14 +5,14 @@
   import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
   import { AppWindow, ArrowLeftRight, Check, ClipboardCopy, Eraser, Mic, Monitor, RotateCw, Video } from 'lucide-svelte';
   import WindowTitleBar from '$lib/components/WindowTitleBar.svelte';
-  import { listenChrome } from '$lib/auto-hide';
+  import { autoHideSwitch, listenChrome } from '$lib/auto-hide';
   import {
     addItem,
     attachItem,
+    autoHideItem,
     languageItem,
     operateItem,
     originalItem,
-    pinItem,
     speakItem,
     windowItems,
     type BarItem
@@ -33,6 +33,7 @@
     setSubtitleSource,
     setWindowPin,
     subtitleSession,
+    toggleAutoHideTitleBar,
     windowAttachment,
     type AudioApp,
     type AudioSource,
@@ -162,6 +163,13 @@
    * （ウィンドウ翻訳と同一）。メニュー・候補・再開ボタンの表示中は本体も受付。 */
   let operate = $state(false);
   let operateKey = $state('');
+  /** タイトルバー自動非表示（全ウィンドウ共通の設定）の切替ボタン。 */
+  let autoHide = $state(autoHideSwitch(null));
+  function toggleAutoHide() {
+    toggleAutoHideTitleBar()
+      .then((on) => (autoHide = { ...autoHide, on }))
+      .catch((e) => (view = { ...view, error: errorText(e) }));
+  }
   $effect(() => {
     const interactive = menuOpen || barMenuOpen || attachOpen || !!candidate || !view.running;
     setSubtitleMouse(operate, interactive).catch(() => {});
@@ -176,6 +184,7 @@
   function applySettings(s: Settings) {
     const k = s?.hotkeys?.toggle_subtitle_operate;
     operateKey = k ? displayAccelerator(k) : '';
+    autoHide = autoHideSwitch(s);
     showOriginal = s?.subtitle?.show_original ?? true;
     fontSize = s?.subtitle?.font_size_px ?? 22;
     configuredTarget = s?.subtitle?.target_language ?? 'ja';
@@ -395,14 +404,14 @@
       !speakable
     ),
     operateItem(operate, operateKey, () => setOperate(!operate), { side: 1, group: 4, keep: 11 }),
+    autoHideItem(autoHide.on, autoHide.key, toggleAutoHide, { side: 1, group: 4, keep: 13 }),
     attachItem(
       attached.target ? targetName(attached.target) : '',
       attachOpen,
       toggleAttach,
       { side: 1, group: 4, keep: 10 }
     ),
-    pinItem(pinned, togglePin, { side: 1, group: 4, keep: 9 }, maximized),
-    ...windowItems(maximized, toggleMaximize, close, 4, pinned)
+    ...windowItems(maximized, toggleMaximize, close, 4, { pinned, run: togglePin })
   ]);
 
   function close() {

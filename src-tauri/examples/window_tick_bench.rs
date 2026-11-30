@@ -53,6 +53,7 @@ async fn main() -> anyhow::Result<()> {
             mode: ReadMode::Ui,
             history_kind: moonlens_lib::pipeline::history_kind::LENS,
             app: None,
+            follows: false,
             emit: &emit,
             geometry_now: &geometry_now,
         };

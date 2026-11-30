@@ -175,6 +175,7 @@ impl Run {
             mode: self.mode,
             history_kind: "lens",
             app: self.app,
+            follows: false,
             emit: &emit,
             geometry_now: &geometry_now,
         };
@@ -200,6 +201,7 @@ impl Run {
             mode: self.mode,
             history_kind: "lens",
             app: self.app,
+            follows: false,
             emit: &emit,
             geometry_now: &geometry_now,
         };

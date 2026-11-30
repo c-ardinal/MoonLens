@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CHROME_EVENT, listenChrome } from './auto-hide';
+import { autoHideSwitch, CHROME_EVENT, listenChrome } from './auto-hide';
 
 describe('listenChrome', () => {
   it('passes the shown state of this window on', async () => {
@@ -15,5 +15,18 @@ describe('listenChrome', () => {
     handlers[CHROME_EVENT]({ payload: false });
     handlers[CHROME_EVENT]({ payload: true });
     expect(seen).toEqual([false, true]);
+  });
+});
+
+describe('autoHideSwitch', () => {
+  it('follows the saved setting and shows the shortcut', () => {
+    const on = autoHideSwitch({
+      appearance: { auto_hide_title_bar: true },
+      hotkeys: { toggle_auto_hide_title_bar: 'CommandOrControl+Shift+F' }
+    });
+    expect(on.on).toBe(true);
+    expect(on.key).toMatch(/F$/);
+    expect(autoHideSwitch({ appearance: { auto_hide_title_bar: false }, hotkeys: {} })).toEqual({ on: false, key: '' });
+    expect(autoHideSwitch(null)).toEqual({ on: false, key: '' });
   });
 });

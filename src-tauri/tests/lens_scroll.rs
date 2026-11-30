@@ -248,6 +248,7 @@ impl Run {
             target_language: "ja",
             mode: Default::default(),
             app: None,
+            follows: false,
             history_kind: "lens",
             emit: &emit,
             geometry_now: &geometry_now,

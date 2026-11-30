@@ -35,6 +35,8 @@
     setLensTextDock,
     setLensView,
     setWindowPin,
+    toggleAutoHideTitleBar,
+    onSettingsChanged,
     windowAttachment,
     setStream,
     setStreamPaint,
@@ -84,7 +86,7 @@
   import { fontWeight } from '$lib/window-text';
   import { windowText } from '$lib/window-text.svelte';
   import { displayAccelerator } from '$lib/hotkey';
-  import { listenChrome } from '$lib/auto-hide';
+  import { autoHideSwitch, listenChrome } from '$lib/auto-hide';
   import { unspoken, type Spoken } from '$lib/speech';
   import { Speaker } from '$lib/speech.svelte';
 
@@ -525,6 +527,13 @@
    * body takes the mouse for them too. */
   let operate = $state(false);
   let operateKey = $state('');
+  /** タイトルバー自動非表示（全ウィンドウ共通の設定）の切替ボタン。 */
+  let autoHide = $state(autoHideSwitch(null));
+  function toggleAutoHide() {
+    toggleAutoHideTitleBar()
+      .then((on) => (autoHide = { ...autoHide, on }))
+      .catch((e) => (lastError = errorText(e)));
+  }
   $effect(() => {
     setLensInteractive(id, operate || textInside || menuOpen || attachOpen, menuOpen || attachOpen).catch(() => {});
   });
@@ -642,10 +651,15 @@
   /** Last window position / size, to ignore move events that move nothing. */
   let lastPos = '';
   let lastSize = '';
-  function moved(key: string, prev: string): boolean {
+  function moved(key: string, prev: string, along = false): boolean {
     if (key === prev) return false;
     geometry++;
     fitInterrupted();
+    // Pinned on another application's window: the window moves only along
+    // with it, the content moves too and the boxes still line up. The reader
+    // compares the picture after the move. (An attached window can also be
+    // dragged on its own: its boxes are hidden as for any other move.)
+    if (along) return true;
     // Boxes no longer line up: hide them until the range is read again.
     hidden = new Set(blocks.map((_, i) => i));
     // Have the reader look now: it waits for the lens to hold still, and
@@ -701,6 +715,7 @@
         operateKey = k ? displayAccelerator(k) : '';
         const p = s?.hotkeys?.toggle_window_pause;
         pauseKey = p ? displayAccelerator(p) : '';
+        autoHide = autoHideSwitch(s);
       })
       .catch(() => {})
       // Also when the view could not be read: the window then runs in
@@ -747,6 +762,7 @@
       // Operate-mode hotkey (all windows at once).
       unlisteners.push(await win.listen<boolean>('moonlens://lens-operate', (e) => setOperate(e.payload)));
       unlisteners.push(await listenChrome(win, (shown) => (chromeShown = shown)));
+      unlisteners.push(await onSettingsChanged((s) => (autoHide = autoHideSwitch(s))));
       unlisteners.push(
         await win.listen<[number, number] | null>('moonlens://lens-pointer', (e) => pointerAt(e.payload))
       );
@@ -775,7 +791,7 @@
       unlisteners.push(
         await win.onMoved(({ payload: p }) => {
           const key = `${p.x},${p.y}`;
-          if (moved(key, lastPos)) lastPos = key;
+          if (moved(key, lastPos, attachment.pinned && !!attachment.target)) lastPos = key;
         })
       );
       unlisteners.push(
@@ -854,6 +870,9 @@
     {operate}
     {operateKey}
     onoperate={() => setOperate(!operate)}
+    autoHide={autoHide.on}
+    autoHideKey={autoHide.key}
+    onautohide={toggleAutoHide}
     attachedTo={attached.target ? targetName(attached.target) : ''}
     {attachOpen}
     onattach={() => (attachOpen = !attachOpen)}

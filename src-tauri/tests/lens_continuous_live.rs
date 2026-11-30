@@ -81,6 +81,7 @@ impl Run {
             mode: ReadMode::default(),
             history_kind: "lens",
             app: None,
+            follows: false,
             emit: &emit,
             geometry_now: &geometry_now,
         };
@@ -147,6 +148,7 @@ impl Run {
             mode: ReadMode::default(),
             history_kind: "lens",
             app: None,
+            follows: false,
             emit: &emit,
             geometry_now: &geometry_now,
         };

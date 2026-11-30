@@ -149,6 +149,7 @@ async fn read(fail: bool) -> (Result<Tick, String>, Vec<RgbaImage>) {
         mode: ReadMode::default(),
         history_kind: "lens",
         app: None,
+        follows: false,
         emit: &emit,
         geometry_now: &geometry_now,
     };
