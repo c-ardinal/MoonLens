@@ -79,6 +79,20 @@ export class SourceLinker {
     return this.queue;
   }
 
+  /**
+   * 連動の記録を破棄（音源は現状維持）。位置固定への切替時：以後の吸着は
+   * その時点の音源を吸着前の音源として記録。戻り値：破棄の完了。
+   */
+  forget(): Promise<void> {
+    this.latest = null;
+    this.queue = this.queue
+      .then(() => {
+        this.link = null;
+      })
+      .catch(() => {});
+    return this.queue;
+  }
+
   private stale(target: AttachTarget | null) {
     return (this.latest?.id ?? null) !== (target?.id ?? null);
   }
