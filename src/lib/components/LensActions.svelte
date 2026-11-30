@@ -1,7 +1,8 @@
 <script lang="ts">
-  import { t } from '$lib/i18n';
+  import { t, textEm } from '$lib/i18n';
   import type { Snippet } from 'svelte';
-  import { AppWindow, Captions, ClipboardCopy, Languages, Radio, RefreshCw, ScanText, TextSelect } from 'lucide-svelte';
+  import { AppWindow, Captions, ClipboardCopy, Languages, Layers, Radio, RefreshCw, ScanText, TextSelect } from 'lucide-svelte';
+  import { DISPLAY_MODES, type DisplayMode } from '$lib/lens-display';
   import WindowTitleBar from './WindowTitleBar.svelte';
   import {
     addItem,
@@ -20,7 +21,7 @@
   /**
    * ウィンドウ翻訳のタイトルバー（共通部品 WindowTitleBar の項目定義）。
    * 左側：ウィンドウ追加・字幕領域へ整形 | 再取得・コピー・内容説明。
-   * 右側：連続翻訳・読取方式・翻訳先 | 原文・テキスト表示・読上 | 操作透過・吸着・ピン留め | 縦メニュー | 最大化・閉じる。
+   * 右側：連続翻訳・読取方式・翻訳先 | 原文・表示形式・テキスト表示・読上 | 操作透過・吸着・ピン留め | 縦メニュー | 最大化・閉じる。
    * 保持順位：連続翻訳・操作透過・吸着を最優先。
    */
   let {
@@ -29,6 +30,7 @@
     showText,
     targetLanguage,
     readMode = 'subtitle',
+    display = 'overlay',
     speak = false,
     hasText = true,
     busy = false,
@@ -49,6 +51,7 @@
     onoriginal,
     onlanguage,
     onreadmode,
+    ondisplay,
     onspeak,
     oncopy,
     ontext,
@@ -67,6 +70,8 @@
     targetLanguage: string;
     /** 読取方式（字幕：逐次表示の完了後に前文脈付きで翻訳、UI：読取単位で翻訳し前文脈の継承なし）。 */
     readMode?: LensReadMode;
+    /** 訳文の表示形式（重畳・直下・吹出し・外部）。 */
+    display?: DisplayMode;
     /** 訳文の読上（OS の音声合成）。 */
     speak?: boolean;
     /** 翻訳対象の文字あり（原文切替・コピー・説明の可否）。 */
@@ -98,6 +103,7 @@
     onoriginal: () => void;
     onlanguage: (code: string) => void;
     onreadmode?: (mode: LensReadMode) => void;
+    ondisplay?: (mode: DisplayMode) => void;
     onspeak?: () => void;
     oncopy: () => void;
     ontext: () => void;
@@ -114,6 +120,8 @@
     /** タイトルバーの非表示（自動非表示モード）。 */
     concealed?: boolean;
   } = $props();
+
+  const displayOptions = $derived(DISPLAY_MODES.map((m) => ({ value: m.value, label: t(m.label) })));
 
   const items = $derived<BarItem[]>([
     addItem(t('lens-actions:add_window_same_size_placed_alongside'), onadd),
@@ -211,6 +219,19 @@
     },
     languageItem('language', t('common:target_language'), targetLanguage, onlanguage, { side: 1, group: 2, keep: 6 }),
     originalItem(showOriginal, onoriginal, { side: 1, group: 3, keep: 8 }, !hasText),
+    {
+      kind: 'select',
+      key: 'display',
+      side: 1,
+      group: 3,
+      keep: 3.5,
+      icon: Layers,
+      label: t('lens-display:display_mode'),
+      value: display,
+      options: displayOptions,
+      widthEm: textEm(displayOptions.find((o) => o.value === display)?.label ?? ''),
+      onchange: (v) => ondisplay?.(v as DisplayMode)
+    },
     {
       kind: 'button',
       key: 'text',

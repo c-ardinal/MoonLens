@@ -5,6 +5,7 @@
 import type { AttachDock } from './attach';
 import { t } from './i18n';
 import type { TextPlacement } from './lens-text';
+import { parseDisplay, type DisplayMode } from './lens-display';
 
 /** アプリの識別（再起動後も不変、`app_identity.rs`）。 */
 export interface AppIdentity {
@@ -82,6 +83,8 @@ export interface LensView {
   placement: TextPlacement;
   /** 訳文の読上。 */
   speak: boolean;
+  /** 訳文の表示形式。 */
+  display: DisplayMode;
 }
 
 const PLACEMENTS: readonly TextPlacement[] = ['inside', 'top', 'bottom', 'left', 'right', 'free'];
@@ -96,6 +99,7 @@ export function parseView(raw: unknown, fallback: LensView): LensView {
     placement: PLACEMENTS.includes(v.placement as TextPlacement)
       ? (v.placement as TextPlacement)
       : fallback.placement,
-    speak: flag(v.speak, fallback.speak)
+    speak: flag(v.speak, fallback.speak),
+    display: parseDisplay(v.display, fallback.display)
   };
 }

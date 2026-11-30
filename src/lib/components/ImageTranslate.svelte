@@ -28,6 +28,7 @@
   import {
     LANGUAGES,
     applyStreaming,
+    rgb,
     blockCssRect,
     blockPaint,
     groupFontCaps,
@@ -45,6 +46,8 @@
   import { extractText } from '$lib/result';
   import { copyText } from '$lib/toast.svelte';
   import { containSize } from '$lib/image-translate';
+  import AsideText, { type AsideItem } from './AsideText.svelte';
+  import { FILE_DISPLAY_MODES, marginWidth, parseDisplay, type DisplayMode } from '$lib/lens-display';
 
   /**
    * 翻訳対象の画像。`id` の変化で翻訳を開始（同一画像の再指定を含む）。
@@ -76,13 +79,40 @@
   } = $props();
 
   const TARGET_KEY = 'moonlens.image.target';
+  const DISPLAY_KEY = 'moonlens.image.display';
+
+  /** 訳文の表示形式（`lens-display.ts`）。前回選択を保持。 */
+  let display = $state<DisplayMode>(loadDisplay());
+  function loadDisplay(): DisplayMode {
+    try {
+      const v = parseDisplay(localStorage.getItem(DISPLAY_KEY));
+      return v === 'outside' ? 'overlay' : v;
+    } catch {
+      return 'overlay';
+    }
+  }
+  function setDisplay(v: string) {
+    display = parseDisplay(v);
+    try {
+      localStorage.setItem(DISPLAY_KEY, display);
+    } catch {
+      /* storage unavailable */
+    }
+  }
+  /** 直下表示：画像の右側の余白欄（配置不可の段落の退避先）。 */
+  const MARGIN_GAP = 8;
+  /** 訳文帯の下端（余白欄の帯が画像の下端を超過する場合、枠内で縦スクロール）。 */
+  let asideBottom = $state(0);
 
   let imgEl = $state<HTMLImageElement | null>(null);
   /** 画像枠の内寸（CSS px）と画像の原寸。表示寸法は枠へ収まる最大の等比。 */
   let room = $state({ w: 0, h: 0, zoom: 1 });
   let natural = $state({ w: 0, h: 0 });
   // 拡大の上限：表示上の原寸（本文画面の拡縮を相殺）
-  const shown = $derived(containSize(natural, room, 1 / room.zoom));
+  const margin = $derived(display === 'below' ? marginWidth(room.w) : 0);
+  const shown = $derived(
+    containSize(natural, { ...room, w: Math.max(0, room.w - (margin ? margin + MARGIN_GAP : 0)) }, 1 / room.zoom)
+  );
   let imageUrl = $state<string | null>(null);
   let imageName = $state('');
   let imageBytes: Uint8Array | null = null;
@@ -141,6 +171,35 @@
   const crop = $derived(
     result?.image_size ? { x: 0, y: 0, w: result.image_size[0], h: result.image_size[1] } : null
   );
+
+  /** 直下・吹出し：訳文の段落と非遮蔽の対象（認識済の全原文）。 */
+  const asideItems = $derived<AsideItem[]>(
+    crop
+      ? blocks.flatMap((b, i) =>
+          b.bbox[2] > 0 && !b.same_language && b.translation?.trim()
+            ? [
+                {
+                  key: blockKey(b, i),
+                  rect: blockCssRect(b, crop, scale),
+                  text: b.translation,
+                  lineHeight: b.line_height / scale,
+                  color: b.colors ? rgb(b.colors.foreground, '#111') : null,
+                  background: b.colors ? rgb(b.colors.background, '#fff') : null
+                }
+              ]
+            : []
+        )
+      : []
+  );
+  const obstacles = $derived(
+    crop ? blocks.filter((b) => b.bbox[2] > 0 && b.bbox[3] > 0).map((b) => blockCssRect(b, crop, scale)) : []
+  );
+  let pointer = $state<{ x: number; y: number } | null>(null);
+  function trackPointer(e: PointerEvent) {
+    const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    const zoom = r.width > 0 && shown.w > 0 ? r.width / shown.w : 1;
+    pointer = { x: (e.clientX - r.left) / zoom, y: (e.clientY - r.top) / zoom };
+  }
 
   function loadTarget(settingsTarget: string | undefined) {
     let saved: string | null = null;
@@ -302,6 +361,19 @@
           {/each}
         </select>
       </label>
+      <label class="flex items-center gap-1.5 text-sm text-ink-muted">
+        {t('lens-display:display_mode')}
+        <select
+          class="rounded-ml-sm border border-border bg-surface px-2 py-1.5 text-sm text-ink"
+          value={display}
+          onchange={(e) => setDisplay((e.currentTarget as HTMLSelectElement).value)}
+          aria-label={t('lens-display:display_mode')}
+        >
+          {#each FILE_DISPLAY_MODES as m (m.value)}
+            <option value={m.value}>{t(m.label)}</option>
+          {/each}
+        </select>
+      </label>
       <button
         class="inline-flex items-center gap-1.5 rounded-ml-sm border border-border bg-surface px-3 py-1.5 text-sm transition hover:border-accent/60 disabled:opacity-50"
         onclick={() => (showOriginal = !showOriginal)}
@@ -344,9 +416,22 @@
       class="relative overflow-hidden rounded-ml border bg-surface-muted p-2 {dragging ? 'border-accent' : 'border-border'}"
       aria-label={t('common:image')}
     >
-      <div class="room" use:trackRoom>
+      <div class="room" class:aside={margin > 0} use:trackRoom>
         <!-- 画像と訳文の重畳：原文準拠の表示（ドット絵外観の走査線・書体・拡大補間の対象外） -->
-        <div class="shot" style="width: {shown.w}px; height: {shown.h}px" use:scanlineHole data-grid-exempt data-overflow-exempt>
+        <div
+          class="stage"
+          style="width: {shown.w + (margin ? margin + MARGIN_GAP : 0)}px; height: {Math.max(shown.h, margin ? asideBottom : 0)}px"
+        >
+        <div
+          class="shot"
+          style="width: {shown.w}px; height: {shown.h}px"
+          use:scanlineHole
+          data-grid-exempt
+          data-overflow-exempt
+          role="presentation"
+          onpointermove={display === 'balloon' ? trackPointer : undefined}
+          onpointerleave={() => (pointer = null)}
+        >
           <img
             bind:this={imgEl}
             src={imageUrl}
@@ -355,7 +440,19 @@
             onload={measure}
             draggable="false"
           />
-          {#if crop && !showOriginal && shown.w > 0}
+          {#if crop && !showOriginal && shown.w > 0 && (display === 'below' || display === 'balloon')}
+            <AsideText
+              mode={display}
+              items={asideItems}
+              {obstacles}
+              area={{ width: shown.w, height: shown.h }}
+              {pointer}
+              margin={margin ? { left: shown.w + MARGIN_GAP, width: margin } : null}
+              zoom={room.zoom}
+              selectable
+              onextent={(b) => (asideBottom = b)}
+            />
+          {:else if crop && !showOriginal && shown.w > 0}
             {#each blocks as b, i (i)}
               {#if b.bbox[2] > 0 && !b.same_language}
                 {@const r = blockCssRect(b, crop, scale)}
@@ -396,6 +493,7 @@
               {/if}
             {/each}
           {/if}
+        </div>
         </div>
       </div>
       {#if busy}
@@ -464,10 +562,19 @@
   }
   .room {
     display: grid;
-    place-items: center;
+    place-items: safe center;
     width: 100%;
     height: 100%;
     overflow: hidden;
+  }
+  /* 直下表示：余白欄の帯が画像の下端を超過する場合のみ縦スクロール（溝は常時確保、幅の再計算の往復を回避） */
+  .room.aside {
+    overflow: hidden auto;
+    scrollbar-gutter: stable;
+  }
+  .stage {
+    position: relative;
+    flex-shrink: 0;
   }
   .shot {
     position: relative;
