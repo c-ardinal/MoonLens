@@ -154,6 +154,13 @@ export class SheetBatch<R> {
     return null;
   }
 
+  /** 失敗の記録（現在の訳文言語の要求のみ、切替前の言語の結果は対象外）。 */
+  #settle(req: Request<R>, ok: boolean) {
+    if (req.target !== this.#target) return;
+    if (ok) this.#failures.delete(req.index);
+    else this.#failures.add(req.index);
+  }
+
   #kick() {
     if (this.running) return;
     this.running = true;
@@ -171,12 +178,11 @@ export class SheetBatch<R> {
           const r = await this.#deps.translate(req.index, req.target, req.run, req.bytes);
           if (generation !== this.#generation) return;
           // 未翻訳のブロックが残る結果（途中の失敗）は失敗扱い（表示は部分結果、再開時に再試行）
-          if (this.#deps.done(req.index, req.target)) this.#failures.delete(req.index);
-          else this.#failures.add(req.index);
+          this.#settle(req, this.#deps.done(req.index, req.target));
           req.waiters.forEach((w) => w.ok(r));
         } catch (e) {
           if (generation !== this.#generation) return;
-          this.#failures.add(req.index);
+          this.#settle(req, false);
           req.waiters.forEach((w) => w.fail(e));
         } finally {
           if (this.#current === req) this.#current = null;

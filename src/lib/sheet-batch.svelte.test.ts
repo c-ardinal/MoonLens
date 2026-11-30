@@ -155,4 +155,17 @@ describe('SheetBatch', () => {
     expect(batch.failed).toBe(2);
     expect(batch.running).toBe(false);
   });
+
+  it('does not let a failure in the previous language skip the item in the new one', async () => {
+    const { batch, calls, hold, held } = fake(3, [1]);
+    hold.add(1);
+    await batch.request(0, 'ja', 1);
+    await settle();
+    expect(calls.at(-1)).toBe('1:ja:0');
+    batch.use('en');
+    hold.delete(1);
+    held.get(1)!();
+    await settle();
+    expect(calls.filter((c) => c.endsWith(':en:0')).sort()).toEqual(['0:en:0', '1:en:0', '2:en:0']);
+  });
 });
