@@ -209,7 +209,6 @@ pub fn build() -> Result<()> {
         .setup(|app| {
             let handle = app.handle().clone();
             crate::notices::attach(&handle);
-            crate::window_alpha::keep(&handle, "main");
             crate::i18n::apply(&SettingsStore::peek_ui_language(&handle));
             let settings = Arc::new(SettingsStore::load_or_default(&handle)?);
             crate::apply_log_level(settings.snapshot().privacy.log_level);

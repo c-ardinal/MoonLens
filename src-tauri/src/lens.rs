@@ -901,7 +901,6 @@ fn open(
         .focused(!quiet)
         .build()
         .context("create lens window")?;
-    crate::window_alpha::keep(app, &label);
     let placed = match spot {
         Spot::Region(rect) => place(&win, rect),
         Spot::Beside(b) => match app.get_webview_window(b) {
@@ -1198,10 +1197,6 @@ async fn run_passthrough(app: AppHandle, registry: LensRegistryHandle, id: Strin
         // capture (Linux) can reset it.
         if applied != Some(take) || resend {
             if win.set_ignore_cursor_events(!take).is_ok() {
-                // The style change may drop the transparency.
-                if applied != Some(take) {
-                    crate::window_alpha::refresh(&win);
-                }
                 applied = Some(take);
             }
             since_apply = 0;
