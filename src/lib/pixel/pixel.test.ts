@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { slantPolygon } from './slant';
 import { ROTORS, SELECTED_ANGLE, SIDE_WIDTH, dialGeometry, hitTest, labelPlacement, moonPart, moonRadius, rotorSize } from './dial';
-import { homeDot, titleOffsets } from './home';
+import { homeDot, homeRegions, titleOffsets } from './home';
 import { inkBounds, slabCenterOrigin } from './pix';
 
 const points = (poly: string) =>
@@ -180,5 +180,23 @@ describe('titleOffsets', () => {
   });
   it('退場側なし（同一項目への復帰）は入場側のみ', () => {
     expect(titleOffsets(1, 1)).toEqual({ enter: 0, leave: null });
+  });
+});
+
+describe('homeRegions', () => {
+  it('見出し帯の操作領域は魔法陣の項目・番号表示と非重複', () => {
+    for (const [w, h] of [
+      [560, 318],
+      [640, 368],
+      [960, 540]
+    ]) {
+      const b = homeRegions(w, h).title;
+      expect(b.x + b.w).toBeLessThanOrEqual(w - 44);
+      for (let s = 0; s < 4; s++)
+        for (const n of dialGeometry(w, h, 4, s).nodes) {
+          const inside = n.x >= b.x - 16 && n.x < b.x + b.w + 16 && n.y >= b.y - 16 && n.y < b.y + b.h + 16;
+          expect(inside).toBe(false);
+        }
+    }
   });
 });

@@ -1,0 +1,1 @@
+- Home: clicking the large feature name at the top right now starts the selected feature, the same as "Enter to start".

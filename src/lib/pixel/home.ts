@@ -80,7 +80,7 @@ export function titleOffsets(slide: number, dir: 1 | -1, leaveFrom?: number): { 
   return { enter, leave: Math.round((out + (leaveFrom - out) * rest) * dir) * dir };
 }
 
-export type HomeRegion = 'go' | 'engines' | 'recent';
+export type HomeRegion = 'title' | 'go' | 'engines' | 'recent';
 export type Rect = { x: number; y: number; w: number; h: number };
 
 /** 情報欄のウィンドウと右端の余白（見出し帯のみ右端まで延長する演出）。 */
@@ -100,7 +100,10 @@ function column(h: number) {
 export function homeRegions(w: number, h: number): Record<HomeRegion, Rect> {
   const mx = w - 640 - RIGHT_MARGIN;
   const c = column(h);
+  const dx = w - 640;
   return {
+    // 見出し帯（番号表示の手前まで）：「▶ Enterで開始」と同一処理
+    title: { x: dx + 312, y: c.top, w: w - NUMBER_ROOM - (dx + 312), h: 62 },
     go: { x: mx + 480, y: c.desc + 43, w: 146, h: 22 },
     engines: { x: mx + COL_X, y: c.engines, w: COL_W, h: 94 },
     recent: { x: mx + COL_X, y: h - (h >= HINT_MIN_H ? 52 : 26), w: COL_W, h: 20 }
@@ -135,6 +138,7 @@ export function drawHome(p: Pix, v: HomeView) {
   // 切替前の機能名は同方向へ退場。横移動なし：右端の番号表示（分数）との干渉を回避。
   const dir = v.turn !== undefined && v.selected < v.turn ? -1 : 1;
   const off = titleOffsets(v.slide ?? 1, dir, v.leave?.from);
+  // ホバー時の表示変化なし（カーソルのみ指形、HomeCanvas 側）
   p.slab(dx + 300, c.top + 8, 360, 62, K, 9);
   p.slab(dx + 312, c.top, 340, 62, K, 5);
   // 機能名：番号表示（右端）の手前へ収まる寸法へ縮小（最大 44px）
