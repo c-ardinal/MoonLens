@@ -186,7 +186,7 @@ PLaMoのライセンス文（[PLaMo Community License](https://plamo.preferredai
 
 MoonLens本体は [MIT License](LICENSE)。
 
-同梱ライブラリ（Rust crate、npmパッケージ、llama.cpp）のライセンス全文は、リリース単位で
+同梱ライブラリ・モデル（Rust crate、npmパッケージ、llama.cpp、whisper.cpp、音声区間判定の Silero VAD）のライセンス全文は、リリース単位で
 `THIRD_PARTY_LICENSES.html` として配布物に同梱しています。
 同梱書体 DotGothic16 は SIL Open Font License 1.1（全文：`static/fonts/DotGothic16-OFL.txt`）。
 

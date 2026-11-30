@@ -30,6 +30,7 @@ int mlw_full(
         int audio_ctx,           // 0 = full 30 s window
         const char * prompt,     // nullptr = none
         float no_speech_thold,
+        const char * vad_model_path, // nullptr = no voice activity detection
         void * abort_flag) {     // Rust AtomicBool (same layout as std::atomic<bool>)
     whisper_full_params p = whisper_full_default_params(
         beam_size > 1 ? WHISPER_SAMPLING_BEAM_SEARCH : WHISPER_SAMPLING_GREEDY);
@@ -54,6 +55,18 @@ int mlw_full(
     p.audio_ctx        = audio_ctx;
     p.initial_prompt   = prompt;
     p.no_speech_thold  = no_speech_thold;
+    // Voice activity detection: only the stretches with a voice are
+    // decoded, so music and sound effects alone give no text (Whisper
+    // otherwise "hears" stock phrases in them). The padding keeps the
+    // first and last syllables of a phrase: without it, a word right
+    // after a short pause was cut off (MoonLens measurement, speech over
+    // background music).
+    if (vad_model_path != nullptr) {
+        p.vad            = true;
+        p.vad_model_path = vad_model_path;
+        p.vad_params.speech_pad_ms           = 200;
+        p.vad_params.min_silence_duration_ms = 500;
+    }
     p.abort_callback   = mlw_abort;
     p.abort_callback_user_data = abort_flag;
     return whisper_full(ctx, p, samples, n_samples);

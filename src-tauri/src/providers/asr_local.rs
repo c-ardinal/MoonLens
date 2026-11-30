@@ -29,6 +29,9 @@ pub struct DecodeParams {
     /// Segments whose no-speech probability exceeds this are dropped
     /// (whisper.cpp also requires a low average log-probability).
     pub no_speech_thold: f32,
+    /// Decode only the stretches with a voice ([`vad_model`]): music
+    /// and sound effects alone give no text.
+    pub vad: bool,
 }
 
 impl DecodeParams {
@@ -48,6 +51,7 @@ impl DecodeParams {
                 .and_then(|v| v.as_f64())
                 .map(|v| v.clamp(0.0, 1.0) as f32)
                 .unwrap_or(0.6),
+            vad: cfg.get("vad").and_then(|v| v.as_bool()) != Some(false),
         }
     }
 }
@@ -142,8 +146,20 @@ impl Provider for LocalWhisperProvider {
             let params = self.params;
             let samples = pcm16_bytes_to_f32(&audio_pcm16_mono_16k);
             let language = language_request(language_hint.as_deref(), &language_candidates);
+            let vad = params
+                .vad
+                .then(|| self.path.parent().and_then(vad_model))
+                .flatten();
             let (segments, language) = tokio::task::spawn_blocking(move || {
-                engine::transcribe(&path, params, &samples, language.as_deref(), None, &cancel)
+                engine::transcribe(
+                    &path,
+                    params,
+                    &samples,
+                    language.as_deref(),
+                    None,
+                    vad.as_deref(),
+                    &cancel,
+                )
             })
             .await
             .map_err(|e| ProviderError::Other(e.to_string()))??;
@@ -182,6 +198,51 @@ pub fn language_request(hint: Option<&str>, candidates: &[String]) -> Option<Str
     (!codes.is_empty()).then(|| format!("auto:{}", codes.join(",")))
 }
 
+/// Silero VAD in the ggml format of whisper.cpp (MIT, see
+/// `vendor/silero-vad`): small enough to ship inside the app.
+#[cfg(feature = "local-asr")]
+const VAD_MODEL: &[u8] = include_bytes!("../../vendor/silero-vad/ggml-silero-v6.2.0.bin");
+const VAD_FILE: &str = "ggml-silero-v6.2.0.bin";
+
+/// The voice activity model, written into `dir` (next to the Whisper
+/// models) the first time: whisper.cpp reads it from a file. `None`
+/// when it cannot be written; recognition then runs without it.
+pub fn vad_model(dir: &Path) -> Option<PathBuf> {
+    #[cfg(feature = "local-asr")]
+    {
+        // Checked once per run of the app: chunks of live subtitles
+        // arrive every few seconds.
+        static CHECKED: parking_lot::Mutex<Option<PathBuf>> = parking_lot::Mutex::new(None);
+        let path = dir.join(VAD_FILE);
+        let mut checked = CHECKED.lock();
+        if checked.as_ref() == Some(&path) && path.exists() {
+            return Some(path);
+        }
+        let current = std::fs::read(&path).is_ok_and(|b| b == VAD_MODEL);
+        if !current {
+            // Written aside and renamed: a reader never sees half a file.
+            let part = dir.join(format!("{VAD_FILE}.part"));
+            let written = std::fs::create_dir_all(dir)
+                .and_then(|_| std::fs::write(&part, VAD_MODEL))
+                .and_then(|_| std::fs::rename(&part, &path));
+            if let Err(e) = written {
+                tracing::warn!(
+                    "whisper: voice activity model not written to {}: {e}",
+                    dir.display()
+                );
+                return None;
+            }
+        }
+        *checked = Some(path.clone());
+        Some(path)
+    }
+    #[cfg(not(feature = "local-asr"))]
+    {
+        let _ = (dir, VAD_FILE);
+        None
+    }
+}
+
 /// Recognize `samples` (16 kHz mono) on the calling thread, with an
 /// optional vocabulary prompt: text Whisper sees as what was said just
 /// before, which biases it towards the spellings in it. Live subtitles
@@ -200,6 +261,7 @@ pub fn transcribe_with_prompt(
         samples,
         language,
         prompt,
+        None,
         &AtomicBool::new(false),
     )
     .map(|(segments, _)| segments)
@@ -266,6 +328,7 @@ mod engine {
             audio_ctx: c_int,
             prompt: *const c_char,
             no_speech_thold: f32,
+            vad_model_path: *const c_char,
             abort_flag: *mut c_void,
         ) -> c_int;
         fn whisper_free(ctx: *mut WhisperContext);
@@ -373,6 +436,7 @@ mod engine {
         samples: &[f32],
         language: Option<&str>,
         prompt: Option<&str>,
+        vad: Option<&Path>,
         cancel: &AtomicBool,
     ) -> Result<(Vec<TranscriptSegment>, Option<String>), ProviderError> {
         if samples.is_empty() {
@@ -395,6 +459,12 @@ mod engine {
             .filter(|p| !p.trim().is_empty())
             .map(|p| CString::new(p).map_err(|e| ProviderError::Other(e.to_string())))
             .transpose()?;
+        let vad_c = vad
+            .map(|p| {
+                CString::new(p.to_string_lossy().as_bytes())
+                    .map_err(|e| ProviderError::Other(e.to_string()))
+            })
+            .transpose()?;
 
         // On the CPU, the decoding takes its turn there (crate::cpu).
         let _turn = (!loaded.on_gpu).then(crate::cpu::turn);
@@ -409,6 +479,7 @@ mod engine {
                 0,
                 prompt_c.as_ref().map_or(std::ptr::null(), |c| c.as_ptr()),
                 params.no_speech_thold,
+                vad_c.as_ref().map_or(std::ptr::null(), |c| c.as_ptr()),
                 cancel as *const AtomicBool as *mut c_void,
             )
         };
@@ -493,6 +564,23 @@ mod tests {
         assert_eq!(p.beam_size, 8);
         assert!(!p.use_gpu);
         assert_eq!(p.no_speech_thold, 1.0);
+        // Voice activity detection is on unless the config turns it off.
+        assert!(DecodeParams::from_config(&serde_json::json!({}), true).vad);
+        assert!(!DecodeParams::from_config(&serde_json::json!({"vad": false}), true).vad);
+    }
+
+    #[cfg(feature = "local-asr")]
+    #[test]
+    fn the_voice_activity_model_is_written_once_and_whole() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = vad_model(dir.path()).expect("written");
+        assert_eq!(std::fs::read(&path).unwrap(), VAD_MODEL);
+        assert!(!dir.path().join(format!("{VAD_FILE}.part")).exists());
+        // A damaged copy is replaced (a fresh directory, so not cached).
+        let other = tempfile::tempdir().unwrap();
+        std::fs::write(other.path().join(VAD_FILE), b"broken").unwrap();
+        let path = vad_model(other.path()).expect("rewritten");
+        assert_eq!(std::fs::read(&path).unwrap(), VAD_MODEL);
     }
 
     #[test]

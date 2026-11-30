@@ -7,6 +7,7 @@
 //     (config: src-tauri/about.toml; install with `cargo install cargo-about`)
 //   * llama.cpp / ggml          — vendored by llama-cpp-sys-2, its own
 //                                 LICENSE file is not a crate licence
+//   * whisper.cpp, Silero VAD   — vendored in src-tauri/vendor
 //   * npm runtime dependencies  — the non-dev packages in package-lock.json
 //                                 (bundled into the webview JS)
 //   * downloadable models       — not shipped, listed for reference
@@ -65,6 +66,16 @@ if (sys) {
   } else {
     console.error(`warning: ${lic} not found; llama.cpp licence omitted`);
   }
+}
+
+// --- whisper.cpp・Silero VAD（src-tauri/vendor へ同梱）-----------------
+for (const [name, file, id] of [
+  ['whisper.cpp (MIT)', 'whisper.cpp/LICENSE', 'whisper.cpp'],
+  ['Silero VAD (MIT)', 'silero-vad/LICENSE', 'Silero VAD v6.2.0 (ggml)'],
+]) {
+  const lic = join(tauriDir, 'vendor', file);
+  if (existsSync(lic)) extra.push({ name, text: readFileSync(lic, 'utf8'), crates: [id] });
+  else console.error(`warning: ${lic} not found; ${name} licence omitted`);
 }
 
 // --- npm runtime deps -------------------------------------------------
