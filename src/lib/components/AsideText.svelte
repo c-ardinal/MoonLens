@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import type { CssRect } from '$lib/lens-overlay';
   import {
     bandFont,
@@ -57,7 +58,7 @@
     selectable?: boolean;
     /** 描画先の CSS zoom（本文画面の拡縮）。文字サイズを実寸で確定。 */
     zoom?: number;
-    /** 配置不可（退避先なし）の段落数の変化。 */
+    /** 配置不可（退避先なし）の段落数・吹出しの高さ超過の変化。 */
     onunplaced?: (n: number) => void;
     /** 描画の下端（CSS px、親要素基準）。余白欄の帯が領域の下端を超過する場合の表示領域の確保用。 */
     onextent?: (bottom: number) => void;
@@ -111,7 +112,7 @@
 
   let lastUnplaced = -1;
   $effect(() => {
-    const n = spots?.unplaced ?? 0;
+    const n = (spots?.unplaced ?? 0) + (active && balloonOverflow ? 1 : 0);
     if (n === lastUnplaced) return;
     lastUnplaced = n;
     onunplaced?.(n);
@@ -145,10 +146,34 @@
   });
 
   /** 吹出し：ポインター位置の段落。 */
-  const active = $derived(
+  const hit = $derived(
     mode === 'balloon' && pointer ? items[hitIndex(items.map((it) => it.rect), pointer.x, pointer.y)] ?? null : null
   );
+  /**
+   * 表示中の吹出しの段落。段落外への移動後も一定時間、吹出し上では継続して維持
+   * （吹出しへのポインター移動・訳文の選択を可能化）。
+   */
+  let activeKey = $state<string | null>(null);
+  const BALLOON_KEEP_MS = 400;
+  let dropTimer: ReturnType<typeof setTimeout> | undefined;
+  $effect(() => {
+    const h = hit;
+    const p = pointer;
+    const at = untrack(() => balloonAt);
+    clearTimeout(dropTimer);
+    if (h) {
+      activeKey = h.key;
+      return;
+    }
+    if (!untrack(() => activeKey)) return;
+    if (p && at && hitIndex([at], p.x, p.y) === 0) return;
+    dropTimer = setTimeout(() => (activeKey = null), BALLOON_KEEP_MS);
+  });
+  $effect(() => () => clearTimeout(dropTimer));
+  const active = $derived(mode === 'balloon' && activeKey ? (items.find((it) => it.key === activeKey) ?? null) : null);
   let balloonSize = $state<Size>({ width: 0, height: 0 });
+  /** 吹出しの訳文が領域の高さを超過（超過分は吹出し内で縦スクロール、退避先へも表示）。 */
+  let balloonOverflow = $state(false);
   const balloonAt = $derived(
     active && balloonSize.width > 0 ? placeBalloon(active.rect, balloonSize, obstacles, area) : null
   );
@@ -156,6 +181,8 @@
     const write = () => {
       const s = { width: node.offsetWidth, height: node.offsetHeight };
       if (s.width !== balloonSize.width || s.height !== balloonSize.height) balloonSize = s;
+      const over = node.scrollHeight > node.clientHeight + 1;
+      if (over !== balloonOverflow) balloonOverflow = over;
     };
     const ro = new ResizeObserver(write);
     ro.observe(node);
@@ -214,7 +241,7 @@
     class="balloon"
     class:selectable
     class:measuring={!balloonAt}
-    style="left: {balloonAt?.left ?? 0}px; top: {balloonAt?.top ?? 0}px; max-width: {Math.min(420 / zoom, area.width)}px; font-size: {14 / zoom}px;
+    style="left: {balloonAt?.left ?? 0}px; top: {balloonAt?.top ?? 0}px; max-width: {Math.min(420 / zoom, area.width)}px; max-height: {area.height}px; font-size: {14 / zoom}px;
            font-family: {fontFamily}; font-weight: {weight ?? 'normal'}; opacity: {opacity};"
     use:measureBalloon
   >
@@ -243,6 +270,7 @@
     top: 0;
   }
   .balloon {
+    overflow-y: auto;
     padding: 8px 10px;
     border-radius: 6px;
     color: #f4f4f5;

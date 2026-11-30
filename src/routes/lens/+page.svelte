@@ -318,10 +318,10 @@
     if (mode === 'outside') showOutside();
   }
 
-  /** 直下表示で配置不可の段落あり：外部表示へ退避（表示形式の変更まで維持）。 */
+  /** 直下表示で配置不可の段落・吹出しの高さ超過あり：外部表示へ退避（表示形式の変更まで維持）。 */
   let retreated = false;
   function unplaced(n: number) {
-    if (n === 0 || retreated || display !== 'below') return;
+    if (n === 0 || retreated || (display !== 'below' && display !== 'balloon')) return;
     retreated = true;
     if (!showText || placement === 'inside') showOutside();
   }
