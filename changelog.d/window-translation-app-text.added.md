@@ -1,0 +1,1 @@
+- Window translation takes the text of other applications directly from Windows UI Automation where they report it, and recognizes only the rest of the window by OCR. Setting: "Read app text directly" (on by default).

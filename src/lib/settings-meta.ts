@@ -368,6 +368,12 @@ const ALL_SECTIONS: Section[] = [
         slider: true
       },
       {
+        kind: 'toggle',
+        path: 'performance.read_app_text',
+        label: 'settings:read_app_text',
+        help: 'settings:read_app_text_help'
+      },
+      {
         kind: 'number',
         path: 'performance.region_watcher_poll_ms',
         label: 'settings:check_interval',

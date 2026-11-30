@@ -261,6 +261,7 @@ impl Run {
                 w: W,
                 h: H,
             }),
+            known: Vec::new(),
         };
         self.tracker.tick(frame, false, &env).await
     }

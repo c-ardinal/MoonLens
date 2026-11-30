@@ -698,6 +698,8 @@
   "settings:polite_desu_masu": "Polite (desu / masu)",
   "settings:prevents_words_from_being_lost_at_chunk": "Prevents words from being lost at chunk boundaries.",
   "settings:qr_code_content": "QR code content",
+  "settings:read_app_text": "Read app text directly",
+  "settings:read_app_text_help": "Take the text of supported apps directly. Windows only.",
   "settings:real_time_correction": "Real-time correction",
   "settings:recording_device": "Recording device",
   "settings:recording_device_default": "OS default",

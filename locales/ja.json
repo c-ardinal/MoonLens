@@ -698,6 +698,8 @@
   "settings:polite_desu_masu": "敬体（です・ます）",
   "settings:prevents_words_from_being_lost_at_chunk": "分割境界での語の欠落防止用。",
   "settings:qr_code_content": "QR コード内容",
+  "settings:read_app_text": "アプリ文字の直接取得",
+  "settings:read_app_text_help": "対応アプリの表示文字を直接取得。Windows 専用。",
   "settings:real_time_correction": "リアルタイム補正",
   "settings:recording_device": "録音デバイス",
   "settings:recording_device_default": "OS の既定",

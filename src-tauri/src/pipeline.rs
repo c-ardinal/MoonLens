@@ -622,6 +622,57 @@ impl Pipeline {
         Ok((bundle, lines))
     }
 
+    /// [`Self::analyze_capture_lines`] of a capture where part of the
+    /// text is known without OCR (`known`, capture pixels: text the
+    /// applications under the window report, see [`crate::screen_text`]).
+    /// OCR reads only the rest: the known lines are painted over first,
+    /// and what it still finds on them is dropped. Without known lines
+    /// it is [`Self::analyze_capture_lines`].
+    pub async fn analyze_capture_known(
+        &self,
+        image_png: Vec<u8>,
+        visible: Option<Visible>,
+        known: &[OcrLine],
+    ) -> Result<(CaptureFlowResult, Vec<OcrLine>), ProviderError> {
+        if known.is_empty() {
+            return self.analyze_capture_lines(image_png, visible).await;
+        }
+        let img =
+            image::load_from_memory(&image_png).map_err(|e| ProviderError::Other(e.to_string()))?;
+        // A code in the window is the reading, as without known text.
+        if let Some(bundle) = self.decode_qr(&img, visible).await? {
+            return Ok((bundle, vec![]));
+        }
+        let masked = crate::capture::png_bytes(&crate::screen_text::mask(&img, known))
+            .map_err(|e| ProviderError::Other(e.to_string()))?;
+        let mut ocr = match self.read_lines(masked).await {
+            Ok(lines) => crate::screen_text::outside(lines, known),
+            // The known text stands without OCR.
+            Err(e) => {
+                tracing::warn!("OCR beside known text failed: {e}");
+                Vec::new()
+            }
+        };
+        // OCR corrections apply to OCR lines only: known text is exact.
+        let rgba = img.to_rgba8();
+        ocr_cleanup::drop_uncertain_on_picture(&rgba, &mut ocr);
+        for line in &mut ocr {
+            ocr_cleanup::restore_word_gaps(&rgba, line);
+        }
+        tracing::info!(
+            "known text: {} lines, {} more by OCR",
+            known.len(),
+            ocr.len()
+        );
+        let lines = crate::screen_text::merge(known, ocr);
+        let shown = match visible {
+            Some(v) => v.keep_lines(lines.clone()),
+            None => lines.clone(),
+        };
+        let bundle = self.blocks_of_with(&img, &shown, visible, false, false);
+        Ok((bundle, lines))
+    }
+
     /// The QR code in `img`, as the bundle of a capture that shows one
     /// (see [`Self::analyze_capture_in`]). For a caller that reads a
     /// capture in parts.

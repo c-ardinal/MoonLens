@@ -1,0 +1,352 @@
+//! Text of other applications read through the OS accessibility
+//! interface instead of off the screen picture.
+//!
+//! A [`ScreenText`] source returns the text lines an area of the screen
+//! shows, in screen pixels, as the applications under it report them
+//! (Windows: UI Automation, [`uia`]). [`known_lines`] turns them into
+//! OCR-like lines of a capture of that area, so the layout of a reading
+//! (`layout::group_lines`) and the display stay as they are. The rest of
+//! the capture, where no application reported text (pictures, games,
+//! applications without accessibility), is read by OCR as before, with
+//! the known lines painted over ([`mask`]) so OCR does not read them
+//! again.
+//!
+//! Lines are checked against the capture: a line with nothing drawn
+//! where its application says it is (hidden, covered, out of date) is
+//! dropped, and boxes are fitted to what is drawn, so the font size of
+//! a translation comes out as with OCR.
+
+use std::sync::Arc;
+
+use image::{DynamicImage, Rgba, RgbaImage};
+
+use crate::capture::rect::GlobalRect;
+use crate::providers::OcrLine;
+
+#[cfg(windows)]
+mod uia;
+
+/// One piece of text an application reports, in screen pixels.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ScreenLine {
+    pub text: String,
+    /// `[x, y, w, h]`, physical screen pixels.
+    pub rect: [i32; 4],
+    pub kind: LineKind,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LineKind {
+    /// One line of a text (a document, an edit field).
+    Line,
+    /// The text of a label, which may wrap onto several lines.
+    Label,
+}
+
+/// Where text on the screen comes from.
+pub trait ScreenText: Send + Sync {
+    /// The text `area` shows, topmost application first. Empty when no
+    /// application there reports any. Windows of MoonLens itself are
+    /// not read.
+    fn read(&self, area: GlobalRect) -> Vec<ScreenLine>;
+}
+
+/// The source of the platform, managed as Tauri state.
+#[derive(Clone)]
+pub struct Handle(pub Arc<dyn ScreenText>);
+
+impl Handle {
+    pub fn system() -> Self {
+        #[cfg(windows)]
+        {
+            Self(Arc::new(uia::Automation))
+        }
+        #[cfg(not(windows))]
+        {
+            Self(Arc::new(Nothing))
+        }
+    }
+}
+
+/// No accessibility source on this platform (yet): OCR reads everything.
+pub struct Nothing;
+
+impl ScreenText for Nothing {
+    fn read(&self, _area: GlobalRect) -> Vec<ScreenLine> {
+        Vec::new()
+    }
+}
+
+/// A channel this far from the background counts as drawn.
+const INK_DIFF: i32 = 48;
+/// Fewer drawn pixels than this: nothing is drawn there.
+const MIN_INK: u32 = 3;
+/// A run of drawn rows lower than this share of the tallest run is part
+/// of a neighbouring row (an accent, the dot of an i).
+const FRAGMENT_SHARE: f32 = 0.4;
+/// A row of a wrapped label is at least this share of the label's
+/// height per row.
+const ROW_SHARE: f32 = 0.5;
+/// Known text painted over a little wider than its box (anti-aliasing).
+const MASK_PAD: u32 = 2;
+/// An OCR line that overlaps known text by this share of its own area
+/// is that text read again.
+const OVERLAP_SHARE: f32 = 0.3;
+
+/// `lines` (screen pixels) as OCR lines of `img`, a capture whose top
+/// left corner lies at `origin` on the screen. Lines with nothing drawn
+/// in the capture are dropped, boxes are fitted to the drawn pixels,
+/// and a label that wraps is split into its rows.
+pub fn known_lines(img: &RgbaImage, origin: (i32, i32), lines: &[ScreenLine]) -> Vec<OcrLine> {
+    let mut out = Vec::new();
+    for line in lines {
+        let text = line.text.trim();
+        if text.is_empty() {
+            continue;
+        }
+        let [x, y, w, h] = line.rect;
+        let Some(rect) = clip(img, [x - origin.0, y - origin.1, w, h]) else {
+            continue;
+        };
+        let bg = background(img, rect);
+        let Some(ink) = fit(img, rect, bg) else {
+            continue;
+        };
+        let rows = match line.kind {
+            LineKind::Line => vec![ink],
+            LineKind::Label => rows(img, ink, bg),
+        };
+        let texts = match rows.len() {
+            1 => vec![text.to_string()],
+            _ => split_text(text, &rows.iter().map(|r| r[2]).collect::<Vec<_>>()),
+        };
+        for (row, text) in rows.into_iter().zip(texts) {
+            if text.trim().is_empty() {
+                continue;
+            }
+            out.push(OcrLine {
+                text: text.trim().to_string(),
+                bbox: row.map(|v| v as f32),
+                confidence: 1.0,
+            });
+        }
+    }
+    out
+}
+
+/// `img` with the known lines painted over in their background colour.
+pub fn mask(img: &DynamicImage, known: &[OcrLine]) -> DynamicImage {
+    let mut rgba = img.to_rgba8();
+    for line in known {
+        let [x, y, w, h] = line.bbox;
+        let padded = [
+            x as i32 - MASK_PAD as i32,
+            y as i32 - MASK_PAD as i32,
+            w as i32 + 2 * MASK_PAD as i32,
+            h as i32 + 2 * MASK_PAD as i32,
+        ];
+        let Some(r) = clip(&rgba, padded) else {
+            continue;
+        };
+        let bg = background(&rgba, r);
+        for py in r[1]..r[1] + r[3] {
+            for px in r[0]..r[0] + r[2] {
+                rgba.put_pixel(px, py, Rgba([bg[0], bg[1], bg[2], 255]));
+            }
+        }
+    }
+    DynamicImage::ImageRgba8(rgba)
+}
+
+/// The OCR lines that are not known text read again.
+pub fn outside(ocr: Vec<OcrLine>, known: &[OcrLine]) -> Vec<OcrLine> {
+    ocr.into_iter()
+        .filter(|o| {
+            let area = o.bbox[2] * o.bbox[3];
+            area <= 0.0
+                || !known
+                    .iter()
+                    .any(|k| overlap(o.bbox, k.bbox) >= OVERLAP_SHARE * area)
+        })
+        .collect()
+}
+
+/// Known and OCR lines of one capture, top to bottom.
+pub fn merge(known: &[OcrLine], ocr: Vec<OcrLine>) -> Vec<OcrLine> {
+    let mut all: Vec<OcrLine> = known.iter().cloned().chain(ocr).collect();
+    all.sort_by(|a, b| {
+        a.bbox[1]
+            .total_cmp(&b.bbox[1])
+            .then(a.bbox[0].total_cmp(&b.bbox[0]))
+    });
+    all
+}
+
+fn overlap(a: [f32; 4], b: [f32; 4]) -> f32 {
+    let w = (a[0] + a[2]).min(b[0] + b[2]) - a[0].max(b[0]);
+    let h = (a[1] + a[3]).min(b[1] + b[3]) - a[1].max(b[1]);
+    w.max(0.0) * h.max(0.0)
+}
+
+/// `[x, y, w, h]` cut to the picture. `None` when nothing is left.
+fn clip(img: &RgbaImage, [x, y, w, h]: [i32; 4]) -> Option<[u32; 4]> {
+    let x0 = x.max(0);
+    let y0 = y.max(0);
+    let x1 = (x.saturating_add(w)).min(img.width() as i32);
+    let y1 = (y.saturating_add(h)).min(img.height() as i32);
+    (x1 > x0 && y1 > y0).then(|| [x0 as u32, y0 as u32, (x1 - x0) as u32, (y1 - y0) as u32])
+}
+
+/// The colour around `r`: per channel, the median of the ring of pixels
+/// just outside it (its own edge where the picture ends).
+fn background(img: &RgbaImage, r: [u32; 4]) -> [u8; 3] {
+    let (iw, ih) = (img.width() as i64, img.height() as i64);
+    let [x, y, w, h] = r.map(i64::from);
+    let mut ring: Vec<[u8; 3]> = Vec::new();
+    let mut take = |px: i64, py: i64| {
+        let px = px.clamp(0, iw - 1) as u32;
+        let py = py.clamp(0, ih - 1) as u32;
+        let p = img.get_pixel(px, py).0;
+        ring.push([p[0], p[1], p[2]]);
+    };
+    for px in x - 1..=x + w {
+        take(px, y - 1);
+        take(px, y + h);
+    }
+    for py in y..y + h {
+        take(x - 1, py);
+        take(x + w, py);
+    }
+    let mut out = [0u8; 3];
+    for (c, slot) in out.iter_mut().enumerate() {
+        let mut v: Vec<u8> = ring.iter().map(|p| p[c]).collect();
+        v.sort_unstable();
+        *slot = v[v.len() / 2];
+    }
+    out
+}
+
+fn is_ink(p: &Rgba<u8>, bg: [u8; 3]) -> bool {
+    (0..3).any(|c| (p.0[c] as i32 - bg[c] as i32).abs() > INK_DIFF)
+}
+
+/// The box of the drawn pixels inside `r`. `None` when nothing is drawn.
+fn fit(img: &RgbaImage, r: [u32; 4], bg: [u8; 3]) -> Option<[u32; 4]> {
+    let (mut x0, mut y0, mut x1, mut y1) = (u32::MAX, u32::MAX, 0, 0);
+    let mut count = 0;
+    for py in r[1]..r[1] + r[3] {
+        for px in r[0]..r[0] + r[2] {
+            if is_ink(img.get_pixel(px, py), bg) {
+                count += 1;
+                x0 = x0.min(px);
+                x1 = x1.max(px);
+                y0 = y0.min(py);
+                y1 = y1.max(py);
+            }
+        }
+    }
+    (count >= MIN_INK).then(|| [x0, y0, x1 - x0 + 1, y1 - y0 + 1])
+}
+
+/// The rows of text inside `r` (fitted to the drawn pixels), top to
+/// bottom, each fitted to its own pixels.
+fn rows(img: &RgbaImage, r: [u32; 4], bg: [u8; 3]) -> Vec<[u32; 4]> {
+    // Runs of rows with something drawn.
+    let mut runs: Vec<(u32, u32)> = Vec::new();
+    let mut start = None;
+    for py in r[1]..r[1] + r[3] {
+        let drawn = (r[0]..r[0] + r[2]).any(|px| is_ink(img.get_pixel(px, py), bg));
+        match (drawn, start) {
+            (true, None) => start = Some(py),
+            (false, Some(s)) => {
+                runs.push((s, py));
+                start = None;
+            }
+            _ => {}
+        }
+    }
+    if let Some(s) = start {
+        runs.push((s, r[1] + r[3]));
+    }
+    let tallest = runs.iter().map(|(a, b)| b - a).max().unwrap_or(0);
+    // Fragments join the nearer neighbour.
+    let mut i = 0;
+    while runs.len() > 1 && i < runs.len() {
+        let (a, b) = runs[i];
+        if ((b - a) as f32) >= FRAGMENT_SHARE * tallest as f32 {
+            i += 1;
+            continue;
+        }
+        let above = (i > 0).then(|| a - runs[i - 1].1);
+        let below = runs.get(i + 1).map(|n| n.0 - b);
+        let up = match (above, below) {
+            (Some(u), Some(d)) => u <= d,
+            (Some(_), None) => true,
+            _ => false,
+        };
+        if up {
+            runs[i - 1].1 = b;
+        } else {
+            runs[i + 1].0 = a;
+        }
+        runs.remove(i);
+    }
+    // Rows of a wrapped text each take a good part of the box; strokes
+    // of one row of glyphs (the two of 二) take a small one.
+    let share = r[3] as f32 / runs.len().max(1) as f32;
+    if runs.len() < 2
+        || runs
+            .iter()
+            .any(|(a, b)| ((b - a) as f32) < ROW_SHARE * share)
+    {
+        return vec![r];
+    }
+    runs.into_iter()
+        .filter_map(|(a, b)| fit(img, [r[0], a, r[2], b - a], bg))
+        .collect()
+}
+
+/// `text` split into one piece per row, by the rows' `widths`. A text
+/// with one explicit line per row keeps its lines; otherwise the cut
+/// falls on the nearest space when the text has spaces.
+fn split_text(text: &str, widths: &[u32]) -> Vec<String> {
+    let given: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
+    if given.len() == widths.len() {
+        return given.into_iter().map(str::to_string).collect();
+    }
+    let flat: Vec<char> = text
+        .lines()
+        .map(str::trim)
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .collect();
+    let total: u64 = widths.iter().map(|&w| u64::from(w)).sum::<u64>().max(1);
+    let mut out = Vec::with_capacity(widths.len());
+    let mut from = 0usize;
+    let mut acc = 0u64;
+    for (i, &w) in widths.iter().enumerate() {
+        if i + 1 == widths.len() {
+            out.push(flat[from..].iter().collect());
+            break;
+        }
+        acc += u64::from(w);
+        let mut cut = ((flat.len() as u64 * acc) / total) as usize;
+        cut = cut.clamp(from, flat.len());
+        // The nearest space, at most a quarter of the row away.
+        let reach = ((cut - from) / 4).max(1);
+        let space = (0..=reach).find_map(|d| {
+            [cut.checked_sub(d), Some(cut + d)]
+                .into_iter()
+                .flatten()
+                .find(|&c| c > from && c < flat.len() && flat[c] == ' ')
+        });
+        let cut = space.unwrap_or(cut);
+        out.push(flat[from..cut].iter().collect());
+        from = cut;
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests;

@@ -180,6 +180,7 @@ impl Run {
                     image,
                     geometry: GEOMETRY,
                     visible: None,
+                    known: Vec::new(),
                 },
                 force,
                 &env,

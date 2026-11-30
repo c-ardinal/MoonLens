@@ -329,6 +329,7 @@ pub fn build() -> Result<()> {
                 tracing::warn!("{e}");
             }
             app.manage(crate::attach::Handle::default());
+            app.manage(crate::screen_text::Handle::system());
             app.manage(Arc::new(crate::auto_hide::Mode::new(
                 &settings.snapshot().appearance,
             )));

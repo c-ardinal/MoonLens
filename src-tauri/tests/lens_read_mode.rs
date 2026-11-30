@@ -165,6 +165,7 @@ impl Run {
             image: DynamicImage::ImageRgba8(img),
             geometry: GEOMETRY,
             visible: None,
+            known: Vec::new(),
         };
         let emit = |_: LiveEvent| {};
         let geometry_now = || Some(GEOMETRY);

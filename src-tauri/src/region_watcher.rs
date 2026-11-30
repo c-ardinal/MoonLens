@@ -150,6 +150,9 @@ pub struct Frame {
     /// wider than the region (see [`crate::scan_margin`]). `None`: the
     /// image is the region.
     pub visible: Option<Visible>,
+    /// Text of the capture known without OCR, in capture pixels (see
+    /// [`crate::screen_text`]). Empty: OCR reads everything.
+    pub known: Vec<crate::providers::OcrLine>,
 }
 
 /// What the caller supplies to [`Tracker::tick`].
@@ -390,9 +393,13 @@ impl Tracker {
             // return the same again, so that reading stands.
             Some(p) if p.picture == picture && !force => (p.bundle, Some(p.key)),
             waiting => {
+                // With known text the whole capture is read again: the
+                // applications report the lines a scroll brought in.
                 let analyzed = match &step {
-                    Some(step) => self.read_scrolled(&frame, step, env).await,
-                    None => self.read_all(&frame, env).await,
+                    Some(step) if frame.known.is_empty() => {
+                        self.read_scrolled(&frame, step, env).await
+                    }
+                    _ => self.read_all(&frame, env).await,
                 }
                 .map_err(|e| {
                     self.last_thumb = None;
@@ -711,7 +718,10 @@ impl Tracker {
     ) -> anyhow::Result<Result<CaptureFlowResult, ProviderError>> {
         let png = capture::png_bytes(&frame.image)?;
         (env.emit)(LiveEvent::Reading { on: true });
-        let analyzed = env.pipeline.analyze_capture_lines(png, frame.visible).await;
+        let analyzed = env
+            .pipeline
+            .analyze_capture_known(png, frame.visible, &frame.known)
+            .await;
         (env.emit)(LiveEvent::Reading { on: false });
         Ok(analyzed.map(|(bundle, lines)| {
             self.memory.remember(&frame.image, &lines, frame.visible);

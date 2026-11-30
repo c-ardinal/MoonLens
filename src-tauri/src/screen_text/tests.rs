@@ -1,0 +1,151 @@
+use super::*;
+
+const BG: Rgba<u8> = Rgba([240, 240, 240, 255]);
+const INK: Rgba<u8> = Rgba([20, 20, 20, 255]);
+
+fn canvas(w: u32, h: u32) -> RgbaImage {
+    RgbaImage::from_pixel(w, h, BG)
+}
+
+fn draw(img: &mut RgbaImage, [x, y, w, h]: [u32; 4]) {
+    for py in y..y + h {
+        for px in x..x + w {
+            img.put_pixel(px, py, INK);
+        }
+    }
+}
+
+fn line(text: &str, rect: [i32; 4], kind: LineKind) -> ScreenLine {
+    ScreenLine {
+        text: text.into(),
+        rect,
+        kind,
+    }
+}
+
+#[test]
+fn lines_move_into_capture_pixels_and_fit_to_the_drawn_text() {
+    let mut img = canvas(200, 100);
+    draw(&mut img, [30, 22, 60, 12]);
+    // Reported 4 px around the text, at screen (1000, 500) + capture offset.
+    let got = known_lines(
+        &img,
+        (1000, 500),
+        &[line("Hello", [1026, 518, 70, 20], LineKind::Line)],
+    );
+    assert_eq!(got.len(), 1);
+    assert_eq!(got[0].text, "Hello");
+    assert_eq!(got[0].bbox, [30.0, 22.0, 60.0, 12.0]);
+    assert_eq!(got[0].confidence, 1.0);
+}
+
+#[test]
+fn a_line_with_nothing_drawn_or_outside_the_capture_is_dropped() {
+    let img = canvas(200, 100);
+    let got = known_lines(
+        &img,
+        (0, 0),
+        &[
+            line("hidden", [10, 10, 80, 20], LineKind::Line),
+            line("elsewhere", [500, 500, 80, 20], LineKind::Line),
+            line("   ", [10, 10, 80, 20], LineKind::Line),
+        ],
+    );
+    assert!(got.is_empty());
+}
+
+#[test]
+fn a_wrapped_label_is_split_into_its_rows() {
+    let mut img = canvas(300, 120);
+    draw(&mut img, [10, 10, 200, 14]);
+    draw(&mut img, [10, 32, 120, 14]);
+    let got = known_lines(
+        &img,
+        (0, 0),
+        &[line(
+            "The quick brown fox jumps over the dog",
+            [5, 5, 260, 50],
+            LineKind::Label,
+        )],
+    );
+    assert_eq!(got.len(), 2, "{got:?}");
+    assert_eq!(got[0].bbox, [10.0, 10.0, 200.0, 14.0]);
+    assert_eq!(got[1].bbox, [10.0, 32.0, 120.0, 14.0]);
+    let joined = format!("{} {}", got[0].text, got[1].text);
+    assert_eq!(joined, "The quick brown fox jumps over the dog");
+    // Cut at a space, the longer row holding more of the text.
+    assert!(got[0].text.len() > got[1].text.len());
+}
+
+#[test]
+fn an_accent_above_a_row_is_not_a_row_of_its_own() {
+    let mut img = canvas(200, 60);
+    draw(&mut img, [12, 8, 4, 2]); // accent
+    draw(&mut img, [10, 12, 80, 14]);
+    let got = known_lines(
+        &img,
+        (0, 0),
+        &[line("Été", [0, 0, 200, 40], LineKind::Label)],
+    );
+    assert_eq!(got.len(), 1);
+    assert_eq!(got[0].bbox, [10.0, 8.0, 80.0, 18.0]);
+}
+
+#[test]
+fn the_strokes_of_one_row_are_not_rows() {
+    // 二: two strokes with a wide gap, one row of text.
+    let mut img = canvas(100, 60);
+    draw(&mut img, [10, 10, 30, 4]);
+    draw(&mut img, [8, 36, 34, 4]);
+    let got = known_lines(&img, (0, 0), &[line("二", [0, 0, 60, 50], LineKind::Label)]);
+    assert_eq!(got.len(), 1);
+    assert_eq!(got[0].bbox, [8.0, 10.0, 34.0, 30.0]);
+}
+
+#[test]
+fn explicit_lines_of_a_label_go_to_their_rows() {
+    assert_eq!(
+        split_text("first line\nsecond", &[100, 60]),
+        vec!["first line".to_string(), "second".to_string()]
+    );
+    let parts = split_text("日本語の文章を二行へ", &[100, 100]);
+    assert_eq!(parts.len(), 2);
+    assert_eq!(parts.concat(), "日本語の文章を二行へ");
+}
+
+#[test]
+fn mask_paints_known_text_over_in_its_background() {
+    let mut img = canvas(100, 50);
+    draw(&mut img, [20, 20, 30, 10]);
+    let known = vec![OcrLine {
+        text: "x".into(),
+        bbox: [20.0, 20.0, 30.0, 10.0],
+        confidence: 1.0,
+    }];
+    let masked = mask(&DynamicImage::ImageRgba8(img), &known).to_rgba8();
+    assert!(masked.pixels().all(|p| *p == BG));
+}
+
+#[test]
+fn ocr_lines_over_known_text_are_dropped_others_merge_in_reading_order() {
+    let known = vec![OcrLine {
+        text: "known".into(),
+        bbox: [10.0, 50.0, 100.0, 20.0],
+        confidence: 1.0,
+    }];
+    let ocr = vec![
+        OcrLine {
+            text: "again".into(),
+            bbox: [12.0, 52.0, 90.0, 16.0],
+            confidence: 0.9,
+        },
+        OcrLine {
+            text: "picture".into(),
+            bbox: [10.0, 10.0, 60.0, 16.0],
+            confidence: 0.9,
+        },
+    ];
+    let merged = merge(&known, outside(ocr, &known));
+    let texts: Vec<_> = merged.iter().map(|l| l.text.as_str()).collect();
+    assert_eq!(texts, ["picture", "known"]);
+}
