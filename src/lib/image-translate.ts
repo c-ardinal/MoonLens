@@ -48,3 +48,41 @@ export function containSize(
   const k = Math.min(room.w / natural.w, room.h / natural.h, limit);
   return { w: Math.floor(natural.w * k), h: Math.floor(natural.h * k) };
 }
+
+/** 表示倍率の段階（1：枠へ収まる寸法）。 */
+export const ZOOM_STEPS = [1, 1.25, 1.5, 2, 3, 4, 6, 8];
+export const ZOOM_MIN = ZOOM_STEPS[0];
+export const ZOOM_MAX = ZOOM_STEPS[ZOOM_STEPS.length - 1];
+
+/** 次の段階の倍率（`dir`：1 拡大、-1 縮小）。段階外の倍率は隣接の段階へ。 */
+export function nextZoom(zoom: number, dir: 1 | -1): number {
+  if (dir > 0) return ZOOM_STEPS.find((z) => z > zoom + 1e-6) ?? ZOOM_MAX;
+  return [...ZOOM_STEPS].reverse().find((z) => z < zoom - 1e-6) ?? ZOOM_MIN;
+}
+
+/** 画像表示のキー操作。 */
+export type ViewKey = 'previous' | 'next' | 'zoom-in' | 'zoom-out' | 'fit';
+
+/** キー（`KeyboardEvent.key`）から画像表示の操作を判定。対象外は null。 */
+export function viewKey(key: string, ctrl: boolean): ViewKey | null {
+  switch (key) {
+    case 'ArrowLeft':
+    case 'PageUp':
+      return ctrl ? null : 'previous';
+    case 'ArrowRight':
+    case 'PageDown':
+      return ctrl ? null : 'next';
+    case '+':
+    case '=':
+      return 'zoom-in';
+    case ';':
+      // JIS 配列の Ctrl＋「;+」キー
+      return ctrl ? 'zoom-in' : null;
+    case '-':
+      return 'zoom-out';
+    case '0':
+      return 'fit';
+    default:
+      return null;
+  }
+}

@@ -1,0 +1,2 @@
+- File translation: rotate the shown image or PDF page in 90° steps; PDF pages whose text mostly runs sideways (e.g. rotated diagrams) are turned upright automatically before translation.
+- File translation: move between pages and images with ←/→ (or PageUp/PageDown), zoom with Ctrl+wheel, +/−/0 or the new zoom buttons, and drag to pan while zoomed.

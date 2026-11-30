@@ -14,9 +14,9 @@
   import PixelTitle from '$lib/components/PixelTitle.svelte';
   import InfoButton from '$lib/components/InfoButton.svelte';
   import { resultInfo } from '$lib/info-rows';
-  import { onDestroy, onMount, untrack, type Snippet } from 'svelte';
+  import { onDestroy, onMount, tick, untrack, type Snippet } from 'svelte';
   import { goto } from '$app/navigation';
-  import { Copy, Eye, EyeOff, FolderOpen, Loader2 } from 'lucide-svelte';
+  import { Copy, Eye, EyeOff, FolderOpen, Loader2, Maximize, RotateCw, ZoomIn, ZoomOut } from 'lucide-svelte';
   import {
     getSettings,
     onImageAnalysis,
@@ -45,7 +45,7 @@
   import { parseError, type UiError } from '$lib/errors';
   import { extractText } from '$lib/result';
   import { copyText } from '$lib/toast.svelte';
-  import { containSize } from '$lib/image-translate';
+  import { containSize, nextZoom, viewKey, ZOOM_MAX, ZOOM_MIN } from '$lib/image-translate';
   import AsideText, { type AsideItem } from './AsideText.svelte';
   import { FILE_DISPLAY_MODES, blockLines, marginWidth, parseDisplay, type DisplayMode } from '$lib/lens-display';
 
@@ -67,6 +67,8 @@
     notice = null,
     dragging = false,
     onpick,
+    onrotate,
+    onstep,
     extra
   }: {
     image: ImageInput;
@@ -74,6 +76,10 @@
     notice?: UiError | null;
     dragging?: boolean;
     onpick: () => void;
+    /** 表示中の画像の回転（時計回り 90 度）。 */
+    onrotate?: () => void;
+    /** 前後の画像・ページへ移動（← →・PageUp・PageDown）。 */
+    onstep?: (dir: 1 | -1) => void;
     /** 見出し行の追加操作（字幕生成の状況への復帰等）。 */
     extra?: Snippet;
   } = $props();
@@ -113,6 +119,92 @@
   const shown = $derived(
     containSize(natural, { ...room, w: Math.max(0, room.w - (margin ? margin + MARGIN_GAP : 0)) }, 1 / room.zoom)
   );
+  /** 表示倍率（1：枠へ収まる寸法）。画像の切替で 1 へ復帰。 */
+  let zoom = $state(1);
+  let roomEl = $state<HTMLElement | null>(null);
+  /** 重畳の描画領域（画像＋直下表示の余白欄）の寸法（倍率の適用前）。 */
+  const stageW = $derived(shown.w + (margin ? margin + MARGIN_GAP : 0));
+  const stageH = $derived(Math.max(shown.h, margin ? asideBottom : 0));
+  let scroller = $state<HTMLElement | null>(null);
+  let zoomer = $state<HTMLElement | null>(null);
+  /** 拡大縮小：画面上の点（既定：枠の中心）の位置を維持。 */
+  async function zoomTo(next: number, at?: { x: number; y: number }) {
+    const z = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, next));
+    if (z === zoom || !scroller || !zoomer) return;
+    const sr = scroller.getBoundingClientRect();
+    const p = at ?? { x: sr.left + sr.width / 2, y: sr.top + sr.height / 2 };
+    const zr = zoomer.getBoundingClientRect();
+    const k = z / zoom;
+    const ox = p.x - zr.left;
+    const oy = p.y - zr.top;
+    zoom = z;
+    await tick();
+    if (!scroller || !zoomer) return;
+    const nr = zoomer.getBoundingClientRect();
+    scroller.scrollLeft += nr.left + ox * k - p.x;
+    scroller.scrollTop += nr.top + oy * k - p.y;
+  }
+  /** Ctrl＋ホイール：拡大縮小（受動的でない登録が必要）。 */
+  function wheelZoom(node: HTMLElement) {
+    const onWheel = (e: WheelEvent) => {
+      if (!e.ctrlKey) return;
+      e.preventDefault();
+      zoomTo(nextZoom(zoom, e.deltaY < 0 ? 1 : -1), { x: e.clientX, y: e.clientY });
+    };
+    node.addEventListener('wheel', onWheel, { passive: false });
+    return { destroy: () => node.removeEventListener('wheel', onWheel) };
+  }
+  /** 拡大時のドラッグ移動（訳文・原文の文字の上は文字選択を優先、中ボタンは常時移動）。 */
+  let panning: { id: number; x: number; y: number } | null = null;
+  let panned = $state(false);
+  function panStart(e: PointerEvent) {
+    if (!scroller || zoom <= 1) return;
+    const onText = e.target instanceof Element && !!e.target.closest('.block-box, .selectable');
+    if (!(e.button === 1 || (e.button === 0 && !onText))) return;
+    e.preventDefault();
+    panning = { id: e.pointerId, x: e.clientX, y: e.clientY };
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    panned = true;
+  }
+  function panMove(e: PointerEvent) {
+    if (!panning || panning.id !== e.pointerId || !scroller) return;
+    scroller.scrollLeft -= e.clientX - panning.x;
+    scroller.scrollTop -= e.clientY - panning.y;
+    panning = { ...panning, x: e.clientX, y: e.clientY };
+  }
+  function panEnd(e: PointerEvent) {
+    if (panning?.id !== e.pointerId) return;
+    panning = null;
+    panned = false;
+  }
+  /** キー操作：← →・PageUp・PageDown で移動、＋・−・0 で拡大縮小。入力欄の操作中は対象外。 */
+  function onKey(e: KeyboardEvent) {
+    if (e.defaultPrevented || e.altKey || e.metaKey) return;
+    const el = e.target instanceof Element ? e.target : null;
+    if (el?.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])')) return;
+    switch (viewKey(e.key, e.ctrlKey)) {
+      case 'previous':
+        if (!onstep) return;
+        onstep(-1);
+        break;
+      case 'next':
+        if (!onstep) return;
+        onstep(1);
+        break;
+      case 'zoom-in':
+        zoomTo(nextZoom(zoom, 1));
+        break;
+      case 'zoom-out':
+        zoomTo(nextZoom(zoom, -1));
+        break;
+      case 'fit':
+        zoomTo(1);
+        break;
+      default:
+        return;
+    }
+    e.preventDefault();
+  }
   let imageUrl = $state<string | null>(null);
   let imageName = $state('');
   let imageBytes: Uint8Array | null = null;
@@ -229,6 +321,7 @@
     const { bytes, name } = image;
     if (!ready) return;
     untrack(() => {
+      zoom = 1;
       if (imageUrl) URL.revokeObjectURL(imageUrl);
       imageBytes = bytes;
       imageName = name;
@@ -279,10 +372,16 @@
   });
   /** 画像枠の内寸を追跡（ウィンドウ寸法・文字サイズ・見出し行の折返しで変化）。 */
   function trackRoom(node: HTMLElement) {
-    const ro = new ResizeObserver(
-      () => (room = { w: node.clientWidth, h: node.clientHeight, zoom: (node as HTMLElement & { currentCSSZoom?: number }).currentCSSZoom ?? 1 })
-    );
+    // 幅：スクロール領域の内寸（直下表示・拡大時はスクロールバーの溝を除外）、高さ：枠の内寸（拡大時の横スクロールバーの影響を回避）
+    const update = () =>
+      (room = {
+        w: node.clientWidth,
+        h: roomEl?.clientHeight ?? node.clientHeight,
+        zoom: (node as HTMLElement & { currentCSSZoom?: number }).currentCSSZoom ?? 1
+      });
+    const ro = new ResizeObserver(update);
     ro.observe(node);
+    if (roomEl) ro.observe(roomEl);
     return { destroy: () => ro.disconnect() };
   }
 
@@ -294,6 +393,8 @@
   }
 
   onMount(async () => {
+    window.addEventListener('keydown', onKey);
+    unlisteners.push(() => window.removeEventListener('keydown', onKey));
     loadTarget(undefined);
     await getSettings()
       .then((s) => loadTarget(s?.subtitle?.target_language))
@@ -417,11 +518,27 @@
       class="relative overflow-hidden rounded-ml border bg-surface-muted p-2 {dragging ? 'border-accent' : 'border-border'}"
       aria-label={t('common:image')}
     >
-      <div class="room" class:aside={margin > 0} use:trackRoom>
+      <div class="room" bind:this={roomEl}>
+        <!-- 拡大時：枠内でスクロール・ドラッグ移動（Ctrl＋ホイールで拡大縮小） -->
+        <div
+          class="scroller"
+          class:aside={margin > 0}
+          class:zoomed={zoom > 1}
+          class:panning={panned}
+          bind:this={scroller}
+          use:trackRoom
+          use:wheelZoom
+          role="presentation"
+          onpointerdown={panStart}
+          onpointermove={panMove}
+          onpointerup={panEnd}
+          onpointercancel={panEnd}
+        >
+        <div class="zoomer" bind:this={zoomer} style="width: {stageW * zoom}px; height: {stageH * zoom}px">
         <!-- 画像と訳文の重畳：原文準拠の表示（ドット絵外観の走査線・書体・拡大補間の対象外） -->
         <div
           class="stage"
-          style="width: {shown.w + (margin ? margin + MARGIN_GAP : 0)}px; height: {Math.max(shown.h, margin ? asideBottom : 0)}px"
+          style="width: {stageW}px; height: {stageH}px; transform: scale({zoom})"
         >
         <div
           class="shot"
@@ -496,6 +613,44 @@
           {/if}
         </div>
         </div>
+        </div>
+        </div>
+      </div>
+      <!-- 表示操作：回転・拡大縮小 -->
+      <div class="view-tools" data-part="view-tools">
+        {#if onrotate}
+          <button class="sbtn icon neutral" title={t('image:rotate')} aria-label={t('image:rotate')} onclick={onrotate}>
+            <RotateCw class="h-3.5 w-3.5" />
+          </button>
+        {/if}
+        <button
+          class="sbtn icon neutral"
+          title={t('image:zoom_out')}
+          aria-label={t('image:zoom_out')}
+          disabled={zoom <= ZOOM_MIN}
+          onclick={() => zoomTo(nextZoom(zoom, -1))}
+        >
+          <ZoomOut class="h-3.5 w-3.5" />
+        </button>
+        <span class="zoom-at text-xs tabular-nums">{Math.round(zoom * 100)}%</span>
+        <button
+          class="sbtn icon neutral"
+          title={t('image:zoom_in')}
+          aria-label={t('image:zoom_in')}
+          disabled={zoom >= ZOOM_MAX}
+          onclick={() => zoomTo(nextZoom(zoom, 1))}
+        >
+          <ZoomIn class="h-3.5 w-3.5" />
+        </button>
+        <button
+          class="sbtn icon neutral"
+          title={t('image:fit_to_frame')}
+          aria-label={t('image:fit_to_frame')}
+          disabled={zoom === 1}
+          onclick={() => zoomTo(1)}
+        >
+          <Maximize class="h-3.5 w-3.5" />
+        </button>
       </div>
       {#if busy}
         <div
@@ -562,20 +717,60 @@
     margin: 0;
   }
   .room {
-    display: grid;
-    place-items: safe center;
+    position: relative;
     width: 100%;
     height: 100%;
     overflow: hidden;
   }
+  .scroller {
+    display: grid;
+    place-items: safe center;
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+  }
   /* 直下表示：余白欄の帯が画像の下端を超過する場合のみ縦スクロール（溝は常時確保、幅の再計算の往復を回避） */
-  .room.aside {
+  .scroller.aside {
     overflow: hidden auto;
     scrollbar-gutter: stable;
   }
-  .stage {
+  /* 拡大時：縦横スクロール・ドラッグ移動 */
+  .scroller.zoomed {
+    overflow: auto;
+    scrollbar-gutter: stable;
+    cursor: grab;
+  }
+  .scroller.panning {
+    cursor: grabbing;
+    user-select: none;
+  }
+  .zoomer {
     position: relative;
     flex-shrink: 0;
+  }
+  .stage {
+    position: absolute;
+    top: 0;
+    left: 0;
+    transform-origin: 0 0;
+  }
+  .view-tools {
+    position: absolute;
+    right: var(--ml-sp-3);
+    bottom: var(--ml-sp-3);
+    display: inline-flex;
+    align-items: center;
+    gap: var(--ml-sp-1);
+    padding: var(--ml-sp-1);
+    border: 1px solid var(--ml-border);
+    border-radius: var(--ml-radius-sm);
+    background: color-mix(in srgb, var(--ml-surface-elevated) 92%, transparent);
+    box-shadow: var(--ml-shadow);
+  }
+  .zoom-at {
+    min-width: 3.2em;
+    text-align: center;
+    color: var(--ml-ink-muted);
   }
   .shot {
     position: relative;

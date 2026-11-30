@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { baseName, containSize, firstImageFile, firstImagePath, isImageName } from './image-translate';
+import { baseName, containSize, firstImageFile, firstImagePath, isImageName, nextZoom, viewKey, ZOOM_MAX } from './image-translate';
 
 describe('image translate helpers', () => {
   it('accepts only the formats the backend decodes', () => {
@@ -43,5 +43,30 @@ describe('containSize', () => {
   });
   it('寸法未確定は 0', () => {
     expect(containSize({ w: 0, h: 0 }, { w: 100, h: 100 })).toEqual({ w: 0, h: 0 });
+  });
+});
+
+describe('nextZoom', () => {
+  it('steps up and down through the zoom steps and stops at the ends', () => {
+    expect(nextZoom(1, 1)).toBe(1.25);
+    expect(nextZoom(2, -1)).toBe(1.5);
+    expect(nextZoom(1, -1)).toBe(1);
+    expect(nextZoom(ZOOM_MAX, 1)).toBe(ZOOM_MAX);
+    expect(nextZoom(2.5, 1)).toBe(3);
+    expect(nextZoom(2.5, -1)).toBe(2);
+  });
+});
+
+describe('viewKey', () => {
+  it('maps paging and zoom keys', () => {
+    expect(viewKey('ArrowLeft', false)).toBe('previous');
+    expect(viewKey('PageDown', false)).toBe('next');
+    expect(viewKey('ArrowRight', true)).toBeNull();
+    expect(viewKey('+', true)).toBe('zoom-in');
+    expect(viewKey(';', true)).toBe('zoom-in');
+    expect(viewKey(';', false)).toBeNull();
+    expect(viewKey('-', false)).toBe('zoom-out');
+    expect(viewKey('0', true)).toBe('fit');
+    expect(viewKey('a', false)).toBeNull();
   });
 });

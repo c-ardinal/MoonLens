@@ -1,0 +1,125 @@
+// ファイル翻訳の画像・PDF の表示操作の検査：回転した文字のページの自動回転、手動回転、
+// ← → のページ移動、拡大縮小（ボタン・キー・Ctrl＋ホイール）、拡大時のドラッグ移動。
+// 違反時は終了コード 1。使用：node scripts/ui-audit/pdf-view-check.mjs build [--out .shots]
+import { mkdirSync } from 'node:fs';
+import { args, serve, init, MOCK, launch, wait, label, openPdfFixture, pasteImage } from './harness.mjs';
+
+const l = label('ja');
+const { opt, rest } = args();
+const out = opt('--out');
+const root = rest[0] ?? 'build';
+if (out) mkdirSync(out, { recursive: true });
+const srv = await serve(root);
+const browser = await launch();
+const failures = [];
+const expect = (ok, what) => { console.log(`${ok ? 'OK  ' : 'NG  '}${what}`); if (!ok) failures.push(what); };
+
+/** 翻訳要求の記録：テキスト層の行と描画画像の寸法。 */
+const RECORD = `(() => {
+  const ipc = window.__TAURI_INTERNALS__;
+  const invoke = ipc.invoke.bind(ipc);
+  window.__pages = [];
+  window.__images = [];
+  const size = async (bytes) => { const b = await createImageBitmap(new Blob([bytes])); return [b.width, b.height]; };
+  ipc.invoke = async (cmd, body, opts) => {
+    if (cmd === 'translate_document_page') {
+      const n = new DataView(body.buffer, body.byteOffset).getUint32(0, true);
+      const meta = JSON.parse(new TextDecoder().decode(body.subarray(4, 4 + n)));
+      window.__pages.push({ lines: meta.lines.map((x) => x.text), size: await size(body.subarray(4 + n)) });
+    }
+    if (cmd === 'translate_image') window.__images.push({ size: await size(body) });
+    return invoke(cmd, body, opts);
+  };
+})();`;
+
+const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1, reducedMotion: 'reduce' });
+const RESULT = {
+  intent: 'translate', source_text: null, source_rect: null, blocks: [], image_size: [10, 10], source_language: 'en', target_language: 'ja',
+  result: { task: 'translate', output: { Text: '' }, used_provider: 'PLaMo', via_cloud: false, latency_ms: 1, fallback_reasons: [] }
+};
+await ctx.addInitScript(init('main', MOCK, JSON.stringify({ pick_input_files: ['C:\\docs\\datasheet.pdf'], translate_document_page: RESULT, translate_image: RESULT })));
+await ctx.addInitScript(RECORD);
+const pg = await ctx.newPage();
+await pg.goto(srv.url('/file/')); await wait(pg, 1000);
+
+// 1. 回転した文字が主体のページ：自動で横書きへ回転、テキスト層を使用
+await pg.evaluate(async () => { window.__mock.read_pdf_file = await (await fetch('/__fixtures/rotated.pdf')).arrayBuffer(); });
+await pg.getByRole('button', { name: l('file:open_file') }).first().click();
+await pg.waitForFunction(() => window.__pages.length > 0, null, { timeout: 8000 });
+let page = await pg.evaluate(() => window.__pages.at(-1));
+expect(page.size[0] > page.size[1], `回転文字のページを横長へ自動回転（${page.size.join('×')}）`);
+expect(!(await pg.getByRole('alert').count()), '通知なし');
+expect(page.lines.some((t) => t.includes('RB7/AN6/CPS6')), `回転文字をテキスト層で取得（${page.lines.length} 行）`);
+if (out) await pg.screenshot({ path: `${out}/auto-turn.png` });
+
+// 2. 手動回転：90 度ずつ、4 回で元の向き（翻訳済みの向きは再翻訳なし）
+const shown = () => pg.evaluate(() => { const i = document.querySelector('.shot img'); return [i.naturalWidth, i.naturalHeight]; });
+const rotateOnce = async () => {
+  const before = await pg.evaluate(() => document.querySelector('.shot img').src);
+  await pg.getByRole('button', { name: l('image:rotate') }).click();
+  await pg.waitForFunction((b) => { const i = document.querySelector('.shot img'); return i.src !== b && i.complete && i.naturalWidth > 0; }, before, { timeout: 8000 });
+};
+await rotateOnce();
+let size = await shown();
+expect(size[0] < size[1], `手動回転で縦長（${size.join('×')}）`);
+for (let i = 0; i < 3; i++) await rotateOnce();
+size = await shown();
+const calls = await pg.evaluate(() => window.__pages.length);
+expect(size[0] > size[1], `4 回の回転で元の向き（${size.join('×')}）`);
+expect(calls === 4, `翻訳済みの向きは再翻訳なし（翻訳要求 ${calls} 件）`);
+
+// 3. 拡大縮小：キー・ボタン・Ctrl＋ホイール
+const zoomText = () => pg.locator('[data-part="view-tools"] .zoom-at').innerText();
+await pg.keyboard.press('+'); await wait(pg, 200);
+expect((await zoomText()) === '125%', `＋キーで拡大（${await zoomText()}）`);
+await pg.getByRole('button', { name: l('image:zoom_in') }).click(); await wait(pg, 200);
+expect((await zoomText()) === '150%', `拡大ボタン（${await zoomText()}）`);
+const box = await pg.locator('.scroller').boundingBox();
+await pg.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+await pg.keyboard.down('Control'); await pg.mouse.wheel(0, -100); await pg.keyboard.up('Control'); await wait(pg, 200);
+expect((await zoomText()) === '200%', `Ctrl＋ホイールで拡大（${await zoomText()}）`);
+const scroll = () => pg.evaluate(() => { const s = document.querySelector('.scroller'); return { x: s.scrollLeft, y: s.scrollTop, w: s.scrollWidth, cw: s.clientWidth }; });
+let s = await scroll();
+expect(s.w > s.cw, `拡大時は枠を超過しスクロール可能（${s.w} > ${s.cw}）`);
+// ドラッグ移動：画像の余白（文字外）を左上へ
+await pg.evaluate(() => { const s = document.querySelector('.scroller'); s.scrollLeft = s.scrollWidth / 4; s.scrollTop = s.scrollHeight / 4; });
+s = await scroll();
+const from = { x: box.x + 30, y: box.y + box.height - 40 };
+await pg.mouse.move(from.x, from.y); await pg.mouse.down();
+await pg.mouse.move(from.x + 120, from.y - 80, { steps: 5 }); await pg.mouse.up(); await wait(pg, 100);
+const moved = await scroll();
+expect(moved.x < s.x && moved.y > s.y, `ドラッグで表示位置を移動（${s.x},${s.y} → ${moved.x},${moved.y}）`);
+if (out) await pg.screenshot({ path: `${out}/zoomed.png` });
+await pg.keyboard.press('0'); await wait(pg, 200);
+expect((await zoomText()) === '100%', `0 キーで全体表示（${await zoomText()}）`);
+
+// 4. ← → のページ移動（複数ページの PDF）
+await pg.evaluate(() => { window.__mock.pick_input_files = ['C:\\docs\\report.pdf']; });
+await openPdfFixture(pg, l);
+await pg.getByText('/ 3').waitFor({ timeout: 5000 });
+const at = () => pg.locator('.pager-at').inputValue();
+await pg.keyboard.press('ArrowRight'); await wait(pg, 600);
+expect((await at()) === '2', `→ キーで次ページ（${await at()}）`);
+await pg.keyboard.press('ArrowRight'); await pg.keyboard.press('ArrowRight'); await wait(pg, 800);
+expect((await at()) === '3', `→ キーの連打で末尾ページ（${await at()}）`);
+await pg.keyboard.press('ArrowLeft'); await wait(pg, 600);
+expect((await at()) === '2', `← キーで前ページ（${await at()}）`);
+await pg.locator('.pager-at').focus(); await pg.keyboard.press('ArrowRight'); await wait(pg, 400);
+expect((await at()) === '2', '入力欄の操作中は対象外');
+await pg.locator('.pager-at').blur();
+
+// 5. ペースト画像：回転で縦横を入替
+await pasteImage(pg);
+await pg.waitForFunction(() => window.__images.length > 0, null, { timeout: 5000 });
+await pg.getByRole('button', { name: l('image:rotate') }).click();
+await pg.waitForFunction(() => window.__images.length > 1, null, { timeout: 5000 });
+const img = await pg.evaluate(() => window.__images.map((x) => x.size.join('×')));
+expect(img[0] === '900×700' && img[1] === '700×900', `ペースト画像の回転（${img.join(' → ')}）`);
+
+await browser.close();
+srv.close();
+if (failures.length) {
+  console.error(`違反 ${failures.length} 件`);
+  process.exit(1);
+}
+console.log('違反なし');

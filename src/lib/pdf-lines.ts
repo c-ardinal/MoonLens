@@ -146,6 +146,27 @@ export function buildLines(pieces: TextPiece[]): PageText {
   return { lines, chars, otherChars, badChars };
 }
 
+/** 文字方向の判定に必要な文字数の下限（未満：回転なし）。 */
+const MIN_TURN_CHARS = 20;
+
+/**
+ * 文字の大半を左→右の横書きへ揃える回転（時計回り、0・90・180・270 度）。
+ * 縦書きのフォントは対象外。横書き（回転 0）の文字数以下の場合は 0。
+ */
+export function uprightTurn(pieces: readonly TextPiece[]): number {
+  const counts = [0, 0, 0, 0];
+  for (const p of pieces) {
+    if (p.vertical || !p.text || !Number.isFinite(p.angle)) continue;
+    const quarter = Math.round(p.angle / (Math.PI / 2));
+    // 90 度単位からの逸脱（斜体の文字・斜めの注記）は対象外
+    if (Math.abs(p.angle - (quarter * Math.PI) / 2) > MAX_ANGLE) continue;
+    counts[(((-quarter) % 4) + 4) % 4] += countChars(p.text);
+  }
+  let best = 0;
+  for (let i = 1; i < 4; i++) if (counts[i] > counts[best]) best = i;
+  return best !== 0 && counts[best] >= MIN_TURN_CHARS && counts[best] > counts[0] ? best * 90 : 0;
+}
+
 /** 判読不可の文字の比率の上限（超過：テキスト層を破棄し OCR）。 */
 const MAX_BAD_RATIO = 0.05;
 

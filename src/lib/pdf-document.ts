@@ -5,9 +5,13 @@
  * （`static/pdfjs/`、`vite.config.ts`）。文書内のスクリプト・フォーム・XFA は不使用。
  */
 import type { PDFDocumentProxy } from 'pdfjs-dist';
-import { buildLines, renderScale, usableLines, type PageLine, type TextPiece } from './pdf-lines';
+import { normalTurn } from './image-rotate';
+import { buildLines, renderScale, uprightTurn, usableLines, type PageLine, type TextPiece } from './pdf-lines';
 
 type PdfJs = typeof import('pdfjs-dist');
+type PdfPage = Awaited<ReturnType<PDFDocumentProxy['getPage']>>;
+type TextContent = Awaited<ReturnType<PdfPage['getTextContent']>>;
+type PageViewport = ReturnType<PdfPage['getViewport']>;
 let loading: Promise<PdfJs> | null = null;
 
 async function pdfjs(): Promise<PdfJs> {
@@ -25,8 +29,11 @@ async function pdfjs(): Promise<PdfJs> {
 /** 開いた PDF 文書。 */
 export interface PdfDocument {
   pages: number;
-  /** ページ（1 始まり）の描画画像とテキスト層の行。 */
-  page(n: number): Promise<RenderedPage>;
+  /**
+   * ページ（1 始まり）の描画画像とテキスト層の行。`turn`：時計回りの回転（90 度単位）、
+   * 省略時はテキスト層の文字方向から自動判定（回転した図面等を横書きへ）。
+   */
+  page(n: number, turn?: number): Promise<RenderedPage>;
   close(): Promise<void>;
 }
 
@@ -35,6 +42,8 @@ export interface RenderedPage {
   png: Uint8Array;
   /** テキスト層の行（描画画像の画素座標）。空：OCR で読取り。 */
   lines: PageLine[];
+  /** 適用した回転（時計回り、ページ自体の回転指定に加算）。 */
+  turn: number;
 }
 
 /** PDF の内容（ファイルの全体）から文書を開始。暗号化・破損は例外。 */
@@ -60,16 +69,39 @@ export async function openPdf(data: Uint8Array): Promise<PdfDocument> {
   }
   return {
     pages: doc.numPages,
-    page: (n) => renderPage(lib, doc, n),
+    page: (n, turn) => renderPage(lib, doc, n, turn),
     close: () => doc.loadingTask.destroy()
   };
 }
 
-async function renderPage(lib: PdfJs, doc: PDFDocumentProxy, n: number): Promise<RenderedPage> {
+/** テキスト層の文字列片（`viewport` の画素座標）。 */
+function textPieces(lib: PdfJs, content: TextContent, viewport: PageViewport): TextPiece[] {
+  const pieces: TextPiece[] = [];
+  for (const item of content.items) {
+    if (!('str' in item)) continue;
+    const tx = lib.Util.transform(viewport.transform, item.transform);
+    pieces.push({
+      text: item.str,
+      x: tx[4],
+      y: tx[5],
+      width: item.width * viewport.scale,
+      size: Math.hypot(tx[2], tx[3]),
+      angle: Math.atan2(tx[1], tx[0]),
+      vertical: content.styles[item.fontName]?.vertical,
+      eol: item.hasEOL
+    });
+  }
+  return pieces;
+}
+
+async function renderPage(lib: PdfJs, doc: PDFDocumentProxy, n: number, turn?: number): Promise<RenderedPage> {
   const page = await doc.getPage(n);
   try {
-    const base = page.getViewport({ scale: 1 });
-    const viewport = page.getViewport({ scale: renderScale(base.width, base.height) });
+    const content = await page.getTextContent();
+    const applied = normalTurn(turn ?? uprightTurn(textPieces(lib, content, page.getViewport({ scale: 1 }))));
+    const rotation = (page.rotate + applied) % 360;
+    const base = page.getViewport({ scale: 1, rotation });
+    const viewport = page.getViewport({ scale: renderScale(base.width, base.height), rotation });
     const canvas = document.createElement('canvas');
     canvas.width = Math.ceil(viewport.width);
     canvas.height = Math.ceil(viewport.height);
@@ -84,24 +116,7 @@ async function renderPage(lib: PdfJs, doc: PDFDocumentProxy, n: number): Promise
     if (!blob) throw new Error('page image unavailable');
     const png = new Uint8Array(await blob.arrayBuffer());
     canvas.width = canvas.height = 0;
-
-    const content = await page.getTextContent();
-    const pieces: TextPiece[] = [];
-    for (const item of content.items) {
-      if (!('str' in item)) continue;
-      const tx = lib.Util.transform(viewport.transform, item.transform);
-      pieces.push({
-        text: item.str,
-        x: tx[4],
-        y: tx[5],
-        width: item.width * viewport.scale,
-        size: Math.hypot(tx[2], tx[3]),
-        angle: Math.atan2(tx[1], tx[0]),
-        vertical: content.styles[item.fontName]?.vertical,
-        eol: item.hasEOL
-      });
-    }
-    return { png, lines: usableLines(buildLines(pieces)) };
+    return { png, lines: usableLines(buildLines(textPieces(lib, content, viewport))), turn: applied };
   } finally {
     page.cleanup();
   }
