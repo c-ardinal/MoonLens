@@ -134,8 +134,9 @@
   function applyAttachment(next: Attachment) {
     const before = docked(attachment).target;
     attachment = next;
-    // 対面会話：音源はマイク固定（吸着先アプリへ連動しない）。ピン留め：音源は変更なし。
-    if (conversation) return;
+    // 対面会話：音源はマイク固定（吸着先アプリへ連動しない）。
+    // 位置固定：音源は変更なし（吸着から位置固定への切替時も吸着時の音源を維持）。
+    if (conversation || next.dock === 'pin') return;
     const target = docked(next).target;
     if ((target?.id ?? null) !== (before?.id ?? null)) linker.follow(target);
   }

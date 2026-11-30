@@ -255,7 +255,8 @@ impl Follow {
             }
         };
         let want = at(self.dock);
-        let Some(m) = monitor else {
+        // A pin stays where it is on the app, across displays too.
+        let Some(m) = monitor.filter(|_| self.dock != Dock::Pin) else {
             return want;
         };
         let fits = |r: Rect| {
@@ -694,6 +695,22 @@ mod tests {
         let narrower = Rect { w: 1100, ..taller };
         f.step(narrower, half_out, Some(MONITOR));
         assert!(f.released());
+    }
+
+    #[test]
+    fn a_pin_across_two_displays_stays_put_when_the_app_is_resized() {
+        let across = Rect {
+            x: 1750,
+            y: 500,
+            w: 400,
+            h: 200,
+        };
+        let wide = Rect { w: 2200, ..APP };
+        let mut f = Follow::new(Dock::Pin, 1.0).keeping(wide, across);
+        assert_eq!(f.step(wide, across, Some(MONITOR)), None);
+        let taller = Rect { h: 900, ..wide };
+        assert_eq!(f.step(taller, across, Some(MONITOR)), None);
+        assert!(!f.released());
     }
 
     #[test]
