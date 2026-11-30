@@ -71,6 +71,12 @@
   const short = $derived(free != null && total + 1_073_741_824 > free);
   const finished = $derived(queue.length > 0 && queue.every((d) => states[keyOf(d)] === 'done'));
   const failed = $derived(queue.some((d) => ['error', 'cancel'].includes(states[keyOf(d)])));
+  /** 必須機能（翻訳・OCR）のモデルは取得済み：任意モデルの取得失敗時も開始可。 */
+  const requiredReady = $derived(
+    queue.every(
+      (d) => states[keyOf(d)] === 'done' || !d.features.some((f) => features.find((p) => p.feature === f)?.required)
+    )
+  );
 
   const keyOf = (d: DownloadItem) => `${d.kind}:${d.id}`;
 
@@ -171,6 +177,15 @@
     if (!d) return;
     if (d.kind === 'llm') cancelLlmDownload(d.id);
     else if (d.kind === 'asr') cancelAsrDownload(d.id);
+  }
+
+  /** 取得失敗後のモデル選定への復帰：取得状況を再読込（取得済みの選択は反映済み）。 */
+  async function backToSelect() {
+    queue = [];
+    states = {};
+    errors = {};
+    await load();
+    step = 'select';
   }
 
   async function finish() {
@@ -313,6 +328,8 @@
     {:else}
       {#if failed}
         <p class="sum warn">{t('setup:some_downloads_did_not_finish_retry_or')}</p>
+        <button class="px-btn" onclick={backToSelect}>{t('setup:back')}</button>
+        {#if requiredReady}<button class="px-btn" onclick={finish}>{t('setup:start')}</button>{/if}
         <button class="px-btn primary" onclick={run}>{t('common:retry')}</button>
       {:else}
         <button class="px-btn primary" onclick={finish}>{t('setup:start')}</button>
