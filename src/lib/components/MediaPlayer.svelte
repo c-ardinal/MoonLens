@@ -1,9 +1,10 @@
 <script lang="ts">
   import { t } from '$lib/i18n';
   import { onMount } from 'svelte';
-  import { Hourglass, TriangleAlert } from 'lucide-svelte';
+  import { Hourglass, Maximize, Minimize, Pause, Play, TriangleAlert, Volume2, VolumeX } from 'lucide-svelte';
   import type { FileSubtitleCue, FileSubtitleJob } from '$lib/file-subtitle';
   import { cueIndexAt, cueLines, isAhead, mayResume, mustWait, type CueContent } from '$lib/media-player';
+  import { timeLabel } from '$lib/subtitle-record';
 
   let {
     url,
@@ -23,6 +24,14 @@
   } = $props();
 
   let video = $state<HTMLVideoElement | null>(null);
+  let player = $state<HTMLDivElement | null>(null);
+  /** 操作バーの表示値（映像要素と双方向に連動）。 */
+  let paused = $state(true);
+  let currentTime = $state(0);
+  let duration = $state(0);
+  let muted = $state(false);
+  let volume = $state(1);
+  let fullscreen = $state(false);
   let track: TextTrack | null = null;
   /** 字幕トラックへ追加済みの件数・内容（差分のみ追加、内容の変更時は全件を再登録）。 */
   let added = 0;
@@ -119,6 +128,22 @@
     update();
   }
 
+  function togglePlay() {
+    if (!video) return;
+    if (video.paused) video.play().catch(() => {});
+    else video.pause();
+  }
+
+  /** 全画面：再生画面と操作バーを一括表示（標準の操作バーは字幕と重複するため不使用）。 */
+  function toggleFullscreen() {
+    if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+    else player?.requestFullscreen().catch(() => {});
+  }
+
+  function onfullscreenchange() {
+    fullscreen = document.fullscreenElement === player;
+  }
+
   /** 指定の位置へ移動（字幕一覧からの選択）。 */
   export function seek(ms: number) {
     if (!video) return;
@@ -126,39 +151,116 @@
   }
 </script>
 
-<div class="stage bg-black" data-overflow-exempt bind:clientHeight={stageHeight}>
-  {#if failed}
-    <p class="failed text-sm text-white/80" role="alert">
-      <TriangleAlert class="h-5 w-5 shrink-0" />{t('file-subtitle:cannot_play')}
-    </p>
-  {/if}
-  <!-- svelte-ignore a11y_media_has_caption -->
-  <video
-    bind:this={video}
-    data-ml-player
-    src={url}
-    controls
-    controlslist="nodownload noremoteplayback"
-    disablepictureinpicture
-    preload="metadata"
-    class:hidden={failed}
-    aria-label={t('file-subtitle:player')}
-    ontimeupdate={update}
-    {onplay}
-    onpause={update}
-    {onseeked}
-    onerror={() => (failed = true)}
-  ></video>
-  {#if waiting || ahead}
-    <p class="badge text-sm" role="status">
-      <Hourglass class="h-3.5 w-3.5" />{waiting ? t('file-subtitle:waiting_for_subtitles') : t('file-subtitle:subtitles_not_ready')}
-    </p>
+<svelte:document {onfullscreenchange} />
+
+<div class="player" class:fullscreen bind:this={player}>
+  <div class="stage bg-black" data-overflow-exempt bind:clientHeight={stageHeight}>
+    {#if failed}
+      <p class="failed text-sm text-white/80" role="alert">
+        <TriangleAlert class="h-5 w-5 shrink-0" />{t('file-subtitle:cannot_play')}
+      </p>
+    {/if}
+    <!-- svelte-ignore a11y_media_has_caption -->
+    <video
+      bind:this={video}
+      bind:paused
+      bind:currentTime
+      bind:duration
+      bind:muted
+      bind:volume
+      data-ml-player
+      src={url}
+      disablepictureinpicture
+      preload="metadata"
+      class:hidden={failed}
+      aria-label={t('file-subtitle:player')}
+      onclick={togglePlay}
+      ondblclick={toggleFullscreen}
+      ontimeupdate={update}
+      {onplay}
+      onpause={update}
+      {onseeked}
+      onerror={() => (failed = true)}
+    ></video>
+    {#if waiting || ahead}
+      <p class="badge text-sm" role="status">
+        <Hourglass class="h-3.5 w-3.5" />{waiting ? t('file-subtitle:waiting_for_subtitles') : t('file-subtitle:subtitles_not_ready')}
+      </p>
+    {/if}
+  </div>
+  <!-- 操作バー：再生画面の下側へ分離（字幕・映像と非重複） -->
+  {#if !failed}
+    <div class="controls" role="group" aria-label={t('file-subtitle:controls')}>
+      <button
+        class="sbtn icon neutral"
+        data-action="play"
+        title={paused ? t('file-subtitle:play') : t('file-subtitle:pause')}
+        aria-label={paused ? t('file-subtitle:play') : t('file-subtitle:pause')}
+        onclick={togglePlay}
+      >
+        {#if paused}<Play class="h-4 w-4" />{:else}<Pause class="h-4 w-4" />{/if}
+      </button>
+      <span class="time text-sm tabular-nums text-ink-muted">{timeLabel(currentTime * 1000)} / {timeLabel(duration * 1000 || 0)}</span>
+      <input
+        class="seek accent-[var(--ml-accent)]"
+        type="range"
+        min="0"
+        max={duration || 0}
+        step="0.1"
+        value={currentTime}
+        aria-label={t('file-subtitle:seek')}
+        oninput={(e) => {
+          if (video) video.currentTime = Number(e.currentTarget.value);
+        }}
+      />
+      <button
+        class="sbtn icon neutral"
+        data-action="mute"
+        title={muted ? t('file-subtitle:unmute') : t('file-subtitle:mute')}
+        aria-label={muted ? t('file-subtitle:unmute') : t('file-subtitle:mute')}
+        aria-pressed={muted}
+        onclick={() => (muted = !muted)}
+      >
+        {#if muted || volume === 0}<VolumeX class="h-4 w-4" />{:else}<Volume2 class="h-4 w-4" />{/if}
+      </button>
+      <input
+        class="volume accent-[var(--ml-accent)]"
+        type="range"
+        min="0"
+        max="1"
+        step="0.05"
+        bind:value={volume}
+        aria-label={t('file-subtitle:volume')}
+      />
+      <button
+        class="sbtn icon neutral"
+        data-action="fullscreen"
+        title={fullscreen ? t('file-subtitle:exit_fullscreen') : t('file-subtitle:fullscreen')}
+        aria-label={fullscreen ? t('file-subtitle:exit_fullscreen') : t('file-subtitle:fullscreen')}
+        onclick={toggleFullscreen}
+      >
+        {#if fullscreen}<Minimize class="h-4 w-4" />{:else}<Maximize class="h-4 w-4" />{/if}
+      </button>
+    </div>
   {/if}
 </div>
 
 <style>
+  /* 再生画面（残余の高さ）と操作バー（固定の高さ） */
+  .player {
+    display: flex;
+    flex-direction: column;
+    gap: var(--ml-sp-2);
+    min-width: 0;
+    min-height: 0;
+  }
+  .player.fullscreen {
+    gap: 0;
+    background: #000;
+  }
   .stage {
     position: relative;
+    flex: 1 1 0;
     display: flex;
     align-items: center;
     justify-content: center;
@@ -189,6 +291,31 @@
     color: #fff;
     background: rgb(0 0 0 / 0.72);
     border: 1px solid var(--ml-accent);
+  }
+  .controls {
+    display: flex;
+    flex-shrink: 0;
+    align-items: center;
+    gap: var(--ml-sp-2);
+    min-width: 0;
+  }
+  .player.fullscreen .controls {
+    padding: var(--ml-sp-2);
+    background: var(--ml-surface-elevated);
+  }
+  .time {
+    flex-shrink: 0;
+    white-space: nowrap;
+  }
+  .seek {
+    flex: 1 1 0;
+    width: auto;
+    min-width: 0;
+  }
+  .volume {
+    flex: 0 1 6rem;
+    width: auto;
+    min-width: 3rem;
   }
   .failed {
     display: flex;

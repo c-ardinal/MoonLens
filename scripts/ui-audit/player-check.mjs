@@ -45,6 +45,15 @@ for (const [w, h] of [[1280, 800], [1120, 700]]) {
   expect(await pg.locator('li.active').count() === 1, `${w}x${h} 一覧の該当字幕を強調`);
   if (out) await pg.screenshot({ path: `${out}/playing-${w}x${h}.png` });
 
+  // 操作バー：標準の操作バーは不使用、再生画面の下側へ分離（字幕・映像と非重複）
+  const geo = await pg.evaluate(() => {
+    const v = document.querySelector('video');
+    const bar = document.querySelector('.controls').getBoundingClientRect();
+    return { native: v.controls, videoBottom: v.getBoundingClientRect().bottom, barTop: bar.top, barH: bar.height };
+  });
+  expect(!geo.native, `${w}x${h} 標準の操作バーは非表示`);
+  expect(geo.barH > 0 && geo.barTop >= geo.videoBottom, `${w}x${h} 操作バーは再生画面の下側（映像下端 ${geo.videoBottom}、操作バー上端 ${geo.barTop}）`);
+
   // 生成位置の手前で待機
   await pg.waitForFunction(() => document.querySelector('video').paused, null, { timeout: 8000 });
   v = await video(pg);
@@ -70,6 +79,19 @@ for (const [w, h] of [[1280, 800], [1120, 700]]) {
   await wait(pg, 600);
   v = await video(pg);
   expect(!v.paused, `${w}x${h} 生成の完了で再生を再開`);
+
+  // 操作バーの再生・一時停止、再生位置の移動
+  await pg.locator('[data-action="play"]').click(); await wait(pg, 200);
+  expect((await video(pg)).paused, `${w}x${h} 操作バーで一時停止`);
+  await pg.locator('input.seek').evaluate((el) => { el.value = '3.5'; el.dispatchEvent(new Event('input', { bubbles: true })); });
+  await wait(pg, 300);
+  v = await video(pg);
+  expect(Math.abs(v.t - 3.5) < 0.3, `${w}x${h} シークバーで再生位置を移動（${v.t.toFixed(2)} 秒）`);
+  await pg.locator('[data-action="play"]').click(); await wait(pg, 300);
+  expect(!(await video(pg)).paused, `${w}x${h} 操作バーで再生`);
+  await pg.locator('[data-action="mute"]').click(); await wait(pg, 100);
+  expect(await pg.evaluate(() => document.querySelector('video').muted), `${w}x${h} 操作バーで消音`);
+  await pg.locator('[data-action="mute"]').click();
 
   // 一覧からの移動
   await pg.locator('ol li').nth(2).locator('button').click();
