@@ -400,16 +400,15 @@ impl Pipeline {
     /// Load the built-in translation model in the background when the
     /// translate chain uses it and it is installed, so the first capture does not pay the
     /// multi-second load. Set `preload = false` in its config to skip.
-    pub fn preload_local_llm(&self) {
+    /// The handle ends when the model is ready.
+    pub fn preload_local_llm(&self) -> Option<std::thread::JoinHandle<()>> {
         let s = self.settings.snapshot();
-        let Some((path, cfg)) = local_llm(&s) else {
-            return;
-        };
+        let (path, cfg) = local_llm(&s)?;
         if cfg.get("preload").and_then(|v| v.as_bool()) == Some(false) {
-            return;
+            return None;
         }
         let use_gpu = s.performance.use_gpu_if_available;
-        crate::providers::translate_llama::preload(path, use_gpu, &cfg);
+        crate::providers::translate_llama::preload(path, use_gpu, &cfg)
     }
 
     /// The file of the built-in translation model when the translate
@@ -424,6 +423,13 @@ impl Pipeline {
     /// window that opens should not wait for them at its first reading.
     pub fn preload_for_reading(&self) {
         self.preload_local_llm();
+        self.preload_ocr();
+    }
+
+    /// Load the first installed local text recogniser in the
+    /// background. A GPU recogniser measures its backends on loading,
+    /// so a reading that started it would wait for the measurement.
+    pub fn preload_ocr(&self) {
         let s = self.settings.snapshot();
         let providers = self.providers.read();
         // In chain order, as `run` falls through: the first local
