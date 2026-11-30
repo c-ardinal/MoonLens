@@ -12,13 +12,19 @@ import type { CssRect } from './lens-overlay';
 
 export type DisplayMode = 'overlay' | 'below' | 'balloon' | 'outside';
 
+/** 直下表示の有効化（利用者の判断で無効化、2026-11-30。処理は保持）。 */
+export const BELOW_ENABLED = false;
+
 /** label は文言のキー ID（表示時は `t()` で取得）。 */
-export const DISPLAY_MODES: { value: DisplayMode; label: string }[] = [
+const ALL_DISPLAY_MODES: { value: DisplayMode; label: string }[] = [
   { value: 'overlay', label: 'lens-display:overlay' },
   { value: 'below', label: 'lens-display:below' },
   { value: 'balloon', label: 'lens-display:balloon' },
   { value: 'outside', label: 'lens-display:outside' }
 ];
+
+/** 選択可能な表示形式（無効化中の形式を除外。保存値の無効な形式は既定値へ）。 */
+export const DISPLAY_MODES = ALL_DISPLAY_MODES.filter((m) => BELOW_ENABLED || m.value !== 'below');
 
 export const DEFAULT_DISPLAY: DisplayMode = 'overlay';
 

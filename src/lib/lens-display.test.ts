@@ -15,7 +15,9 @@ const area = { width: 400, height: 300 };
 
 describe('parseDisplay', () => {
   it('keeps known modes and falls back otherwise', () => {
-    expect(parseDisplay('below')).toBe('below');
+    expect(parseDisplay('balloon')).toBe('balloon');
+    // 無効化中の形式：保存値は既定値へ
+    expect(parseDisplay('below')).toBe('overlay');
     expect(parseDisplay('diagonal')).toBe('overlay');
     expect(parseDisplay(undefined, 'balloon')).toBe('balloon');
   });
@@ -142,6 +144,6 @@ describe('file display', () => {
     expect(marginWidth(100)).toBe(160);
     expect(marginWidth(1000)).toBe(300);
     expect(marginWidth(5000)).toBe(360);
-    expect(FILE_DISPLAY_MODES.map((m) => m.value)).toEqual(['overlay', 'below', 'balloon']);
+    expect(FILE_DISPLAY_MODES.map((m) => m.value)).toEqual(['overlay', 'balloon']);
   });
 });
