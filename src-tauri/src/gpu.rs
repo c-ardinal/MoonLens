@@ -12,11 +12,17 @@
 //! no GPU backend and translates on the CPU instead of the process
 //! failing to start.
 
-/// Call before the llama.cpp backend first initialises. On Windows it
-/// keeps the delay-load hook linked in (nothing else names it).
+/// Call before the llama.cpp backend (or whisper.cpp, which shares its
+/// ggml) first initialises in this process. The GPUs are first listed
+/// in a child process ([`probe`]): a GPU driver that crashes while it is
+/// asked takes down that child only, and this process then leaves the
+/// GPU backends out and runs on the CPU. On Windows it also keeps the
+/// delay-load hook linked in (nothing else names it).
 pub fn prepare() {
     #[cfg(all(windows, target_env = "msvc", feature = "local-llm"))]
     std::hint::black_box(&delay_load::__pfnDliFailureHook2);
+    #[cfg(feature = "local-llm")]
+    let _ = probe::result();
 }
 
 /// GPU devices llama.cpp can offload to, as "backend: description"
@@ -25,6 +31,10 @@ pub fn prepare() {
 #[cfg(feature = "local-llm")]
 pub fn offload_devices() -> Vec<String> {
     use llama_cpp_2::LlamaBackendDeviceType as T;
+    if !crate::providers::translate_llama::cpu_supported() {
+        return Vec::new();
+    }
+    prepare();
     llama_cpp_2::list_llama_ggml_backend_devices()
         .into_iter()
         .filter(|d| matches!(d.device_type, T::Gpu | T::IntegratedGpu))
@@ -67,6 +77,10 @@ pub fn llama_model_params(
 #[cfg(feature = "local-llm")]
 pub fn offload_memory_free() -> Option<u64> {
     use llama_cpp_2::LlamaBackendDeviceType as T;
+    if !crate::providers::translate_llama::cpu_supported() {
+        return None;
+    }
+    prepare();
     let free: u64 = llama_cpp_2::list_llama_ggml_backend_devices()
         .into_iter()
         .filter(|d| matches!(d.device_type, T::Gpu | T::IntegratedGpu))
@@ -81,7 +95,7 @@ pub fn offload_memory_free() -> Option<u64> {
 }
 
 /// A GPU llama.cpp (and whisper.cpp, which shares its ggml) can run on.
-#[derive(Debug, Clone, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct GpuDevice {
     /// e.g. "NVIDIA GeForce RTX 4070".
     pub name: String,
@@ -98,8 +112,25 @@ pub struct GpuDevice {
 /// (empty when inference runs on the CPU only).
 #[cfg(feature = "local-llm")]
 pub fn devices() -> Vec<GpuDevice> {
+    // Listing initialises llama.cpp's CPU backend, built for x86-64-v3:
+    // on an older CPU it would end the process with an illegal
+    // instruction (the setup wizard reports the CPU instead).
+    if !crate::providers::translate_llama::cpu_supported() {
+        return Vec::new();
+    }
+    match probe::result() {
+        probe::Outcome::Listed(gpus) => gpus.clone(),
+        probe::Outcome::Crashed(_) => Vec::new(),
+        probe::Outcome::Unavailable => list_in_process(),
+    }
+}
+
+/// [`devices`] asked of llama.cpp in this process.
+#[cfg(feature = "local-llm")]
+fn list_in_process() -> Vec<GpuDevice> {
     use llama_cpp_2::LlamaBackendDeviceType as T;
-    prepare();
+    #[cfg(all(windows, target_env = "msvc"))]
+    std::hint::black_box(&delay_load::__pfnDliFailureHook2);
     llama_cpp_2::list_llama_ggml_backend_devices()
         .into_iter()
         .filter(|d| matches!(d.device_type, T::Gpu | T::IntegratedGpu))
@@ -115,6 +146,200 @@ pub fn devices() -> Vec<GpuDevice> {
 #[cfg(not(feature = "local-llm"))]
 pub fn devices() -> Vec<GpuDevice> {
     Vec::new()
+}
+
+/// Listing the GPUs in a child process (`<exe> --gpu-probe`), so that a
+/// GPU driver that crashes while it is asked cannot take the app with
+/// it.
+#[cfg(feature = "local-llm")]
+pub mod probe {
+    use std::io::Read;
+    use std::process::{Command, Stdio};
+    use std::sync::OnceLock;
+    use std::time::{Duration, Instant};
+
+    use super::GpuDevice;
+
+    /// `<exe> --gpu-probe`: print the GPUs and exit.
+    pub const FLAG: &str = "--gpu-probe";
+    /// Prefix of the child's answer line (the GPU libraries may print
+    /// their own lines too).
+    const MARK: &str = "MOONLENS-GPUS:";
+    /// A driver that hangs counts as failed.
+    const TIMEOUT: Duration = Duration::from_secs(30);
+    const NOTICE_ID: &str = "gpu-driver-failed";
+
+    #[derive(Debug, Clone, PartialEq)]
+    pub enum Outcome {
+        Listed(Vec<GpuDevice>),
+        /// The child crashed or hung (detail for the log): the GPU
+        /// backends are left out of this process.
+        Crashed(String),
+        /// The child could not be started: listed in this process.
+        Unavailable,
+    }
+
+    /// The child's side. Returns whether the arguments asked for it
+    /// (then the caller exits).
+    pub fn child_main() -> bool {
+        if !std::env::args().any(|a| a == FLAG) {
+            return false;
+        }
+        let gpus = super::list_in_process();
+        println!(
+            "{MARK}{}",
+            serde_json::to_string(&gpus).unwrap_or_else(|_| "[]".into())
+        );
+        true
+    }
+
+    /// Run the probe once per process (later calls return the first
+    /// answer). On a crash the GPU backends are switched off for this
+    /// process before anything initialises them, and the user is told.
+    pub fn result() -> &'static Outcome {
+        static RESULT: OnceLock<Outcome> = OnceLock::new();
+        RESULT.get_or_init(|| {
+            if !crate::providers::translate_llama::cpu_supported() {
+                return Outcome::Listed(Vec::new());
+            }
+            let outcome = match std::env::current_exe() {
+                Ok(exe) => {
+                    let mut cmd = Command::new(exe);
+                    cmd.arg(FLAG);
+                    run(cmd, TIMEOUT)
+                }
+                Err(_) => Outcome::Unavailable,
+            };
+            match &outcome {
+                Outcome::Listed(gpus) => tracing::info!("gpu probe: {} GPU(s)", gpus.len()),
+                Outcome::Crashed(detail) => {
+                    tracing::error!("gpu probe failed ({detail}); GPU backends switched off");
+                    disable_gpu_backends();
+                    crate::notices::push(
+                        NOTICE_ID,
+                        crate::tr!("gpu:driver_failed_running_on_cpu"),
+                        None,
+                    );
+                }
+                Outcome::Unavailable => tracing::warn!("gpu probe could not start"),
+            }
+            outcome
+        })
+    }
+
+    /// Leave llama.cpp's GPU backends out of this process. Read when its
+    /// backend registry initialises, which [`super::prepare`] precedes.
+    fn disable_gpu_backends() {
+        std::env::set_var("GGML_DISABLE_VULKAN", "1");
+    }
+
+    /// Run `cmd` (a probe child) and read its answer.
+    pub fn run(mut cmd: Command, timeout: Duration) -> Outcome {
+        cmd.stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            cmd.creation_flags(CREATE_NO_WINDOW);
+        }
+        let Ok(mut child) = cmd.spawn() else {
+            return Outcome::Unavailable;
+        };
+        let mut stdout = child.stdout.take();
+        let reader = std::thread::spawn(move || {
+            let mut out = String::new();
+            if let Some(s) = stdout.as_mut() {
+                let _ = s.read_to_string(&mut out);
+            }
+            out
+        });
+        let start = Instant::now();
+        let status = loop {
+            match child.try_wait() {
+                Ok(Some(status)) => break status,
+                Ok(None) if start.elapsed() < timeout => {
+                    std::thread::sleep(Duration::from_millis(20))
+                }
+                Ok(None) => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Outcome::Crashed(format!("no answer in {} s", timeout.as_secs()));
+                }
+                Err(e) => return Outcome::Crashed(e.to_string()),
+            }
+        };
+        let out = reader.join().unwrap_or_default();
+        if !status.success() {
+            return Outcome::Crashed(describe(&status));
+        }
+        out.lines()
+            .find_map(|l| l.strip_prefix(MARK))
+            .and_then(|json| serde_json::from_str(json).ok())
+            .map_or_else(|| Outcome::Crashed("no answer".into()), Outcome::Listed)
+    }
+
+    /// Exit code (Windows: as the NTSTATUS it usually is) or signal.
+    fn describe(status: &std::process::ExitStatus) -> String {
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::ExitStatusExt;
+            if let Some(sig) = status.signal() {
+                return format!("signal {sig}");
+            }
+        }
+        match status.code() {
+            Some(code) => format!("exit 0x{:08X}", code as u32),
+            None => "ended".into(),
+        }
+    }
+
+    #[cfg(all(test, unix))]
+    mod tests {
+        use super::*;
+
+        fn sh(script: &str) -> Command {
+            let mut c = Command::new("sh");
+            c.arg("-c").arg(script);
+            c
+        }
+
+        #[test]
+        fn the_answer_line_is_read_among_other_output() {
+            let gpus = r#"[{"name":"GPU","backend":"Vulkan","memory_total":1,"integrated":true}]"#;
+            let out = run(sh(&format!("echo noise; echo '{MARK}{gpus}'")), TIMEOUT);
+            let Outcome::Listed(list) = out else {
+                panic!("{out:?}")
+            };
+            assert_eq!(list.len(), 1);
+            assert!(list[0].integrated);
+        }
+
+        #[test]
+        fn a_crashing_child_is_reported_not_followed() {
+            let out = run(sh("kill -SEGV $$"), TIMEOUT);
+            assert!(
+                matches!(out, Outcome::Crashed(ref d) if d.contains("signal")),
+                "{out:?}"
+            );
+        }
+
+        #[test]
+        fn a_hanging_child_is_stopped() {
+            let out = run(sh("sleep 10"), Duration::from_millis(200));
+            assert!(
+                matches!(out, Outcome::Crashed(ref d) if d.contains("no answer")),
+                "{out:?}"
+            );
+        }
+
+        #[test]
+        fn a_missing_program_falls_back_to_listing_here() {
+            let out = run(Command::new("/nonexistent/moonlens"), TIMEOUT);
+            assert_eq!(out, Outcome::Unavailable);
+        }
+    }
 }
 
 #[cfg(all(windows, target_env = "msvc", feature = "local-llm"))]

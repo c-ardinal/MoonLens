@@ -15,6 +15,7 @@ pub mod capture;
 pub mod clipboard;
 pub mod conversation;
 pub mod cpu;
+pub mod crash_guard;
 pub mod document_page;
 pub mod erase;
 pub mod file_subtitle;
@@ -70,6 +71,7 @@ pub mod trigger_watch;
 #[cfg(windows)]
 pub mod trigger_win;
 pub mod user_error;
+pub mod vc_runtime;
 #[cfg(windows)]
 mod webview2;
 
@@ -81,6 +83,14 @@ use tracing_subscriber::{fmt, prelude::*, reload, EnvFilter, Registry};
 static LOG_FILTER: OnceLock<reload::Handle<EnvFilter, Registry>> = OnceLock::new();
 
 pub fn run() {
+    // Helper processes of this executable: no app, no splash.
+    #[cfg(feature = "local-llm")]
+    if gpu::probe::child_main() {
+        return;
+    }
+    if crash_guard::report_main() {
+        return;
+    }
     startup::begin();
     let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
     let (filter, handle) = reload::Layer::new(filter);
@@ -109,7 +119,13 @@ pub fn run() {
     std::panic::set_hook(Box::new(move |info| {
         tracing::error!("panic: {info}");
         default_hook(info);
+        // The process ends here: say so instead of vanishing.
+        if cfg!(panic = "abort") {
+            crash_guard::on_crash(crash_guard::Cause::Unknown, "panic");
+        }
     }));
+    crash_guard::install(log_dir().as_deref());
+    crash_guard::notice_previous();
     #[cfg(windows)]
     if let Err(e) = tauri::webview_version() {
         tracing::error!("WebView2 runtime not found: {e}");

@@ -58,6 +58,8 @@
   let fractions = $state<Record<string, number>>({});
   let errors = $state<Record<string, string>>({});
   let running = $state(false);
+  /** 取得失敗後の選定復帰で再読込中（確定操作を無効化）。 */
+  let reloading = $state(false);
   let current = $state<DownloadItem | null>(null);
   const unlisteners: (() => void)[] = [];
 
@@ -181,11 +183,17 @@
 
   /** 取得失敗後のモデル選定への復帰：取得状況を再読込（取得済みの選択は反映済み）。 */
   async function backToSelect() {
+    // 取得段階から先に離脱（キューの消去で「完了」表示・開始ボタンが一時的に出現するのを防止）。
+    step = 'select';
+    reloading = true;
     queue = [];
     states = {};
     errors = {};
-    await load();
-    step = 'select';
+    try {
+      await load();
+    } finally {
+      reloading = false;
+    }
   }
 
   async function finish() {
@@ -228,6 +236,9 @@
           </dl>
         {/if}
       </section>
+      {#if report && !report.profile.cpu_supported}
+        <p class="px-win error" role="alert">{t('user-error:unsupported_cpu_avx2_and_fma_required')}</p>
+      {/if}
       <p class="lead">
         {t('setup:recommends_a_model_for_each_feature_from')}
       </p>
@@ -309,7 +320,7 @@
 
   <footer class="actions">
     {#if step === 'check'}
-      <button class="px-btn primary" disabled={!report && !loadError} onclick={toSelect}>{t('setup:next')}</button>
+      <button class="px-btn primary" disabled={(!report && !loadError) || report?.profile.cpu_supported === false} onclick={toSelect}>{t('setup:next')}</button>
     {:else if step === 'select'}
       <p class="sum" class:warn={short}>
         {free != null
@@ -317,7 +328,7 @@
           : t('setup:total_total', { total: formatBytes(total) })}{short ? t('setup:not_enough_free_space') : ''}
       </p>
       <button class="px-btn" onclick={() => (step = 'check')}>{t('setup:back')}</button>
-      <button class="px-btn primary" disabled={short} onclick={approve}>
+      <button class="px-btn primary" disabled={short || reloading} onclick={approve}>
         {planned.length ? t('setup:accept_and_download') : t('setup:apply')}
       </button>
     {:else if step === 'consent'}

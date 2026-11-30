@@ -164,6 +164,7 @@ describe('hardwareLines', () => {
         gpus: [g],
         disk_free: 200 * 1_073_741_824,
         use_gpu: true,
+        cpu_supported: true,
         ...over
       },
       accelerator: gpu ? g : null,
@@ -206,7 +207,8 @@ describe('inferenceDevice', () => {
     ram_total: 32 * 1_073_741_824,
     gpus,
     disk_free: null,
-    use_gpu: true
+    use_gpu: true,
+    cpu_supported: true
   });
   const rtx = { name: 'RTX 4080', backend: 'Vulkan', memory_total: 16 * 1_073_741_824, integrated: false };
   const igpu = { name: 'UHD 770', backend: 'Vulkan', memory_total: 8 * 1_073_741_824, integrated: true };

@@ -53,6 +53,8 @@ pub struct SystemProfile {
     pub disk_free: Option<u64>,
     /// `performance.use_gpu_if_available`.
     pub use_gpu: bool,
+    /// The CPU runs the bundled translation engine (x86-64-v3 on x86).
+    pub cpu_supported: bool,
 }
 
 impl SystemProfile {
@@ -81,6 +83,7 @@ impl SystemProfile {
             gpus: crate::gpu::devices(),
             disk_free,
             use_gpu,
+            cpu_supported: crate::providers::translate_llama::cpu_supported(),
         }
     }
 
@@ -198,6 +201,7 @@ mod tests {
             gpus,
             disk_free: None,
             use_gpu: true,
+            cpu_supported: true,
         }
     }
 
