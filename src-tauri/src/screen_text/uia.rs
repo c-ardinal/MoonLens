@@ -274,7 +274,7 @@ fn read_area(
         cover_only,
     } in windows_over(area, see_through)
     {
-        if Instant::now() >= deadline {
+        if Instant::now() >= deadline || mouse_held() {
             break;
         }
         if cover_only {
