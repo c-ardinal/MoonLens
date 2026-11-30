@@ -151,12 +151,6 @@ Windows でも検証。配布物（Windows はポータブル zip）はタグ pu
 方針は [docs/ci-and-release-policy.md](ci-and-release-policy.md)、
 リリース手順は [docs/RELEASING.md](RELEASING.md)。
 
-## 設計ドキュメント
-
-実装方針の全体像は Plan ファイルに集約：
-[plan.md](plan.md)（本リポジトリのスナップショット版）
-
-
 ## README の画像
 
 ロゴ（ホーム左上・スプラッシュと同一の描画）と画面写真は、UI 監査と同一の IPC モックで生成。
