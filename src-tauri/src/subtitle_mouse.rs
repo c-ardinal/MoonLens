@@ -131,6 +131,10 @@ pub async fn run(app: AppHandle, label: String) {
         // Re-apply now and then: showing the window again can reset it.
         if applied != Some(take) || resend {
             if win.set_ignore_cursor_events(!take).is_ok() {
+                // The style change may drop the transparency.
+                if applied != Some(take) {
+                    crate::window_alpha::refresh(&win);
+                }
                 applied = Some(take);
             }
             since_apply = 0;
