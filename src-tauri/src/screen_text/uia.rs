@@ -431,7 +431,9 @@ fn collect(
     }
     if let Some(children) = children {
         for i in 0..count {
-            if Instant::now() >= deadline {
+            // Checked before every request: a press stops the whole walk,
+            // not only the branch it was noticed in.
+            if Instant::now() >= deadline || mouse_held() {
                 return;
             }
             // SAFETY: index inside the array's length.
