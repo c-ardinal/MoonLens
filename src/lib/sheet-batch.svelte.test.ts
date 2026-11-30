@@ -4,6 +4,7 @@ import { BatchReset, SheetBatch } from './sheet-batch.svelte';
 /** 翻訳の模擬：呼出し順を記録、`hold` の項目は解除まで保留。 */
 function fake(total: number, failing: number[] = []) {
   const calls: string[] = [];
+  const turns = new Map<number, number>();
   const done = new Set<string>();
   const held = new Map<number, () => void>();
   const hold = new Set<number>();
@@ -15,10 +16,11 @@ function fake(total: number, failing: number[] = []) {
       done.add(`${target}|${index}`);
       return `${index}-${target}`;
     },
-    done: (index, target) => done.has(`${target}|${index}`)
+    done: (index, target) => done.has(`${target}|${index}`),
+    variant: (index) => turns.get(index) ?? 0
   });
   batch.reset(total);
-  return { batch, calls, done, hold, held };
+  return { batch, calls, done, hold, held, turns };
 }
 const settle = async () => {
   for (let i = 0; i < 20; i++) await Promise.resolve();
@@ -111,4 +113,30 @@ describe('SheetBatch', () => {
     expect(calls).toEqual(['0:ja:1']);
     expect(batch.total).toBe(1);
   });
+
+  it('does not share a running translation of another rotation', async () => {
+    const { batch, calls, hold, held, turns } = fake(1);
+    hold.add(0);
+    void batch.request(0, 'ja', 1);
+    await settle();
+    turns.set(0, 90);
+    hold.delete(0);
+    const rotated = batch.request(0, 'ja', 2);
+    held.get(0)!();
+    expect(await rotated).toBe('0-ja');
+    expect(calls).toEqual(['0:ja:1', '0:ja:2']);
+  });
+
+  it('follows a target shown from cache, for progress, export and background work', async () => {
+    const { batch, calls, done } = fake(2);
+    await batch.request(0, 'en', 1);
+    await settle();
+    done.add('ja|0');
+    batch.use('ja');
+    expect(batch.target).toBe('ja');
+    await settle();
+    expect(calls.at(-1)).toBe('1:ja:0');
+    expect(batch.finished).toBe(2);
+  });
 });
+

@@ -118,7 +118,7 @@
       detail = e;
       return;
     }
-    if (detail?.id !== e.id) detail = null;
+    if (untrack(() => detail?.id) !== e.id) detail = null;
     fullOf(e).then((full) => {
       if (current?.id === full.id) detail = full;
     });

@@ -14,10 +14,19 @@ export interface BatchDeps<R> {
   translate(index: number, target: string, run: number, bytes?: Uint8Array): Promise<R>;
   /** 項目の翻訳済み（訳文言語・現在の回転で完了）の判定。 */
   done(index: number, target: string): boolean;
+  /** 項目の現在の入力の識別（回転等）。識別の異なる処理中の翻訳は表示の要求と非共有。 */
+  variant?(index: number): string | number;
 }
 
 type Waiter<R> = { ok: (r: R) => void; fail: (e: unknown) => void };
-type Request<R> = { index: number; target: string; run: number; bytes?: Uint8Array; waiters: Waiter<R>[] };
+type Request<R> = {
+  index: number;
+  target: string;
+  variant: string | number;
+  run: number;
+  bytes?: Uint8Array;
+  waiters: Waiter<R>[];
+};
 
 export class SheetBatch<R> {
   /** 項目数（0：一括翻訳なし）。 */
@@ -64,16 +73,35 @@ export class SheetBatch<R> {
     this.running = false;
   }
 
+  /**
+   * 表示中の訳文言語（翻訳済みの表示を含む）。変更時は全項目を新しい言語で再開
+   * （出力・進捗も新しい言語）。
+   */
+  use(target: string) {
+    if (this.#retarget(target)) this.#kick();
+  }
+
+  /** 訳文言語の切替（変更の有無を返却）。 */
+  #retarget(target: string): boolean {
+    if (target === this.#target) return false;
+    this.#target = target;
+    this.#failures.clear();
+    this.failed = 0;
+    this.#count();
+    return true;
+  }
+
+  #variant(index: number): string | number {
+    return this.#deps.variant?.(index) ?? 0;
+  }
+
   /** 表示中の項目の翻訳を要求（最優先）。訳文言語の変更時は全項目を新しい言語で再開。 */
   request(index: number, target: string, run: number, bytes?: Uint8Array): Promise<R> {
-    if (target !== this.#target) {
-      this.#target = target;
-      this.#failures.clear();
-      this.failed = 0;
-    }
+    this.#retarget(target);
+    const variant = this.#variant(index);
     return new Promise<R>((ok, fail) => {
       const cur = this.#current;
-      if (cur && cur.index === index && cur.target === target) {
+      if (cur && cur.index === index && cur.target === target && cur.variant === variant) {
         cur.waiters.push({ ok, fail });
         return;
       }
@@ -83,7 +111,7 @@ export class SheetBatch<R> {
         r.waiters.forEach((w) => w.fail(new BatchReset()));
         return false;
       });
-      this.#requests.unshift({ index, target, run, bytes, waiters: [{ ok, fail }] });
+      this.#requests.unshift({ index, target, variant, run, bytes, waiters: [{ ok, fail }] });
       this.#count();
       this.#kick();
     });
@@ -121,7 +149,7 @@ export class SheetBatch<R> {
     const target = this.#target;
     if (this.stopped || target == null) return null;
     for (let i = 0; i < this.total; i++) {
-      if (!this.#failures.has(i) && !this.#deps.done(i, target)) return { index: i, target, run: 0, waiters: [] };
+      if (!this.#failures.has(i) && !this.#deps.done(i, target)) return { index: i, target, variant: this.#variant(i), run: 0, waiters: [] };
     }
     return null;
   }

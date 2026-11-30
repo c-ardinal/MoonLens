@@ -139,6 +139,10 @@
     done: (index, target) => {
       const item = sheets[index];
       return !!item && resultOf(item, target) !== null;
+    },
+    variant: (index) => {
+      const item = sheets[index];
+      return item ? (turns.get(sheetKey(item.path, item.page)) ?? 0) : 0;
     }
   });
 
@@ -152,7 +156,11 @@
       bytes,
       name: sheetName(item),
       translate: (shown, run, target) => batch.request(index, target, run, shown),
-      cached: (target) => results.get(resultKey(target, turn, key)) ?? null
+      cached: (target) => {
+        // 翻訳済みの表示も訳文言語の切替（出力・一括翻訳の言語を表示へ同期）
+        batch.use(target);
+        return results.get(resultKey(target, turn, key)) ?? null;
+      }
     };
     view = 'image';
   }
