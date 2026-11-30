@@ -162,9 +162,10 @@ impl Rect {
 struct Over {
     hwnd: HWND,
     frame: Rect,
-    /// A window of MoonLens itself: in the picture (unless it is one of
-    /// the windows the capture leaves out), never read.
-    own: bool,
+    /// A window of MoonLens itself (in the picture unless the capture
+    /// leaves it out) or a click-through overlay: covers what lies under
+    /// it, never read.
+    cover_only: bool,
 }
 
 /// Visible top-level windows over `area`, topmost first, with their
@@ -190,14 +191,11 @@ fn windows_over(area: Rect, see_through: &[isize]) -> Vec<Over> {
             }
             let mut pid = 0u32;
             GetWindowThreadProcessId(hwnd, Some(&mut pid));
-            // Click-through overlays (layered and transparent) show what
-            // lies under them.
+            // Click-through overlays (layered and transparent) may draw
+            // over what lies under them anywhere: covers only, not read.
             let ex = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
-            if ex & (WS_EX_LAYERED.0 | WS_EX_TRANSPARENT.0)
-                == (WS_EX_LAYERED.0 | WS_EX_TRANSPARENT.0)
-            {
-                return true.into();
-            }
+            let overlay = ex & (WS_EX_LAYERED.0 | WS_EX_TRANSPARENT.0)
+                == (WS_EX_LAYERED.0 | WS_EX_TRANSPARENT.0);
             let mut cloaked = 0u32;
             let got = DwmGetWindowAttribute(
                 hwnd,
@@ -224,7 +222,7 @@ fn windows_over(area: Rect, see_through: &[isize]) -> Vec<Over> {
                 walk.found.push(Over {
                     hwnd,
                     frame: r,
-                    own: pid == walk.own,
+                    cover_only: pid == walk.own || overlay,
                 });
             }
         }
@@ -255,11 +253,16 @@ fn read_area(
     let mut out: Vec<ScreenLine> = Vec::new();
     // Frames of the windows above the one being read.
     let mut above: Vec<Rect> = Vec::new();
-    for Over { hwnd, frame, own } in windows_over(area, see_through) {
+    for Over {
+        hwnd,
+        frame,
+        cover_only,
+    } in windows_over(area, see_through)
+    {
         if Instant::now() >= deadline {
             break;
         }
-        if own {
+        if cover_only {
             // Covers what lies under it; OCR reads it.
             if frame.contains(&area) {
                 break;
