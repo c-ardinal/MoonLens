@@ -20,10 +20,10 @@
 
   /**
    * ウィンドウ翻訳のタイトルバー（共通部品 WindowTitleBar の項目定義）。
-   * 常時表示：再取得 | 翻訳先 | 操作透過 | 縦メニュー | 位置固定・最大化・閉じる（幅不足時は保持順位の低い順に
-   * 縦メニューへ収納）。他は最初から縦メニュー内へ名称付きで配置（ON/OFF は右端のスイッチ）。
-   * 縦メニューの順：ウィンドウ追加 | コピー・内容説明 | 連続翻訳・読取方式 | 表示形式・テキスト表示・原文・読上 |
-   * 自動非表示・吸着。
+   * 操作ボタン（常時表示）：ウィンドウ追加 | 再取得・コピー・内容説明 | 翻訳先 | 操作透過・吸着 | 縦メニュー |
+   * 位置固定・最大化・閉じる（幅不足時は保持順位の低い順に縦メニューへ収納）。
+   * 設定項目は最初から縦メニュー内へ名称付きで配置（ON/OFF は右端のスイッチ）。順：連続翻訳・読取方式 |
+   * 表示形式・テキスト表示・原文・読上 | 自動非表示。
    */
   let {
     continuous,
@@ -180,7 +180,7 @@
       key: 'copy',
       side: 0,
       group: 1,
-      menu: true,
+      keep: 3,
       icon: ClipboardCopy,
       label: t('common:copy'),
       title: t('lens-actions:copy_ctrl_c'),
@@ -192,7 +192,7 @@
       key: 'explain',
       side: 0,
       group: 1,
-      menu: true,
+      keep: 1,
       icon: Languages,
       label: t('lens-actions:explain'),
       title: t('lens-actions:explain'),
@@ -264,7 +264,7 @@
     ),
     operateItem(operate, operateKey, onoperate, { side: 1, group: 4, keep: 11 }),
     autoHideItem(autoHide, autoHideKey, onautohide, { side: 1, group: 4, menu: true }),
-    attachItem(attachedTo, attachOpen, onattach, { side: 1, group: 4, menu: true }),
+    attachItem(attachedTo, attachOpen, onattach, { side: 1, group: 4, keep: 10 }),
     ...windowItems(maximized, onmaximize, onclose, 4, { pinned, run: onpin })
   ]);
 </script>

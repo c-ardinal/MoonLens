@@ -18,9 +18,11 @@
 //! answer, it cannot react to the mouse. So the tree is fetched one
 //! level at a time ([`IUIAutomationElement::BuildUpdatedCache`] of an
 //! element and its children), only down the branches that reach into
-//! the area, never the whole window in one call; and nothing is asked
-//! while a mouse button is held (a drag or a click in progress), the
-//! rest then left to OCR.
+//! the area, never the whole window in one call. Even short calls
+//! delay input that arrives while one is being answered, so nothing is
+//! asked while the user works the mouse or keyboard: a read starts only
+//! after [`QUIET`] without input (and without a button held) and stops
+//! at the next input, the rest then left to OCR.
 
 use std::cell::RefCell;
 use std::time::{Duration, Instant};
@@ -37,10 +39,12 @@ use windows::Win32::System::Ole::{
     SafeArrayAccessData, SafeArrayDestroy, SafeArrayGetLBound, SafeArrayGetUBound,
     SafeArrayUnaccessData,
 };
+use windows::Win32::System::SystemInformation::GetTickCount;
 use windows::Win32::System::Variant::VARIANT;
 use windows::Win32::UI::Accessibility::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetAsyncKeyState, VK_LBUTTON, VK_MBUTTON, VK_RBUTTON, VK_XBUTTON1, VK_XBUTTON2,
+    GetAsyncKeyState, GetLastInputInfo, LASTINPUTINFO, VK_LBUTTON, VK_MBUTTON, VK_RBUTTON,
+    VK_XBUTTON1, VK_XBUTTON2,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GetWindowLongW, GetWindowThreadProcessId, IsIconic, IsWindowVisible, GWL_EXSTYLE,
@@ -63,6 +67,8 @@ const MAX_LINES_PER_RANGE: usize = 400;
 /// under a window above, before it counts as partly covered (boxes
 /// include some padding around the text).
 const EDGE_SLACK: i32 = 2;
+/// Time without user input before applications are asked for text.
+const QUIET: Duration = Duration::from_millis(1000);
 /// Characters of one line at most.
 const MAX_LINE_CHARS: i32 = 2000;
 
@@ -70,7 +76,7 @@ pub struct Automation;
 
 impl ScreenText for Automation {
     fn read(&self, area: GlobalRect, see_through: &[isize]) -> Vec<ScreenLine> {
-        if mouse_held() {
+        if user_busy() {
             return Vec::new();
         }
         let deadline = Instant::now() + BUDGET;
@@ -274,7 +280,7 @@ fn read_area(
         cover_only,
     } in windows_over(area, see_through)
     {
-        if Instant::now() >= deadline || mouse_held() {
+        if Instant::now() >= deadline || user_busy() {
             break;
         }
         if cover_only {
@@ -355,13 +361,29 @@ fn shows_its_name(t: UIA_CONTROLTYPE_ID) -> bool {
     .contains(&t)
 }
 
-/// A mouse button is down: the user is clicking or dragging, maybe on
-/// the window being read.
-fn mouse_held() -> bool {
-    [VK_LBUTTON, VK_RBUTTON, VK_MBUTTON, VK_XBUTTON1, VK_XBUTTON2]
+/// The user works the mouse or keyboard: input within [`QUIET`], or a
+/// mouse button held (a drag or a click in progress, maybe on the
+/// window being read). Unknown counts as busy.
+fn user_busy() -> bool {
+    let held = [VK_LBUTTON, VK_RBUTTON, VK_MBUTTON, VK_XBUTTON1, VK_XBUTTON2]
         .into_iter()
         // SAFETY: plain query of the asynchronous key state.
-        .any(|k| unsafe { GetAsyncKeyState(i32::from(k.0)) } as u16 & 0x8000 != 0)
+        .any(|k| unsafe { GetAsyncKeyState(i32::from(k.0)) } as u16 & 0x8000 != 0);
+    if held {
+        return true;
+    }
+    let mut last = LASTINPUTINFO {
+        cbSize: std::mem::size_of::<LASTINPUTINFO>() as u32,
+        dwTime: 0,
+    };
+    // SAFETY: `last` is a valid, sized LASTINPUTINFO.
+    if !unsafe { GetLastInputInfo(&mut last) }.as_bool() {
+        return true;
+    }
+    // SAFETY: plain query of the tick counter.
+    let now = unsafe { GetTickCount() };
+    // Both wrap after 49.7 days; the difference does not.
+    u128::from(now.wrapping_sub(last.dwTime)) < QUIET.as_millis()
 }
 
 /// Text of `el` (itself and its children cached with `cache`) and of
@@ -373,7 +395,7 @@ fn collect(
     deadline: Instant,
     out: &mut Vec<ScreenLine>,
 ) {
-    if Instant::now() >= deadline || mouse_held() {
+    if Instant::now() >= deadline || user_busy() {
         return;
     }
     // SAFETY: cached property reads of a cached element.
@@ -431,9 +453,9 @@ fn collect(
     }
     if let Some(children) = children {
         for i in 0..count {
-            // Checked before every request: a press stops the whole walk,
+            // Checked before every request: new input stops the whole walk,
             // not only the branch it was noticed in.
-            if Instant::now() >= deadline || mouse_held() {
+            if Instant::now() >= deadline || user_busy() {
                 return;
             }
             // SAFETY: index inside the array's length.
@@ -494,7 +516,7 @@ unsafe fn range_lines(
             TextPatternRangeEndpoint_Start,
         )?;
         for _ in 0..MAX_LINES_PER_RANGE {
-            if Instant::now() >= deadline || mouse_held() {
+            if Instant::now() >= deadline || user_busy() {
                 break;
             }
             line.ExpandToEnclosingUnit(TextUnit_Line)?;
