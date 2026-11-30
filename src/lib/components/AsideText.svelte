@@ -7,12 +7,14 @@
     hitIndex,
     placeBalloon,
     placeBands,
+    placeRuby,
+    splitByWeights,
     stackInColumn,
     type Size
   } from '$lib/lens-display';
 
   /**
-   * 原文を遮蔽しない訳文表示（表示形式 `below`・`balloon`、`lens-display.ts`）。
+   * 原文を遮蔽しない訳文表示（表示形式 `ruby`・`below`・`balloon`、`lens-display.ts`）。
    * ウィンドウ翻訳・ファイル翻訳の共通部品。親要素（原文の範囲、position 指定済）の座標系で描画。
    */
   export type AsideItem = {
@@ -22,6 +24,8 @@
     text: string;
     /** 原文の行高（CSS px）。訳文帯の文字サイズの基準。 */
     lineHeight: number;
+    /** 原文の行（上から順、CSS px）。null：行単位の配置不可（縦書き等、ルビは吹出しへ退避）。 */
+    lines: CssRect[] | null;
     /** 原文の文字色・背景色（不明時は null：既定の配色）。 */
     color: string | null;
     background: string | null;
@@ -42,7 +46,7 @@
     onunplaced,
     onextent
   }: {
-    mode: 'below' | 'balloon';
+    mode: 'ruby' | 'below' | 'balloon';
     items: AsideItem[];
     /** 非遮蔽の対象（認識済の全原文）。 */
     obstacles: CssRect[];
@@ -145,9 +149,44 @@
     for (const k of Object.keys(marginHeights)) if (!keys.has(k)) delete marginHeights[k];
   });
 
-  /** 吹出し：ポインター位置の段落。 */
+  /** 行間ルビ：段落単位の配置（余白不足の段落は対象外、吹出しへ退避）。 */
+  const ruby = $derived.by(() => {
+    if (mode !== 'ruby') return null;
+    const out: { it: AsideItem; font: number; parts: { text: string; at: CssRect }[] }[] = [];
+    const rest: AsideItem[] = [];
+    for (const it of items) {
+      const layout = it.lines?.length ? placeRuby(it.lines, obstacles, area, 10 / zoom) : null;
+      if (!layout || !it.lines) {
+        rest.push(it);
+        continue;
+      }
+      const texts = splitByWeights(
+        it.text,
+        it.lines.map((l) => l.width)
+      );
+      out.push({
+        it,
+        font: layout.font,
+        parts: layout.slots.map((at, i) => ({ text: texts[i] ?? '', at })).filter((p) => p.text)
+      });
+    }
+    return { out, rest };
+  });
+  /** ルビ：原文の行幅を超える訳文は横方向へ縮小（下限 0.5 倍）。 */
+  function fitWidth(node: HTMLElement, width: number) {
+    const apply = (w: number) => {
+      node.style.transform = '';
+      const natural = node.scrollWidth;
+      if (natural > w && natural > 0) node.style.transform = `scaleX(${Math.max(0.5, w / natural)})`;
+    };
+    apply(width);
+    return { update: apply };
+  }
+
+  /** 吹出し：ポインター位置の段落（ルビ表示では配置不可の段落のみ）。 */
+  const balloonItems = $derived(mode === 'balloon' ? items : mode === 'ruby' ? (ruby?.rest ?? []) : []);
   const hit = $derived(
-    mode === 'balloon' && pointer ? items[hitIndex(items.map((it) => it.rect), pointer.x, pointer.y)] ?? null : null
+    pointer ? (balloonItems[hitIndex(balloonItems.map((it) => it.rect), pointer.x, pointer.y)] ?? null) : null
   );
   /**
    * 表示中の吹出しの段落。段落外への移動後も一定時間、吹出し上では継続して維持
@@ -170,7 +209,7 @@
     dropTimer = setTimeout(() => (activeKey = null), BALLOON_KEEP_MS);
   });
   $effect(() => () => clearTimeout(dropTimer));
-  const active = $derived(mode === 'balloon' && activeKey ? (items.find((it) => it.key === activeKey) ?? null) : null);
+  const active = $derived(activeKey ? (balloonItems.find((it) => it.key === activeKey) ?? null) : null);
   let balloonSize = $state<Size>({ width: 0, height: 0 });
   /** 吹出しの訳文が領域の高さを超過（超過分は吹出し内で縦スクロール、退避先へも表示）。 */
   let balloonOverflow = $state(false);
@@ -231,6 +270,22 @@
   {/each}
 {/if}
 
+{#if ruby}
+  {#each ruby.out as r (r.it.key)}
+    {#each r.parts as p, i (i)}
+      <div
+        class="ruby"
+        class:selectable
+        style="left: {p.at.left}px; top: {p.at.top}px; width: {p.at.width}px; height: {p.at.height}px;
+               font-size: {r.font}px; font-family: {fontFamily}; font-weight: {weight ?? 'normal'}; opacity: {opacity};
+               --ink: {r.it.color ?? '#f4f4f5'}; --halo: {r.it.background ?? 'rgba(24, 24, 28, 0.9)'};"
+      >
+        <span use:fitWidth={p.at.width}>{p.text}</span>
+      </div>
+    {/each}
+  {/each}
+{/if}
+
 {#if active}
   <div
     class="mark"
@@ -285,6 +340,23 @@
     user-select: text;
     -webkit-user-select: text;
     cursor: text;
+  }
+  /* 行間ルビ：原文の文字色へ強調色を混合、背景色の縁取りで判読性を確保 */
+  .ruby {
+    position: absolute;
+    box-sizing: border-box;
+    overflow: visible;
+    white-space: nowrap;
+    line-height: 1.15;
+    pointer-events: none;
+    color: color-mix(in srgb, var(--ink) 70%, var(--ml-accent, rgb(139, 92, 246)));
+    text-shadow:
+      0 0 2px var(--halo),
+      0 0 2px var(--halo);
+  }
+  .ruby span {
+    display: inline-block;
+    transform-origin: left center;
   }
   /* 吹出し対象の段落：半透明の強調（原文は非遮蔽） */
   .mark {

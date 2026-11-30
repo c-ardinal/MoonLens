@@ -2,15 +2,19 @@
  * 訳文の表示形式（ウィンドウ翻訳・ファイル翻訳の共通部品）。描画：`AsideText.svelte`。
  *
  * - `overlay`：原文の位置へ訳文を重畳（従来の表示、既定値）。
+ * - `ruby`：原文の各行の行間（直下、余白不足時は直上）へ小型の訳文。段落の訳文を語句の境界で行単位へ分配。
+ *   余白が文字サイズの下限未満の段落は吹出し（ポインター位置）へ退避。
  * - `below`：段落の直下の空白へ訳文帯を配置。他の原文・訳文帯と重複する位置は不可とし、
  *   上側・右側・左側の順に代替位置を探索。全位置で不可の段落は退避先（外部表示・余白欄）へ。
  * - `balloon`：ポインター位置の段落を強調し、空白側へ吹出しで訳文を表示。
  * - `outside`：範囲上へは描画せず、テキスト表示（外部）のみ。
  */
 
+import type { LensBlock } from './ipc';
 import type { CssRect } from './lens-overlay';
+import { phraseUnits } from './align';
 
-export type DisplayMode = 'overlay' | 'below' | 'balloon' | 'outside';
+export type DisplayMode = 'overlay' | 'ruby' | 'below' | 'balloon' | 'outside';
 
 /** 直下表示の有効化（利用者の判断で無効化、2026-11-30。処理は保持）。 */
 export const BELOW_ENABLED = false;
@@ -18,6 +22,7 @@ export const BELOW_ENABLED = false;
 /** label は文言のキー ID（表示時は `t()` で取得）。 */
 const ALL_DISPLAY_MODES: { value: DisplayMode; label: string }[] = [
   { value: 'overlay', label: 'lens-display:overlay' },
+  { value: 'ruby', label: 'lens-display:ruby' },
   { value: 'below', label: 'lens-display:below' },
   { value: 'balloon', label: 'lens-display:balloon' },
   { value: 'outside', label: 'lens-display:outside' }
@@ -159,3 +164,126 @@ export function marginWidth(roomWidth: number): number {
 
 /** ファイル翻訳の表示形式（外部相当は認識結果の一覧が常設のため対象外）。 */
 export const FILE_DISPLAY_MODES = DISPLAY_MODES.filter((m) => m.value !== 'outside');
+
+/**
+ * 訳文を `weights`（原文の各行の幅等）の比で分割。分割位置は語句の境界（`phraseUnits`：日本語は文節相当）
+ * のうち目標位置へ最近接の位置。句読点の直後は優先（距離を半分として評価）。空の区間は可（短い訳文）。
+ */
+export function splitByWeights(text: string, weights: number[]): string[] {
+  const n = weights.length;
+  const body = text.trim();
+  if (n <= 1) return [body];
+  const total = weights.reduce((a, b) => a + Math.max(0, b), 0) || n;
+  // 境界の候補：語句の先頭（先頭の語句を除外）。行頭禁則の文字の直前は不可
+  const breaks = phraseUnits(body)
+    .map((u) => u.start)
+    .filter((b) => b > 0 && !/^[,.;:!?、。，．！？）」』】ー]/.test(body.slice(b)));
+  // 語句の先頭の直前の句読点・空白は前の区間へ（候補位置を句読点の直後へ移動）
+  const after = (b: number) => {
+    let i = b;
+    while (i > 0 && /\s/.test(body[i - 1])) i--;
+    return i;
+  };
+  const strong = (b: number) => /[,.;:!?、。，．！？）」』】]/.test(body[after(b) - 1] ?? '');
+  const cuts: number[] = [];
+  let acc = 0;
+  let floor = 0;
+  for (let k = 0; k < n - 1; k++) {
+    acc += Math.max(0, weights[k]);
+    const target = (acc / total) * body.length;
+    let best = -1;
+    let bestCost = Infinity;
+    for (const b of breaks) {
+      if (b < floor) continue;
+      const cost = Math.abs(b - target) * (strong(b) ? 0.5 : 1);
+      if (cost < bestCost) {
+        best = b;
+        bestCost = cost;
+      }
+    }
+    const cut = best < 0 ? Math.max(floor, Math.min(body.length, Math.round(target))) : best;
+    cuts.push(cut);
+    floor = cut;
+  }
+  const out: string[] = [];
+  let begin = 0;
+  for (const c of [...cuts, body.length]) {
+    out.push(body.slice(begin, c).trim());
+    begin = c;
+  }
+  return out;
+}
+
+export interface RubyLayout {
+  /** 文字サイズ（CSS px）。 */
+  font: number;
+  /** 各行の訳文の配置（原文の行と同順）。 */
+  slots: CssRect[];
+}
+
+/**
+ * 行間ルビの配置。各行の直下（不可時は直上）の余白へ配置し、文字サイズは段落内で統一
+ * （余白の最小値の 85%、原文の行高の 60% が上限）。下限 `minFont` 未満は null（吹出しへ退避）。
+ * `lines`：原文の行（上から順）。`obstacles`：他の段落（末行・先頭行の外側の余白の判定）。
+ */
+export function placeRuby(
+  lines: CssRect[],
+  obstacles: CssRect[],
+  area: Size,
+  minFont = 10
+): RubyLayout | null {
+  if (!lines.length) return null;
+  const lineHeight = Math.min(...lines.map((l) => l.height));
+  const cap = lineHeight * 0.6;
+  // 行の外側の余白：横方向に重なる他の段落・領域の端までの距離
+  const spanX = (l: CssRect, o: CssRect) => o.left < l.left + l.width && l.left < o.left + o.width;
+  const isOwn = (o: CssRect) => lines.some((l) => overlaps(o, l));
+  const others = obstacles.filter((o) => !isOwn(o));
+  const roomBelow = (l: CssRect) =>
+    Math.min(
+      area.height - (l.top + l.height),
+      ...others.filter((o) => spanX(l, o) && o.top >= l.top + l.height).map((o) => o.top - (l.top + l.height))
+    );
+  const roomAbove = (l: CssRect) =>
+    Math.min(l.top, ...others.filter((o) => spanX(l, o) && o.top + o.height <= l.top).map((o) => l.top - (o.top + o.height)));
+  const gaps = lines.slice(1).map((l, i) => l.top - (lines[i].top + lines[i].height));
+  const fit = (room: number[]) => Math.min(cap, ...room.map((g) => (g * 0.85) / 1.15));
+  // 直下：行間＋末行の下側。直上：先頭行の上側＋行間
+  const below = fit([...gaps, roomBelow(lines[lines.length - 1])]);
+  const above = fit([roomAbove(lines[0]), ...gaps]);
+  const useBelow = below >= above;
+  const font = Math.floor((useBelow ? below : above) * 10) / 10;
+  if (!(font >= minFont)) return null;
+  const h = font * 1.15;
+  const slots = lines.map((l, i) => {
+    const gap = useBelow
+      ? i < gaps.length
+        ? gaps[i]
+        : roomBelow(l)
+      : i === 0
+        ? roomAbove(l)
+        : gaps[i - 1];
+    // 余白内で原文側へ寄せる（行との間隔は余白の 10%、最大 2px）
+    const pad = Math.min(2, gap * 0.1);
+    return {
+      left: l.left,
+      top: useBelow ? l.top + l.height + pad : l.top - pad - h,
+      width: l.width,
+      height: h
+    };
+  });
+  return { font, slots };
+}
+
+/** 段落の原文の行（CSS px、`origin` は描画先の原点の画素位置）。縦書き・行情報なしは null。 */
+export function blockLines(block: LensBlock, scale: number, origin = { x: 0, y: 0 }): CssRect[] | null {
+  if (block.vertical || !block.lines?.length) return null;
+  return block.lines
+    .map(([x, y, w, h]) => ({
+      left: (origin.x + x) / scale,
+      top: (origin.y + y) / scale,
+      width: w / scale,
+      height: h / scale
+    }))
+    .sort((a, b) => a.top - b.top);
+}

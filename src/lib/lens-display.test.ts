@@ -144,6 +144,48 @@ describe('file display', () => {
     expect(marginWidth(100)).toBe(160);
     expect(marginWidth(1000)).toBe(300);
     expect(marginWidth(5000)).toBe(360);
-    expect(FILE_DISPLAY_MODES.map((m) => m.value)).toEqual(['overlay', 'balloon']);
+    expect(FILE_DISPLAY_MODES.map((m) => m.value)).toEqual(['overlay', 'ruby', 'balloon']);
+  });
+});
+
+describe('ruby', () => {
+  it('splits a translation by line weights at word boundaries', async () => {
+    const { splitByWeights } = await import('./lens-display');
+    expect(splitByWeights('one two three four', [1, 1])).toEqual(['one two', 'three four']);
+    const ja = splitByWeights('オフライン翻訳はデータを手元に保持する。', [1, 1]);
+    expect(ja.join('')).toBe('オフライン翻訳はデータを手元に保持する。');
+    expect(ja).toHaveLength(2);
+    expect(splitByWeights('short', [1, 1, 1]).join('')).toBe('short');
+    // 句点は前の行へ
+    const kin = splitByWeights('データを自分のPC内に保持する。モデルを手元で動作させる。', [27, 28]);
+    for (const part of kin.slice(1)) expect(part.startsWith('。')).toBe(false);
+  });
+
+  it('places a line of ruby in each line gap with one font size', async () => {
+    const { placeRuby } = await import('./lens-display');
+    const lines = [r(10, 10, 300, 20), r(10, 50, 200, 20)];
+    const out = placeRuby(lines, lines, area)!;
+    expect(out.slots).toHaveLength(2);
+    expect(out.font).toBeGreaterThanOrEqual(10);
+    expect(out.font).toBeLessThanOrEqual(12);
+    // 行間（30〜50）内、原文の行と非重複
+    expect(out.slots[0].top).toBeGreaterThanOrEqual(30);
+    expect(out.slots[0].top + out.slots[0].height).toBeLessThanOrEqual(50);
+    for (const s of out.slots) for (const l of lines) expect(overlaps(s, l)).toBe(false);
+  });
+
+  it('falls back (null) when the line gaps are too tight', async () => {
+    const { placeRuby } = await import('./lens-display');
+    const lines = [r(10, 10, 300, 18), r(10, 32, 300, 18)];
+    expect(placeRuby(lines, lines, area)).toBeNull();
+  });
+
+  it('uses the space above when the paragraph below is too close', async () => {
+    const { placeRuby } = await import('./lens-display');
+    const line = r(10, 100, 300, 20);
+    const next = r(10, 122, 300, 20);
+    const out = placeRuby([line], [line, next], area)!;
+    expect(out.slots[0].top + out.slots[0].height).toBeLessThanOrEqual(100);
+    expect(overlaps(out.slots[0], next)).toBe(false);
   });
 });

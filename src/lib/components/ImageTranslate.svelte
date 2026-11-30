@@ -47,7 +47,7 @@
   import { copyText } from '$lib/toast.svelte';
   import { containSize } from '$lib/image-translate';
   import AsideText, { type AsideItem } from './AsideText.svelte';
-  import { FILE_DISPLAY_MODES, marginWidth, parseDisplay, type DisplayMode } from '$lib/lens-display';
+  import { FILE_DISPLAY_MODES, blockLines, marginWidth, parseDisplay, type DisplayMode } from '$lib/lens-display';
 
   /**
    * 翻訳対象の画像。`id` の変化で翻訳を開始（同一画像の再指定を含む）。
@@ -183,6 +183,7 @@
                   rect: blockCssRect(b, crop, scale),
                   text: b.translation,
                   lineHeight: b.line_height / scale,
+                  lines: blockLines(b, scale, crop),
                   color: b.colors ? rgb(b.colors.foreground, '#111') : null,
                   background: b.colors ? rgb(b.colors.background, '#fff') : null
                 }
@@ -429,7 +430,7 @@
           data-grid-exempt
           data-overflow-exempt
           role="presentation"
-          onpointermove={display === 'balloon' ? trackPointer : undefined}
+          onpointermove={display === 'balloon' || display === 'ruby' ? trackPointer : undefined}
           onpointerleave={() => (pointer = null)}
         >
           <img
@@ -440,7 +441,7 @@
             onload={measure}
             draggable="false"
           />
-          {#if crop && !showOriginal && shown.w > 0 && (display === 'below' || display === 'balloon')}
+          {#if crop && !showOriginal && shown.w > 0 && display !== 'overlay' && display !== 'outside'}
             <AsideText
               mode={display}
               items={asideItems}
