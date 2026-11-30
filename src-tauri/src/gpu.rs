@@ -229,8 +229,12 @@ pub mod probe {
 
     /// Leave llama.cpp's GPU backends out of this process. Read when its
     /// backend registry initialises, which [`super::prepare`] precedes.
+    /// Vulkan is skipped by ggml itself; CUDA then finds no device. Metal
+    /// (macOS) has no such switch: there a crash still reaches the
+    /// crash dialog ([`crate::crash_guard`]).
     fn disable_gpu_backends() {
         std::env::set_var("GGML_DISABLE_VULKAN", "1");
+        std::env::set_var("CUDA_VISIBLE_DEVICES", "");
     }
 
     /// Run `cmd` (a probe child) and read its answer.
