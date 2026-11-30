@@ -22,17 +22,24 @@ export interface AttachCandidate extends AttachTarget {
 
 /**
  * 吸着先に対する配置。`cover`：全体へ重畳、`free`：相対位置を保持、
- * `inside`：内側下端、他：外側の各辺。
+ * `inside`：内側下端、`pin`：ピン留め（移動のみ追従）、他：外側の各辺。
  */
-export type AttachDock = 'cover' | 'free' | 'inside' | 'top' | 'bottom' | 'left' | 'right';
+export type AttachDock = 'cover' | 'free' | 'inside' | 'top' | 'bottom' | 'left' | 'right' | 'pin';
 
 /** ウィンドウの吸着状態（`target: null`：吸着なし）。 */
 export interface Attachment {
   target: AttachTarget | null;
   dock: AttachDock | null;
+  /** ピン留め中（`target` 上、または `target: null` でデスクトップ上）。移動・サイズ変更は不可。 */
+  pinned: boolean;
 }
 
-export const DETACHED: Attachment = { target: null, dock: null };
+export const DETACHED: Attachment = { target: null, dock: null, pinned: false };
+
+/** 吸着メニュー・吸着表示の対象（ピン留めは吸着として非表示）。 */
+export function docked(a: Attachment): Attachment {
+  return a.dock === 'pin' ? DETACHED : a;
+}
 
 /** バックエンド → 当該ウィンドウ：吸着状態の変化（{@link Attachment}）。 */
 export const ATTACH_EVENT = 'moonlens://attach';

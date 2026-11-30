@@ -17,6 +17,7 @@
     children,
     menuOpen = $bindable(false),
     concealed = false,
+    locked = false,
     el = $bindable()
   }: {
     items: BarItem[];
@@ -30,8 +31,13 @@
     menuOpen?: boolean;
     /** 非表示（自動非表示モード）：寸法は維持し、背面を透視。 */
     concealed?: boolean;
+    /** ピン留め中：ドラッグによる移動を無効化。 */
+    locked?: boolean;
     el?: HTMLElement;
   } = $props();
+
+  /** ドラッグ領域の指定（ピン留め中は属性なし）。 */
+  const drag = $derived(locked ? undefined : '');
 
   /** 区切り線の占有幅（px、CSS の .sep の幅・左右余白と同値）。 */
   const SEP = 1 + 4 * 2;
@@ -192,15 +198,15 @@
   {/if}
 {/snippet}
 
-<header class="wtb" class:wtb-hidden={concealed} bind:this={el} data-tauri-drag-region>
-  <div class="row" bind:this={rowEl} role="group" aria-label={label} data-tauri-drag-region>
-    <div class="side" bind:this={leftEl} data-tauri-drag-region>
+<header class="wtb" class:wtb-hidden={concealed} bind:this={el} data-tauri-drag-region={drag}>
+  <div class="row" bind:this={rowEl} role="group" aria-label={label} data-tauri-drag-region={drag}>
+    <div class="side" bind:this={leftEl} data-tauri-drag-region={drag}>
       {#each items as it, i (it.key)}
         {#if it.side === 0}{@render slot(it, i)}{/if}
       {/each}
     </div>
-    <div class="gap" data-tauri-drag-region></div>
-    <div class="side right" bind:this={rightEl} data-tauri-drag-region>
+    <div class="gap" data-tauri-drag-region={drag}></div>
+    <div class="side right" bind:this={rightEl} data-tauri-drag-region={drag}>
       {#each items as it, i (it.key)}
         {#if it.side === 1}{@render slot(it, i)}{/if}
       {/each}
@@ -213,7 +219,7 @@
     class:shown={midShown}
     bind:this={midEl}
     style="max-width: {midMax}px"
-    data-tauri-drag-region
+    data-tauri-drag-region={drag}
   >
     {@render lead?.()}
   </div>

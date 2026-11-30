@@ -44,6 +44,11 @@ pub enum Dock {
     Cover,
     /// Inside the anchor, along its bottom edge.
     Inside,
+    /// Pinned where it is on the anchor: goes along when the anchor
+    /// moves, stays put on the screen when it is resized, and lets go
+    /// once a resize leaves more of it outside the anchor than before
+    /// (see [`Follow::released`]).
+    Pin,
 }
 
 impl Dock {
@@ -53,7 +58,7 @@ impl Dock {
             Dock::Bottom => Some(Dock::Top),
             Dock::Left => Some(Dock::Right),
             Dock::Right => Some(Dock::Left),
-            Dock::Free | Dock::Cover | Dock::Inside => None,
+            Dock::Free | Dock::Cover | Dock::Inside | Dock::Pin => None,
         }
     }
 }
@@ -72,6 +77,9 @@ pub struct Follow {
     free: Option<(u32, u32)>,
     /// Smallest width and height a dock without room shrinks it to.
     least: (u32, u32),
+    /// Pinned, and a resize of the anchor pushed it further out of the
+    /// anchor: the pin is to end.
+    released: bool,
     gap: i32,
     /// Strip of the follower that goes above a covered anchor.
     header: u32,
@@ -99,6 +107,7 @@ impl Follow {
             size: (px(WIDTH_CSS), px(HEIGHT_CSS)),
             free: None,
             least: (px(LEAST_WIDTH_CSS), px(LEAST_HEIGHT_CSS)),
+            released: false,
             gap: px(GAP_CSS) as i32,
             header: 0,
             anchor: None,
@@ -142,7 +151,13 @@ impl Follow {
     /// The dock stretches the follower along the anchor: detached, it
     /// gets its own size back.
     pub fn stretches(&self) -> bool {
-        !matches!(self.dock, Dock::Free | Dock::Cover)
+        !matches!(self.dock, Dock::Free | Dock::Cover | Dock::Pin)
+    }
+
+    /// Pinned, and a resize of the anchor left more of the follower
+    /// outside it than before: the pin is to end.
+    pub fn released(&self) -> bool {
+        self.released
     }
 
     /// Change the header strip (the display scale changed); the next
@@ -170,7 +185,7 @@ impl Follow {
         if dock == self.dock {
             return;
         }
-        if dock == Dock::Free {
+        if matches!(dock, Dock::Free | Dock::Pin) {
             if let (Some(anchor), Some(at)) = (self.anchor, self.placed) {
                 self.offset = (at.x - anchor.x, at.y - anchor.y);
                 self.free = Some((at.w, at.h));
@@ -229,7 +244,7 @@ impl Follow {
                 w,
                 h: anchor.h,
             },
-            Dock::Free | Dock::Cover | Dock::Inside => {
+            Dock::Free | Dock::Cover | Dock::Inside | Dock::Pin => {
                 let (w, h) = self.free.unwrap_or(self.size);
                 Rect {
                     x: anchor.x + self.offset.0,
@@ -336,6 +351,9 @@ impl Follow {
             if self.anchor.is_none() && self.placed.is_none() {
                 self.offset = (anchor.w as i32 + self.gap, 0);
             }
+            if self.dock == Dock::Pin {
+                self.hold_on_resize(anchor);
+            }
             self.anchor = Some(anchor);
             self.retries = 0;
             return self.put(self.target(anchor, monitor), actual);
@@ -352,7 +370,7 @@ impl Follow {
             return None;
         }
         match self.dock {
-            Dock::Free => {
+            Dock::Free | Dock::Pin => {
                 self.adopt(anchor, actual);
                 None
             }
@@ -372,6 +390,26 @@ impl Follow {
             Dock::Left | Dock::Right => {
                 self.size.0 = actual.w;
                 self.settle(anchor, actual, monitor)
+            }
+        }
+    }
+
+    /// Pinned and the anchor is now at `anchor`: a resize (its size
+    /// changed, whichever edge moved) leaves the follower where it is on
+    /// the screen, and ends the pin when more of the follower sticks
+    /// out of the anchor than before. A plain move is followed.
+    fn hold_on_resize(&mut self, anchor: Rect) {
+        let Some(old) = self.anchor else {
+            return;
+        };
+        if (old.w, old.h) == (anchor.w, anchor.h) {
+            return;
+        }
+        self.offset.0 += old.x - anchor.x;
+        self.offset.1 += old.y - anchor.y;
+        if let Some(at) = self.placed {
+            if outside(at, anchor) > outside(at, old) {
+                self.released = true;
             }
         }
     }
@@ -410,6 +448,18 @@ impl Follow {
         self.grace = GRACE_STEPS;
         Some(target)
     }
+}
+
+/// Area of `rect` outside `of` (square pixels).
+fn outside(rect: Rect, of: Rect) -> u64 {
+    let w = (rect.x + rect.w as i32).min(of.x + of.w as i32) - rect.x.max(of.x);
+    let h = (rect.y + rect.h as i32).min(of.y + of.h as i32) - rect.y.max(of.y);
+    let inside = if w > 0 && h > 0 {
+        w as u64 * h as u64
+    } else {
+        0
+    };
+    u64::from(rect.w) * u64::from(rect.h) - inside
 }
 
 /// The monitor `rect` is on (by its centre; else the nearest one).
@@ -564,6 +614,96 @@ mod tests {
         assert_eq!(
             f.step(moved, ELSEWHERE, Some(MONITOR)),
             Some(shifted(ELSEWHERE, 30, 20))
+        );
+    }
+
+    /// A follower pinned at `at` on an app window at `APP`.
+    fn pinned(at: Rect) -> Follow {
+        let mut f = Follow::new(Dock::Pin, 1.0).keeping(APP, at);
+        assert_eq!(f.step(APP, at, Some(MONITOR)), None);
+        f
+    }
+
+    const APP: Rect = Rect {
+        x: 100,
+        y: 100,
+        w: 1200,
+        h: 800,
+    };
+    const ON_APP: Rect = Rect {
+        x: 700,
+        y: 500,
+        w: 300,
+        h: 200,
+    };
+
+    #[test]
+    fn a_pin_goes_along_when_the_app_moves() {
+        let mut f = pinned(ON_APP);
+        assert_eq!(
+            f.step(shifted(APP, 40, -30), ON_APP, Some(MONITOR)),
+            Some(shifted(ON_APP, 40, -30))
+        );
+        assert!(!f.released());
+        assert_eq!(f.dock(), Dock::Pin);
+    }
+
+    #[test]
+    fn a_pin_stays_on_the_screen_while_the_app_is_resized() {
+        let mut f = pinned(ON_APP);
+        // Grown from its top-left corner: the window does not move.
+        let grown = Rect {
+            x: 50,
+            y: 60,
+            w: 1300,
+            h: 900,
+        };
+        assert_eq!(f.step(grown, ON_APP, Some(MONITOR)), None);
+        assert!(!f.released());
+        // Moved afterwards: goes along from its place on the screen.
+        assert_eq!(
+            f.step(shifted(grown, 10, 10), ON_APP, Some(MONITOR)),
+            Some(shifted(ON_APP, 10, 10))
+        );
+    }
+
+    #[test]
+    fn a_pin_lets_go_once_a_resize_leaves_part_of_it_outside() {
+        let mut f = pinned(ON_APP);
+        // Still around the whole window.
+        let smaller = Rect {
+            w: 900,
+            h: 600,
+            ..APP
+        };
+        assert_eq!(f.step(smaller, ON_APP, Some(MONITOR)), None);
+        assert!(!f.released());
+        // Now its right edge sticks out.
+        let narrow = Rect { w: 850, ..smaller };
+        assert_eq!(f.step(narrow, ON_APP, Some(MONITOR)), None);
+        assert!(f.released());
+    }
+
+    #[test]
+    fn a_pin_that_already_stuck_out_lets_go_only_when_it_gets_worse() {
+        let half_out = Rect { x: 1150, ..ON_APP };
+        let mut f = pinned(half_out);
+        let taller = Rect { h: 900, ..APP };
+        f.step(taller, half_out, Some(MONITOR));
+        assert!(!f.released());
+        let narrower = Rect { w: 1100, ..taller };
+        f.step(narrower, half_out, Some(MONITOR));
+        assert!(f.released());
+    }
+
+    #[test]
+    fn a_pin_moved_by_the_user_keeps_its_new_place() {
+        let mut f = pinned(ON_APP);
+        let dragged = shifted(ON_APP, -100, 50);
+        assert_eq!(f.step(APP, dragged, Some(MONITOR)), None);
+        assert_eq!(
+            f.step(shifted(APP, 20, 0), dragged, Some(MONITOR)),
+            Some(shifted(dragged, 20, 0))
         );
     }
 
@@ -926,6 +1066,7 @@ mod tests {
     #[test]
     fn dock_names_match_the_renderer() {
         assert_eq!(serde_json::to_string(&Dock::Free).unwrap(), "\"free\"");
+        assert_eq!(serde_json::to_string(&Dock::Pin).unwrap(), "\"pin\"");
         assert_eq!(
             serde_json::from_str::<Dock>("\"bottom\"").unwrap(),
             Dock::Bottom

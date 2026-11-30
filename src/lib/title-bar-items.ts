@@ -13,6 +13,8 @@ import {
   Minimize2,
   MousePointerBan,
   MousePointerClick,
+  Pin,
+  PinOff,
   Plus,
   Volume2,
   VolumeX,
@@ -157,12 +159,31 @@ export const attachItem = (
   run
 });
 
-/** 縦メニュー・最大化・閉じる（右端、常時表示）。`group`：設定群の最終分類。 */
+/** ピン留めの切替。最大化中は不可。 */
+export const pinItem = (
+  pinned: boolean,
+  run: () => void,
+  place: Omit<Placement, 'key'>,
+  disabled = false
+): BarButton => ({
+  kind: 'button',
+  key: 'pin',
+  ...place,
+  icon: pinned ? Pin : PinOff,
+  label: pinned ? t('lens-actions:unpin') : t('lens-actions:pin'),
+  title: pinned ? t('lens-actions:unpin') : t('lens-actions:pin_at_the_current_position'),
+  pressed: pinned,
+  disabled,
+  run
+});
+
+/** 縦メニュー・最大化・閉じる（右端、常時表示）。`group`：設定群の最終分類。`pinned`：最大化は不可。 */
 export const windowItems = (
   maximized: boolean,
   onmaximize: () => void,
   onclose: () => void,
-  group: number
+  group: number,
+  pinned = false
 ): BarItem[] => [
   { kind: 'more', key: 'more', side: 1, group },
   {
@@ -173,6 +194,7 @@ export const windowItems = (
     icon: maximized ? Minimize2 : Maximize2,
     label: maximized ? t('lens-actions:restore_size') : t('common:maximize'),
     title: maximized ? t('lens-actions:restore_size') : t('common:maximize'),
+    disabled: pinned,
     run: onmaximize
   },
   {

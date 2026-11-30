@@ -110,7 +110,8 @@ pub async fn run(app: AppHandle, label: String) {
         };
         let windows = &app.state::<crate::app::AppState>().subtitle_mouse;
         let body = windows.body(&label);
-        let zone = pointer_zone(&app, &win);
+        let pinned = app.state::<crate::attach::Handle>().pinned(&label);
+        let zone = pointer_zone(&app, &win).map(|z| z.pinned(pinned));
         since_apply += 1;
         let resend = since_apply >= 25;
         // Operate mode and the renderer's popups keep the title bar shown
