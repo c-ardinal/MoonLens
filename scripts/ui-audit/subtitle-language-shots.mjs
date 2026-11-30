@@ -15,7 +15,7 @@ const record = `(() => { const o = window.__TAURI_INTERNALS__.invoke; window.__c
   }; })();`;
 const page = async (label, route, w, h) => {
   const ctx = await browser.newContext({ viewport: { width: w, height: h }, deviceScaleFactor: 2, reducedMotion: 'reduce' });
-  await ctx.addInitScript(init(label, MOCK, JSON.stringify({ window_attachment: { target: null, dock: null } })));
+  await ctx.addInitScript(init(label, MOCK, JSON.stringify({ window_attachment: { target: null, dock: null, pinned: false } })));
   await ctx.addInitScript(record);
   const pg = await ctx.newPage();
   await pg.goto(srv.url(route)); await wait(pg, 1500);

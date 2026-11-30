@@ -1104,9 +1104,11 @@ async fn run_passthrough(app: AppHandle, registry: LensRegistryHandle, id: Strin
         let Some(body_interactive) = registry.interactive(&id) else {
             break;
         };
-        let hidden = app.state::<attach::Handle>().hidden(&id);
+        let attachments = app.state::<attach::Handle>();
+        let hidden = attachments.hidden(&id);
         lens_text::follow(&app, &registry, &id, &win, lens_text::Cause::Poll, hidden);
-        let zone = pointer_zone(&app, &win, &registry, &id);
+        let pinned = attachments.pinned(&id);
+        let zone = pointer_zone(&app, &win, &registry, &id).map(|z| z.pinned(pinned));
         since_apply += 1;
         let resend = since_apply >= 25;
         let shown = crate::auto_hide::poll(

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isUnder, targetLines, targetName, type AttachCandidate } from './attach';
+import { DETACHED, docked, isUnder, targetLines, targetName, type AttachCandidate, type Attachment } from './attach';
 
 const target = (app: string, title: string) => ({ id: 7, pid: 1, app, title });
 const candidate = (overlap: number): AttachCandidate => ({
@@ -32,5 +32,18 @@ describe('the window under the follower', () => {
     expect(isUnder([candidate(0.8), candidate(0.6)], 1)).toBe(false);
     expect(isUnder([candidate(0.3)], 0)).toBe(false);
     expect(isUnder([], 0)).toBe(false);
+  });
+});
+
+describe('pinned windows', () => {
+  const on = (dock: Attachment['dock'], pinned = false): Attachment => ({ target: target('game', 'Game'), dock, pinned });
+
+  it('a pin on an app window is not shown as an attachment', () => {
+    expect(docked(on('pin', true))).toEqual(DETACHED);
+  });
+
+  it('other docks stay attachments', () => {
+    expect(docked(on('free'))).toEqual(on('free'));
+    expect(docked(DETACHED)).toEqual(DETACHED);
   });
 });

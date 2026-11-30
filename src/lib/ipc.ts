@@ -979,7 +979,10 @@ export const attachWindow = (label: string, target: number, dock: AttachDock) =>
   safeInvoke<void>('attach_window', { label, target, dock });
 export const detachWindow = (label: string) => safeInvoke<void>('detach_window', { label });
 export const windowAttachment = (label: string) =>
-  safeInvoke<Attachment>('window_attachment', { label }, { target: null, dock: null });
+  safeInvoke<Attachment>('window_attachment', { label }, { target: null, dock: null, pinned: false });
+/** `label` を現在位置へピン留め（直下の他アプリのウィンドウ上、該当なしはデスクトップ上）、または解除。 */
+export const setWindowPin = (label: string, pinned: boolean) =>
+  safeInvoke<void>('set_window_pin', { label, pinned });
 
 // ---- 配置セット（layout_sets.rs、型は `$lib/layout-sets`） ----
 export const listLayoutSets = () => safeInvoke<LayoutSet[]>('list_layout_sets', undefined, []);
