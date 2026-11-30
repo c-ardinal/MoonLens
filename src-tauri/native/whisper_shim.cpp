@@ -60,11 +60,12 @@ int mlw_full(
     // otherwise "hears" stock phrases in them). The padding keeps the
     // first and last syllables of a phrase: without it, a word right
     // after a short pause was cut off (MoonLens measurement, speech over
-    // background music).
+    // background music; 0.2 s still lost the end of a sentence, 0.4 s
+    // kept every word).
     if (vad_model_path != nullptr) {
         p.vad            = true;
         p.vad_model_path = vad_model_path;
-        p.vad_params.speech_pad_ms           = 200;
+        p.vad_params.speech_pad_ms           = 400;
         p.vad_params.min_silence_duration_ms = 500;
     }
     p.abort_callback   = mlw_abort;

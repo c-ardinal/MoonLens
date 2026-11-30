@@ -3,7 +3,7 @@
 Upstream: https://github.com/ggml-org/whisper.cpp, tag `v1.9.5`
 (commit `d1be6fde11ac6e0407606b4e42fe72d34add8037`), MIT License (see `LICENSE`).
 
-Only the library sources are kept, with two local changes (below):
+Only the library sources are kept, with local changes (below):
 
 - `include/whisper.h`
 - `src/whisper.cpp`, `src/whisper-arch.h`
@@ -32,3 +32,7 @@ upstream update with `patch -p1 < moonlens.patch`):
   detection now and then picks a third one for a short utterance, which is then
   decoded (and translated) as that language. Unknown codes are skipped, and a
   list without a known code detects freely.
+- `whisper_full` without VAD clears the VAD segments of the previous call. The
+  context is reused across calls, and upstream reset them only when VAD runs:
+  a call without VAD after one with it mapped its timestamps through the old
+  segments (MoonLens turns VAD on and off by setting).
