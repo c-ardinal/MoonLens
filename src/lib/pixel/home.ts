@@ -138,10 +138,9 @@ export function drawHome(p: Pix, v: HomeView) {
   // 切替前の機能名は同方向へ退場。横移動なし：右端の番号表示（分数）との干渉を回避。
   const dir = v.turn !== undefined && v.selected < v.turn ? -1 : 1;
   const off = titleOffsets(v.slide ?? 1, dir, v.leave?.from);
-  // ホバー時は主色と強調色を交換（他の操作領域と同一の色変化）
-  const titleHot = v.hot === 'title';
-  p.slab(dx + 300, c.top + 8, 360, 62, K, titleHot ? 5 : 9);
-  p.slab(dx + 312, c.top, 340, 62, K, titleHot ? 9 : 5);
+  // ホバー時の表示変化なし（カーソルのみ指形、HomeCanvas 側）
+  p.slab(dx + 300, c.top + 8, 360, 62, K, 9);
+  p.slab(dx + 312, c.top, 340, 62, K, 5);
   // 機能名：番号表示（右端）の手前へ収まる寸法へ縮小（最大 44px）
   const drawTitle = (item: DialItem | undefined, dy: number) => {
     const title = item?.title ?? item?.label ?? '';
