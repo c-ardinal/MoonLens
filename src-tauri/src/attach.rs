@@ -261,19 +261,20 @@ pub fn set_dock(app: &AppHandle, registry: &Handle, label: &str, dock: Dock) {
 /// End the attachment of `label`; the window stays where it is. A
 /// dock stretched it along the target: it gets its own size back.
 pub fn detach(app: &AppHandle, registry: &Handle, label: &str) {
-    if release(app, registry, label) {
+    if release(app, registry, label, true) {
         emit(app, registry, label);
     }
 }
 
 /// End the attachment of `label` without telling the window (see
-/// [`detach`]). Returns whether there was one.
-fn release(app: &AppHandle, registry: &Handle, label: &str) -> bool {
+/// [`detach`]); `own_size`: a dock that stretched it gives back its own
+/// size. Returns whether there was one.
+fn release(app: &AppHandle, registry: &Handle, label: &str, own_size: bool) -> bool {
     let Some(old) = registry.entries.lock().remove(label) else {
         return false;
     };
     if let Some(win) = app.get_webview_window(label) {
-        if old.follow.stretches() {
+        if own_size && old.follow.stretches() {
             let (width, height) = old.follow.size();
             let _ = win.set_size(tauri::PhysicalSize::new(width, height));
         }
@@ -306,8 +307,9 @@ pub fn pin(app: &AppHandle, registry: &Handle, label: &str) -> Result<()> {
         }
         None => {
             // One change for the window: from its attachment straight
-            // to the pin (an audio window keeps its source).
-            release(app, registry, label);
+            // to the pin (an audio window keeps its source), as large as
+            // it is now.
+            release(app, registry, label, false);
             registry.desktop.lock().insert(label.to_string());
             emit(app, registry, label);
             Ok(())
