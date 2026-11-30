@@ -123,7 +123,7 @@ mod tests {
 
     #[test]
     fn the_file_version_is_read_from_the_fixed_block() {
-        let v = fixed_file_version(&resource((14 << 16) | 29, (30133 << 16) | 0));
+        let v = fixed_file_version(&resource((14 << 16) | 29, 30133 << 16));
         assert_eq!(v, Some((14, 29, 30133, 0)));
         assert_eq!(fixed_file_version(&[0u8; 64]), None);
         assert_eq!(fixed_file_version(&[]), None);
