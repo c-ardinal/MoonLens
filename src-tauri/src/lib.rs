@@ -72,7 +72,6 @@ pub mod trigger_win;
 pub mod user_error;
 #[cfg(windows)]
 mod webview2;
-pub mod window_alpha;
 
 use std::sync::OnceLock;
 

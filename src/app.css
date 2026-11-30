@@ -59,6 +59,13 @@ body {
   text-wrap: pretty;
 }
 
+/* 透過ウィンドウ（ウィンドウ翻訳・音声翻訳、$lib/transparent-window）：
+   上記の body 背景色より高詳細度で透明化し、スタイルの読込順に非依存 */
+html[data-window='transparent'],
+html[data-window='transparent'] body {
+  background: transparent;
+}
+
 ::selection {
   background: var(--ml-accent-soft);
   color: var(--ml-ink);
