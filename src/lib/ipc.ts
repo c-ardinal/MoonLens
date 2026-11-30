@@ -408,6 +408,8 @@ export type LensReadMode = 'subtitle' | 'ui';
 export const setLensReadMode = (id: string, mode: LensReadMode) =>
   safeInvoke<void>('set_lens_read_mode', { id, mode });
 export const setLensOperate = (id: string, on: boolean) => safeInvoke<void>('set_lens_operate', { id, on });
+/** `on`：本体上のポインター位置を通知（`moonlens://lens-pointer`、表示形式：吹出し）。 */
+export const setLensPointer = (id: string, on: boolean) => safeInvoke<void>('set_lens_pointer', { id, on });
 /** `on`：本体がマウスを受付。`hold`：タイトルバー・枠を表示維持（メニュー展開中等、自動非表示モード）。 */
 export const setLensInteractive = (id: string, on: boolean, hold = false) =>
   safeInvoke<void>('set_lens_interactive', { id, on, hold });

@@ -2110,6 +2110,14 @@ pub async fn set_lens_operate(
     Ok(())
 }
 
+/// Send (`on`) or stop sending the pointer position over a lens window
+/// to its renderer (`lens::POINTER_EVENT`, display mode `balloon`).
+#[tauri::command]
+pub async fn set_lens_pointer(id: String, on: bool, state: State<'_, AppState>) -> Result<(), String> {
+    state.lenses.set_pointer_feed(&id, on);
+    Ok(())
+}
+
 /// Whether a lens window's body takes the mouse (operate mode or the
 /// text view) instead of letting it through, and whether its title bar
 /// and frame stay shown (`hold`: open menus; see [`crate::auto_hide`]).

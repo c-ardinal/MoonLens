@@ -1,0 +1,129 @@
+import { describe, expect, it } from 'vitest';
+import {
+  bandFont,
+  bandWidth,
+  hitIndex,
+  overlaps,
+  parseDisplay,
+  placeBalloon,
+  placeBands,
+  stackInColumn
+} from './lens-display';
+
+const r = (left: number, top: number, width: number, height: number) => ({ left, top, width, height });
+const area = { width: 400, height: 300 };
+
+describe('parseDisplay', () => {
+  it('keeps known modes and falls back otherwise', () => {
+    expect(parseDisplay('below')).toBe('below');
+    expect(parseDisplay('diagonal')).toBe('overlay');
+    expect(parseDisplay(undefined, 'balloon')).toBe('balloon');
+  });
+});
+
+describe('placeBands', () => {
+  it('puts the band directly below the paragraph when the space is empty', () => {
+    const src = r(10, 10, 200, 20);
+    const [spot] = placeBands([{ source: src, size: { width: 200, height: 18 } }], [src], area);
+    expect(spot).toEqual(r(10, 32, 200, 18));
+  });
+
+  it('never covers another paragraph: moves above, then beside', () => {
+    const a = r(10, 40, 200, 20);
+    const next = r(10, 64, 200, 20);
+    const [spot] = placeBands([{ source: a, size: { width: 200, height: 18 } }], [a, next], area);
+    // Below would cover `next`: above is free.
+    expect(spot).toEqual(r(10, 20, 200, 18));
+  });
+
+  it('uses the right side when above and below are taken', () => {
+    const a = r(10, 40, 150, 20);
+    const obstacles = [a, r(0, 0, 400, 38), r(0, 62, 400, 200)];
+    // Only beside the paragraph is free, and only to its right.
+    obstacles[1] = r(0, 0, 170, 38);
+    obstacles[2] = r(0, 62, 170, 200);
+    const [spot] = placeBands([{ source: a, size: { width: 150, height: 18 } }], obstacles, area);
+    expect(spot).toEqual(r(162, 40, 150, 18));
+  });
+
+  it('returns null when no spot is free, and bands do not overlap each other', () => {
+    const a = r(0, 0, 400, 300);
+    expect(placeBands([{ source: a, size: { width: 100, height: 20 } }], [a], area)).toEqual([null]);
+
+    const p = r(10, 10, 100, 20);
+    const q = r(10, 10, 100, 20);
+    const [s1, s2] = placeBands(
+      [
+        { source: p, size: { width: 100, height: 18 } },
+        { source: q, size: { width: 100, height: 18 } }
+      ],
+      [p],
+      area
+    );
+    expect(s1 && s2 && overlaps(s1, s2)).toBe(false);
+  });
+
+  it('keeps bands inside the area', () => {
+    const src = r(350, 10, 40, 20);
+    const [spot] = placeBands([{ source: src, size: { width: 160, height: 18 } }], [src], area);
+    expect(spot!.left + spot!.width).toBeLessThanOrEqual(area.width);
+  });
+});
+
+describe('stackInColumn', () => {
+  it('aligns with the paragraph and pushes down on overlap', () => {
+    const out = stackInColumn(
+      [
+        { source: r(0, 50, 10, 10), size: { width: 100, height: 40 } },
+        { source: r(0, 10, 10, 10), size: { width: 100, height: 60 } }
+      ],
+      420
+    );
+    expect(out[1]).toEqual(r(420, 10, 100, 60));
+    expect(out[0]).toEqual(r(420, 74, 100, 40));
+  });
+});
+
+describe('placeBalloon', () => {
+  it('avoids the source text when a free side exists', () => {
+    const anchor = r(10, 10, 200, 40);
+    const other = r(10, 56, 200, 40);
+    const spot = placeBalloon(anchor, { width: 180, height: 40 }, [anchor, other], area);
+    expect(overlaps(spot, anchor)).toBe(false);
+    expect(overlaps(spot, other)).toBe(false);
+  });
+
+  it('stays in the area and off its own paragraph when everything else is text', () => {
+    const anchor = r(10, 10, 100, 20);
+    const all = r(0, 0, 400, 300);
+    const spot = placeBalloon(anchor, { width: 120, height: 30 }, [anchor, all], area);
+    expect(overlaps(spot, anchor)).toBe(false);
+    expect(spot.top + spot.height).toBeLessThanOrEqual(area.height);
+  });
+});
+
+describe('helpers', () => {
+  it('hitIndex finds the paragraph under a point', () => {
+    const rects = [r(0, 0, 10, 10), r(20, 0, 10, 10)];
+    expect(hitIndex(rects, 25, 5)).toBe(1);
+    expect(hitIndex(rects, 15, 5)).toBe(-1);
+  });
+
+  it('bandWidth and bandFont stay in range', () => {
+    expect(bandWidth(r(0, 0, 50, 10), area)).toBe(160);
+    expect(bandWidth(r(0, 0, 900, 10), area)).toBe(400);
+    expect(bandFont(10)).toBe(12);
+    expect(bandFont(100)).toBe(20);
+    expect(bandFont(NaN)).toBe(14);
+  });
+});
+
+describe('file display', () => {
+  it('reserves a bounded margin and offers no outside mode', async () => {
+    const { marginWidth, FILE_DISPLAY_MODES } = await import('./lens-display');
+    expect(marginWidth(100)).toBe(160);
+    expect(marginWidth(1000)).toBe(300);
+    expect(marginWidth(5000)).toBe(360);
+    expect(FILE_DISPLAY_MODES.map((m) => m.value)).toEqual(['overlay', 'below', 'balloon']);
+  });
+});

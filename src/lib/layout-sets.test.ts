@@ -32,16 +32,16 @@ describe('layout set rows', () => {
 });
 
 describe('the view state of a restored window', () => {
-  const fallback: LensView = { continuous: true, text: false, placement: 'inside', speak: false };
+  const fallback: LensView = { continuous: true, text: false, placement: 'inside', speak: false, display: 'overlay' };
 
   it('is what was saved', () => {
-    const saved = { continuous: false, text: true, placement: 'bottom', speak: true };
+    const saved = { continuous: false, text: true, placement: 'bottom', speak: true, display: 'below' };
     expect(parseView(saved, fallback)).toEqual(saved);
   });
 
   it('falls back per item for a window opened by hand or an older set', () => {
     expect(parseView(null, fallback)).toEqual(fallback);
     expect(parseView({ text: true }, fallback)).toEqual({ ...fallback, text: true });
-    expect(parseView({ continuous: 'no', placement: 'diagonal' }, fallback)).toEqual(fallback);
+    expect(parseView({ continuous: 'no', placement: 'diagonal', display: 'sideways' }, fallback)).toEqual(fallback);
   });
 });
