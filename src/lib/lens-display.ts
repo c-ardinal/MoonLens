@@ -224,7 +224,7 @@ export interface RubyLayout {
 /**
  * 行間ルビの配置。各行の直下（不可時は直上）の余白へ配置し、文字サイズは段落内で統一
  * （余白の最小値の 85%、原文の行高の 60% が上限）。下限 `minFont` 未満は null（吹出しへ退避）。
- * `lines`：原文の行（上から順）。`obstacles`：他の段落（末行・先頭行の外側の余白の判定）。
+ * `lines`：原文の行（上から順）。`obstacles`：他の段落（全配置の非重複の判定）。
  */
 export function placeRuby(
   lines: CssRect[],
@@ -247,32 +247,35 @@ export function placeRuby(
   const roomAbove = (l: CssRect) =>
     Math.min(l.top, ...others.filter((o) => spanX(l, o) && o.top + o.height <= l.top).map((o) => l.top - (o.top + o.height)));
   const gaps = lines.slice(1).map((l, i) => l.top - (lines[i].top + lines[i].height));
-  const fit = (room: number[]) => Math.min(cap, ...room.map((g) => (g * 0.85) / 1.15));
-  // 直下：行間＋末行の下側。直上：先頭行の上側＋行間
-  const below = fit([...gaps, roomBelow(lines[lines.length - 1])]);
-  const above = fit([roomAbove(lines[0]), ...gaps]);
-  const useBelow = below >= above;
-  const font = Math.floor((useBelow ? below : above) * 10) / 10;
-  if (!(font >= minFont)) return null;
-  const h = font * 1.15;
-  const slots = lines.map((l, i) => {
-    const gap = useBelow
-      ? i < gaps.length
-        ? gaps[i]
-        : roomBelow(l)
-      : i === 0
-        ? roomAbove(l)
-        : gaps[i - 1];
-    // 余白内で原文側へ寄せる（行との間隔は余白の 10%、最大 2px）
-    const pad = Math.min(2, gap * 0.1);
-    return {
-      left: l.left,
-      top: useBelow ? l.top + l.height + pad : l.top - pad - h,
-      width: l.width,
-      height: h
-    };
-  });
-  return { font, slots };
+  // 各行の余白：行間（段落内）と他の段落・領域の端までの距離の最小値（不揃いな行幅の段落の行間の他段落にも対応）
+  const roomOf = (dir: 'below' | 'above') =>
+    lines.map((l, i) =>
+      dir === 'below'
+        ? Math.min(i < gaps.length ? gaps[i] : Infinity, roomBelow(l))
+        : Math.min(i > 0 ? gaps[i - 1] : Infinity, roomAbove(l))
+    );
+  const layout = (dir: 'below' | 'above'): RubyLayout | null => {
+    const room = roomOf(dir);
+    const font = Math.floor(Math.min(cap, ...room.map((g) => (g * 0.85) / 1.15)) * 10) / 10;
+    if (!(font >= minFont)) return null;
+    const h = font * 1.15;
+    const slots = lines.map((l, i) => {
+      // 余白内で原文側へ寄せる（行との間隔は余白の 10%、最大 2px）
+      const pad = Math.min(2, room[i] * 0.1);
+      return {
+        left: l.left,
+        top: dir === 'below' ? l.top + l.height + pad : l.top - pad - h,
+        width: l.width,
+        height: h
+      };
+    });
+    // 最終確認：全配置が他の段落と非重複
+    return slots.some((sl) => others.some((o) => overlaps(sl, o))) ? null : { font, slots };
+  };
+  const below = layout('below');
+  const above = layout('above');
+  if (below && above) return below.font >= above.font ? below : above;
+  return below ?? above;
 }
 
 /** 段落の原文の行（CSS px、`origin` は描画先の原点の画素位置）。縦書き・行情報なしは null。 */

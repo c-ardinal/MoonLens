@@ -202,4 +202,17 @@ describe('ruby', () => {
     // 確保済のルビを障害物へ追加：重複せず、余白不足として吹出しへ退避
     expect(placeRuby([b], [a, b, ...first.slots], box)).toBeNull();
   });
+
+  it('keeps ruby in a ragged line gap off another paragraph', async () => {
+    const { placeRuby } = await import('./lens-display');
+    const box = { width: 400, height: 120 };
+    const lines = [r(10, 30, 100, 20), r(10, 90, 300, 20)];
+    const other = r(148, 58, 104, 24);
+    // 直上は行間の他段落へ重複：直下も領域の下端で余白不足 → 吹出しへ退避
+    expect(placeRuby(lines, [...lines, other], box)).toBeNull();
+    // 下端に余白あり：直下へ配置、他段落と非重複
+    const out = placeRuby(lines, [...lines, other], { width: 400, height: 140 })!;
+    expect(out.slots[0].top).toBeGreaterThanOrEqual(50);
+    for (const s of out.slots) expect(overlaps(s, other)).toBe(false);
+  });
 });
