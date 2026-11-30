@@ -2113,7 +2113,11 @@ pub async fn set_lens_operate(
 /// Send (`on`) or stop sending the pointer position over a lens window
 /// to its renderer (`lens::POINTER_EVENT`, display mode `balloon`).
 #[tauri::command]
-pub async fn set_lens_pointer(id: String, on: bool, state: State<'_, AppState>) -> Result<(), String> {
+pub async fn set_lens_pointer(
+    id: String,
+    on: bool,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
     state.lenses.set_pointer_feed(&id, on);
     Ok(())
 }

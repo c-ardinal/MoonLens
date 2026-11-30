@@ -226,8 +226,10 @@ pub mod geometry {
     /// area `inner`, or `None` while it is outside of it. Feeds the
     /// pointer balloon of the renderer (display mode `balloon`).
     pub fn client_point(inner: LensOuterRect, scale: f64, px: i32, py: i32) -> Option<(i32, i32)> {
-        let inside =
-            px >= inner.x && py >= inner.y && px < inner.x + inner.w as i32 && py < inner.y + inner.h as i32;
+        let inside = px >= inner.x
+            && py >= inner.y
+            && px < inner.x + inner.w as i32
+            && py < inner.y + inner.h as i32;
         if !inside || scale <= 0.0 {
             return None;
         }
@@ -367,7 +369,11 @@ pub mod geometry {
             };
             assert_eq!(client_point(inner, 2.0, 300, 250), Some((100, 75)));
             assert_eq!(client_point(inner, 1.0, 100, 100), Some((0, 0)));
-            assert_eq!(client_point(inner, 1.0, 500, 250), None, "right edge is outside");
+            assert_eq!(
+                client_point(inner, 1.0, 500, 250),
+                None,
+                "right edge is outside"
+            );
             assert_eq!(client_point(inner, 1.0, 50, 50), None);
         }
 
