@@ -35,6 +35,7 @@
     type FeaturePlan
   } from '$lib/model-setup';
   import { errorText } from '$lib/errors';
+  import { setupGate } from '$lib/setup-gate.svelte';
 
   type Step = 'check' | 'select' | 'consent' | 'download';
   type ItemState = 'wait' | 'run' | 'done' | 'error' | 'cancel';
@@ -174,6 +175,7 @@
 
   async function finish() {
     await completeSetup().catch(() => {});
+    setupGate.locked = false;
     goto('/');
   }
 
@@ -292,7 +294,6 @@
 
   <footer class="actions">
     {#if step === 'check'}
-      <button class="px-btn" onclick={finish}>{t('setup:skip')}</button>
       <button class="px-btn primary" disabled={!report && !loadError} onclick={toSelect}>{t('setup:next')}</button>
     {:else if step === 'select'}
       <p class="sum" class:warn={short}>
@@ -312,7 +313,6 @@
     {:else}
       {#if failed}
         <p class="sum warn">{t('setup:some_downloads_did_not_finish_retry_or')}</p>
-        <button class="px-btn" onclick={finish}>{t('setup:download_later')}</button>
         <button class="px-btn primary" onclick={run}>{t('common:retry')}</button>
       {:else}
         <button class="px-btn primary" onclick={finish}>{t('setup:start')}</button>

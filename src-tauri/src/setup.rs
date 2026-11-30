@@ -14,6 +14,29 @@ use crate::providers::{llm_models, whisper_models};
 
 const GIB: u64 = 1 << 30;
 
+/// The setup wizard must be finished before anything else: decided once
+/// at start-up (no setup finished and no translation / OCR model on
+/// disk), cleared when the wizard completes. While set, the main window
+/// opens on the wizard and no other screen can be reached.
+static PENDING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn pending() -> bool {
+    PENDING.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+pub fn set_pending(on: bool) {
+    PENDING.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Main-window path to open at start-up.
+pub fn start_path() -> &'static str {
+    if pending() {
+        "setup/"
+    } else {
+        "index.html"
+    }
+}
+
 /// The hardware the recommendation is based on.
 #[derive(Debug, Clone, Serialize)]
 pub struct SystemProfile {

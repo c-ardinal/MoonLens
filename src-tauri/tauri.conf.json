@@ -24,7 +24,8 @@
         "transparent": true,
         "resizable": true,
         "center": true,
-        "visible": false
+        "visible": false,
+        "create": false
       }
     ],
     "security": {
