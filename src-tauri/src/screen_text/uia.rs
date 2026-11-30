@@ -82,22 +82,21 @@ fn with_client<R>(f: impl FnOnce(&IUIAutomation) -> R) -> Option<R> {
         if slot.is_none() {
             // SAFETY: COM initialisation of this thread (a second call
             // returns S_FALSE or a mode error, both harmless here), then
-            // the documented creation of the UI Automation client.
+            // the documented creation of the UI Automation client with
+            // timeouts (`CUIAutomation8`, Windows 8 and later) and its
+            // plain setters. Without timeouts an unresponsive application
+            // could hold the reading: no client then, OCR reads it all.
             let client: windows::core::Result<IUIAutomation> = unsafe {
                 let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
-                CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER)
+                CoCreateInstance::<_, IUIAutomation2>(&CUIAutomation8, None, CLSCTX_INPROC_SERVER)
+                    .and_then(|c| {
+                        c.SetConnectionTimeout(CONNECTION_TIMEOUT_MS)?;
+                        c.SetTransactionTimeout(TRANSACTION_TIMEOUT_MS)?;
+                        c.cast::<IUIAutomation>()
+                    })
             };
             match client {
-                Ok(c) => {
-                    if let Ok(c2) = c.cast::<IUIAutomation2>() {
-                        // SAFETY: plain setters on a live client.
-                        unsafe {
-                            let _ = c2.SetConnectionTimeout(CONNECTION_TIMEOUT_MS);
-                            let _ = c2.SetTransactionTimeout(TRANSACTION_TIMEOUT_MS);
-                        }
-                    }
-                    *slot = Some(c);
-                }
+                Ok(c) => *slot = Some(c),
                 Err(e) => {
                     tracing::warn!("UI Automation unavailable: {e}");
                     return None;
