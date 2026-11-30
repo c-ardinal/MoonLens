@@ -15,7 +15,9 @@ const area = { width: 400, height: 300 };
 
 describe('parseDisplay', () => {
   it('keeps known modes and falls back otherwise', () => {
-    expect(parseDisplay('below')).toBe('below');
+    expect(parseDisplay('balloon')).toBe('balloon');
+    // 無効化中の形式：保存値は既定値へ
+    expect(parseDisplay('below')).toBe('overlay');
     expect(parseDisplay('diagonal')).toBe('overlay');
     expect(parseDisplay(undefined, 'balloon')).toBe('balloon');
   });
@@ -142,6 +144,87 @@ describe('file display', () => {
     expect(marginWidth(100)).toBe(160);
     expect(marginWidth(1000)).toBe(300);
     expect(marginWidth(5000)).toBe(360);
-    expect(FILE_DISPLAY_MODES.map((m) => m.value)).toEqual(['overlay', 'below', 'balloon']);
+    expect(FILE_DISPLAY_MODES.map((m) => m.value)).toEqual(['overlay', 'ruby', 'balloon']);
+  });
+});
+
+describe('ruby', () => {
+  it('splits a translation by line weights at word boundaries', async () => {
+    const { splitByWeights } = await import('./lens-display');
+    expect(splitByWeights('one two three four', [1, 1])).toEqual(['one two', 'three four']);
+    const ja = splitByWeights('オフライン翻訳はデータを手元に保持する。', [1, 1]);
+    expect(ja.join('')).toBe('オフライン翻訳はデータを手元に保持する。');
+    expect(ja).toHaveLength(2);
+    expect(splitByWeights('short', [1, 1, 1]).join('')).toBe('short');
+    // 句点は前の行へ
+    const kin = splitByWeights('データを自分のPC内に保持する。モデルを手元で動作させる。', [27, 28]);
+    for (const part of kin.slice(1)) expect(part.startsWith('。')).toBe(false);
+  });
+
+  it('places a line of ruby in each line gap with one font size', async () => {
+    const { placeRuby } = await import('./lens-display');
+    const lines = [r(10, 10, 300, 20), r(10, 50, 200, 20)];
+    const out = placeRuby(lines, lines, area)!;
+    expect(out.slots).toHaveLength(2);
+    expect(out.font).toBeGreaterThanOrEqual(10);
+    expect(out.font).toBeLessThanOrEqual(12);
+    // 行間（30〜50）内、原文の行と非重複
+    expect(out.slots[0].top).toBeGreaterThanOrEqual(30);
+    expect(out.slots[0].top + out.slots[0].height).toBeLessThanOrEqual(50);
+    for (const s of out.slots) for (const l of lines) expect(overlaps(s, l)).toBe(false);
+  });
+
+  it('falls back (null) when the line gaps are too tight', async () => {
+    const { placeRuby } = await import('./lens-display');
+    const lines = [r(10, 10, 300, 18), r(10, 32, 300, 18)];
+    expect(placeRuby(lines, lines, area)).toBeNull();
+  });
+
+  it('uses the space above when the paragraph below is too close', async () => {
+    const { placeRuby } = await import('./lens-display');
+    const line = r(10, 100, 300, 20);
+    const next = r(10, 122, 300, 20);
+    const out = placeRuby([line], [line, next], area)!;
+    expect(out.slots[0].top + out.slots[0].height).toBeLessThanOrEqual(100);
+    expect(overlaps(out.slots[0], next)).toBe(false);
+  });
+
+  it('keeps ruby of adjacent paragraphs apart when earlier slots are obstacles', async () => {
+    const { placeRuby } = await import('./lens-display');
+    const box = { width: 400, height: 112 };
+    const a = r(10, 50, 200, 20);
+    const b = r(10, 90, 200, 20);
+    const first = placeRuby([a], [a, b], box)!;
+    expect(first.slots).toHaveLength(1);
+    // 未確保では重複（下側の余白のみ、上側は先行段落のルビ）
+    const naive = placeRuby([b], [a, b], box)!;
+    expect(overlaps(naive.slots[0], first.slots[0])).toBe(true);
+    // 確保済のルビを障害物へ追加：重複せず、余白不足として吹出しへ退避
+    expect(placeRuby([b], [a, b, ...first.slots], box)).toBeNull();
+  });
+
+  it('keeps ruby in a ragged line gap off another paragraph', async () => {
+    const { placeRuby } = await import('./lens-display');
+    const box = { width: 400, height: 120 };
+    const lines = [r(10, 30, 100, 20), r(10, 90, 300, 20)];
+    const other = r(148, 58, 104, 24);
+    // 直上は行間の他段落へ重複：直下も領域の下端で余白不足 → 吹出しへ退避
+    expect(placeRuby(lines, [...lines, other], box)).toBeNull();
+    // 下端に余白あり：直下へ配置、他段落と非重複
+    const out = placeRuby(lines, [...lines, other], { width: 400, height: 140 })!;
+    expect(out.slots[0].top).toBeGreaterThanOrEqual(50);
+    for (const s of out.slots) expect(overlaps(s, other)).toBe(false);
+  });
+
+  it('keeps a close neighbouring paragraph as an obstacle', async () => {
+    const { placeRuby } = await import('./lens-display');
+    const pad = (x: ReturnType<typeof r>) => r(x.left - 2, x.top - 2, x.width + 4, x.height + 4);
+    const a = r(10, 50, 200, 20);
+    const b = r(10, 71, 200, 20);
+    const out = placeRuby([a], [pad(a), pad(b)], { width: 400, height: 110 });
+    // 直下は隣接段落と重複：直上へ配置
+    expect(out).not.toBeNull();
+    for (const s of out!.slots) expect(overlaps(s, b)).toBe(false);
+    expect(out!.slots[0].top + out!.slots[0].height).toBeLessThanOrEqual(50);
   });
 });

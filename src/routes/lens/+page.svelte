@@ -10,7 +10,7 @@
   import LensText from '$lib/components/LensText.svelte';
   import AttachMenu from '$lib/components/AttachMenu.svelte';
   import AsideText, { type AsideItem } from '$lib/components/AsideText.svelte';
-  import { DEFAULT_DISPLAY, type DisplayMode } from '$lib/lens-display';
+  import { DEFAULT_DISPLAY, blockLines, type DisplayMode } from '$lib/lens-display';
   import {
     ATTACH_EVENT,
     DETACHED,
@@ -323,7 +323,7 @@
   /** 直下表示で配置不可の段落・吹出しの高さ超過あり：外部表示へ退避（表示形式の変更まで維持）。 */
   let retreated = false;
   function unplaced(n: number) {
-    if (n === 0 || retreated || (display !== 'below' && display !== 'balloon')) return;
+    if (n === 0 || retreated || display === 'overlay' || display === 'outside') return;
     retreated = true;
     if (!showText || placement === 'inside') showOutside();
   }
@@ -409,6 +409,7 @@
         rect: b.rect,
         text: b.block.translation ?? '',
         lineHeight: b.block.line_height / dpr,
+        lines: blockLines(b.block, dpr),
         color: b.block.colors ? rgb(b.block.colors.foreground, '#111') : null,
         background: b.block.colors ? rgb(b.block.colors.background, '#fff') : null
       }))
@@ -423,7 +424,7 @@
   let pointer = $state<{ x: number; y: number } | null>(null);
   $effect(() => {
     if (!viewReady) return;
-    const on = display === 'balloon';
+    const on = display === 'balloon' || display === 'ruby';
     setLensPointer(id, on).catch(() => {});
     if (!on) pointer = null;
   });
@@ -900,7 +901,7 @@
     aria-label={t('common:translated_text')}
     aria-busy={working && !paused}
   >
-    {#if !showOriginal && !peek && !paused && (display === 'below' || display === 'balloon')}
+    {#if !showOriginal && !peek && !paused && display !== 'overlay' && display !== 'outside'}
       <AsideText
         mode={display}
         items={asideItems}

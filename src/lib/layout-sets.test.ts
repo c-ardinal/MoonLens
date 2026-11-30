@@ -35,7 +35,7 @@ describe('the view state of a restored window', () => {
   const fallback: LensView = { continuous: true, text: false, placement: 'inside', speak: false, display: 'overlay' };
 
   it('is what was saved', () => {
-    const saved = { continuous: false, text: true, placement: 'bottom', speak: true, display: 'below' };
+    const saved = { continuous: false, text: true, placement: 'bottom', speak: true, display: 'balloon' };
     expect(parseView(saved, fallback)).toEqual(saved);
   });
 

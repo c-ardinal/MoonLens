@@ -443,6 +443,7 @@
   "lens-display:display_mode": "Display",
   "lens-display:outside": "Outside",
   "lens-display:overlay": "Overlay",
+  "lens-display:ruby": "Interlinear",
   "lens-text:could_not_generate_the_explanation_error": "Could not generate the explanation: {error}",
   "lens-text:generating_explanation": "Generating explanation…",
   "lens-text:inside_window": "Inside window",
