@@ -1,0 +1,1 @@
+- Audio translation windows: the system border no longer stays visible when the title bar and frame auto-hide.

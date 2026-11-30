@@ -131,9 +131,10 @@
     if (menuOpen && !(e.target as Element | null)?.closest?.('.wtb-menu, .wtb-more')) menuOpen = false;
   }
 
+  /** 縦メニュー内の ON/OFF 切替は連続操作のためメニューを維持、他の操作は実行後に終了。 */
   function run(b: BarButton, fromMenu: boolean) {
     b.run();
-    if (fromMenu) menuOpen = false;
+    if (fromMenu && !b.toggle) menuOpen = false;
   }
 </script>
 
