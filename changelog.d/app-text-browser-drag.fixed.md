@@ -1,0 +1,1 @@
+- Window translation: reading text directly from apps no longer blocks dragging the browser window underneath (e.g. Vivaldi); the text is fetched only around the window, and not while a mouse button is held.
