@@ -713,7 +713,10 @@ impl Tracker {
                 return Err(user_error::provider(&e, Capability::Translate));
             }
             // The region moved while the model ran: the boxes belong to
-            // the old place. The next tick shows them at the new one.
+            // the old place. They are hidden as not shown yet, and the
+            // next tick shows them at the new one (also when the move
+            // carried the content along: the renderer still has the
+            // blocks of before the translation).
             if (env.geometry_now)() == Some(frame.geometry) {
                 (env.emit)(LiveEvent::Blocks {
                     blocks: bundle.blocks.clone(),
@@ -722,6 +725,12 @@ impl Tracker {
                     via_cloud: bundle.result.via_cloud,
                     language: env.target_language.to_string(),
                 });
+            } else {
+                let unsent: Vec<usize> = (0..self.shown.blocks.len()).collect();
+                if !unsent.is_empty() {
+                    self.shown.stale = unsent.clone();
+                    (env.emit)(LiveEvent::Stale { indices: unsent });
+                }
             }
         }
         let translation = bundle

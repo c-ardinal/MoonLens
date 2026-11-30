@@ -59,8 +59,14 @@ impl Provider for StubOcr {
     }
 }
 
-/// Translator stub counting its requests.
-struct Counter(Arc<Mutex<u32>>);
+/// Translator stub counting its requests. With `moves` set, the region
+/// is somewhere else once the translation is done (the app moved while
+/// the model ran).
+struct Counter(
+    Arc<Mutex<u32>>,
+    Arc<Mutex<Geometry>>,
+    Arc<Mutex<Option<Geometry>>>,
+);
 
 #[async_trait]
 impl Provider for Counter {
@@ -78,6 +84,9 @@ impl Provider for Counter {
             unreachable!()
         };
         *self.0.lock() += 1;
+        if let Some(to) = self.2.lock().take() {
+            *self.1.lock() = to;
+        }
         Ok(TaskOutput::Text(format!("[{text}]")))
     }
 }
@@ -92,6 +101,10 @@ struct Run {
     requests: Arc<Mutex<u32>>,
     events: Arc<Mutex<Vec<LiveEvent>>>,
     geometry: Geometry,
+    /// Where the region is now, as the capture loop sees it.
+    now: Arc<Mutex<Geometry>>,
+    /// Where the region goes while the next translation runs.
+    moves: Arc<Mutex<Option<Geometry>>>,
     follows: bool,
 }
 
@@ -117,12 +130,17 @@ impl Run {
         let lines: Arc<Mutex<Vec<String>>> = Arc::default();
         let ocr: Arc<Mutex<u32>> = Arc::default();
         let requests: Arc<Mutex<u32>> = Arc::default();
+        let now = Arc::new(Mutex::new(AT));
+        let moves: Arc<Mutex<Option<Geometry>>> = Arc::default();
         let mut providers: HashMap<String, ProviderHandle> = HashMap::new();
         providers.insert(
             "stub_ocr".into(),
             Arc::new(StubOcr(lines.clone(), ocr.clone())),
         );
-        providers.insert("count".into(), Arc::new(Counter(requests.clone())));
+        providers.insert(
+            "count".into(),
+            Arc::new(Counter(requests.clone(), now.clone(), moves.clone())),
+        );
         Self {
             pipeline: Pipeline::with_providers(
                 Arc::new(store),
@@ -135,6 +153,8 @@ impl Run {
             requests,
             events: Arc::default(),
             geometry: AT,
+            now,
+            moves,
             follows,
         }
     }
@@ -153,8 +173,8 @@ impl Run {
     fn with_env<R>(&mut self, f: impl FnOnce(&mut Tracker, &TickEnv<'_>) -> R) -> R {
         let events = self.events.clone();
         let emit = move |ev: LiveEvent| events.lock().push(ev);
-        let at = self.geometry;
-        let geometry_now = move || Some(at);
+        let at = self.now.clone();
+        let geometry_now = move || Some(*at.lock());
         let env = TickEnv {
             pipeline: &self.pipeline,
             target_language: "ja",
@@ -179,8 +199,8 @@ impl Run {
         };
         let events = self.events.clone();
         let emit = move |ev: LiveEvent| events.lock().push(ev);
-        let at = self.geometry;
-        let geometry_now = move || Some(at);
+        let at = self.now.clone();
+        let geometry_now = move || Some(*at.lock());
         let env = TickEnv {
             pipeline: &self.pipeline,
             target_language: "ja",
@@ -205,6 +225,7 @@ impl Run {
                 from[3] + (to[3] - from[3]) * k / 3,
             ];
             self.geometry = step;
+            *self.now.lock() = step;
             self.with_env(|t, env| t.region_moved(step, env));
         }
     }
@@ -320,5 +341,42 @@ async fn text_waiting_for_its_reading_is_still_translated_after_a_move() {
     assert!(
         matches!(&tick, Tick::Translated { source, .. } if source == "Goodbye"),
         "{tick:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_translation_finished_after_the_app_moved_is_shown_at_the_new_place() {
+    let mut run = Run::new(true);
+    let to = [300, 250, 800, 400];
+    *run.moves.lock() = Some(to);
+    assert_eq!(run.tick(1, &["Hello"], false).await, Tick::Settling);
+    assert!(matches!(
+        run.tick(1, &["Hello"], false).await,
+        Tick::Translated { .. }
+    ));
+    let (_, requests, events) = run.take();
+    assert_eq!(requests, 1);
+    assert!(
+        !events.iter().any(|e| matches!(
+            e,
+            LiveEvent::Blocks {
+                translating: false,
+                ..
+            }
+        )),
+        "shown at the old place: {events:?}"
+    );
+
+    run.move_to(to);
+    run.take();
+    run.tick(1, &["Hello"], true).await;
+    let (_, requests, events) = run.take();
+    assert_eq!(requests, 0, "translated again");
+    assert!(
+        events.iter().any(
+            |e| matches!(e, LiveEvent::Blocks { blocks, translating: false, .. }
+            if blocks.iter().all(|b| b.translation.is_some()))
+        ),
+        "the finished translation never reached the window: {events:?}"
     );
 }
