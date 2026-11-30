@@ -102,6 +102,7 @@ macro_rules! all_commands {
             crate::attach::attach_window,
             crate::attach::detach_window,
             crate::attach::window_attachment,
+            crate::attach::set_window_pin,
             crate::layout_sets::list_layout_sets,
             crate::layout_sets::save_layout_set,
             crate::layout_sets::update_layout_set,

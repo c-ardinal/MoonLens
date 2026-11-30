@@ -9,7 +9,7 @@
 //! attachment. The follower hears about every change of its attachment
 //! through [`EVENT`].
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -58,6 +58,10 @@ pub fn identity_of(window: &ForeignWindow) -> Option<AppIdentity> {
 pub struct Attachment {
     pub target: Option<Target>,
     pub dock: Option<Dock>,
+    /// Pinned: on `target` at [`Dock::Pin`], or (no target) where it is
+    /// on the desktop. A pinned window cannot be moved or resized by the
+    /// user.
+    pub pinned: bool,
 }
 
 struct Entry {
@@ -80,6 +84,8 @@ struct Entry {
 #[derive(Default)]
 pub struct Attachments {
     entries: Mutex<HashMap<String, Entry>>,
+    /// Windows pinned where they are on the desktop.
+    desktop: Mutex<HashSet<String>>,
     serial: AtomicU64,
 }
 
@@ -91,8 +97,12 @@ impl Attachments {
             Some(e) => Attachment {
                 target: Some(e.target.clone()),
                 dock: Some(e.follow.dock()),
+                pinned: e.follow.dock() == Dock::Pin,
             },
-            None => Attachment::default(),
+            None => Attachment {
+                pinned: self.desktop.lock().contains(label),
+                ..Attachment::default()
+            },
         }
     }
 
@@ -117,6 +127,16 @@ impl Attachments {
             .and_then(|e| e.target.identity.clone())
     }
 
+    /// Whether `label` is pinned (see [`Attachment::pinned`]). A pinned
+    /// window offers no title bar to drag, no grip and no edges to
+    /// resize it by (see [`crate::auto_hide::Zone::pinned`]).
+    pub fn pinned(&self, label: &str) -> bool {
+        match self.entries.lock().get(label) {
+            Some(e) => e.follow.dock() == Dock::Pin,
+            None => self.desktop.lock().contains(label),
+        }
+    }
+
     /// Whether `label` is hidden along with the window it follows.
     pub fn hidden(&self, label: &str) -> bool {
         self.entries.lock().get(label).is_some_and(|e| e.hidden)
@@ -125,6 +145,7 @@ impl Attachments {
     /// Drop the attachment of a window that is closing.
     pub fn forget(&self, label: &str) {
         self.entries.lock().remove(label);
+        self.desktop.lock().remove(label);
     }
 
     fn current(&self, label: &str, serial: u64) -> bool {
@@ -174,8 +195,9 @@ pub fn attach(
     if let Some((width, height)) = own {
         follow = follow.with_size(width, height);
     }
-    if dock == Dock::Free {
-        // Free placement keeps the window where it is on its target.
+    if matches!(dock, Dock::Free | Dock::Pin) {
+        // Free placement and a pin keep the window where it is on its
+        // target.
         if let Ok(at) = lens::inner_rect(&win) {
             follow = follow.keeping(target.rect, at);
         }
@@ -206,6 +228,7 @@ pub fn attach(
     if was_hidden {
         follow::show_inactive(&win);
     }
+    registry.desktop.lock().remove(label);
     let (app_bg, registry_bg, label_bg, id) =
         (app.clone(), registry.clone(), label.to_string(), target.id);
     std::thread::Builder::new()
@@ -238,11 +261,20 @@ pub fn set_dock(app: &AppHandle, registry: &Handle, label: &str, dock: Dock) {
 /// End the attachment of `label`; the window stays where it is. A
 /// dock stretched it along the target: it gets its own size back.
 pub fn detach(app: &AppHandle, registry: &Handle, label: &str) {
+    if release(app, registry, label, true) {
+        emit(app, registry, label);
+    }
+}
+
+/// End the attachment of `label` without telling the window (see
+/// [`detach`]); `own_size`: a dock that stretched it gives back its own
+/// size. Returns whether there was one.
+fn release(app: &AppHandle, registry: &Handle, label: &str, own_size: bool) -> bool {
     let Some(old) = registry.entries.lock().remove(label) else {
-        return;
+        return false;
     };
     if let Some(win) = app.get_webview_window(label) {
-        if old.follow.stretches() {
+        if own_size && old.follow.stretches() {
             let (width, height) = old.follow.size();
             let _ = win.set_size(tauri::PhysicalSize::new(width, height));
         }
@@ -250,7 +282,64 @@ pub fn detach(app: &AppHandle, registry: &Handle, label: &str) {
             follow::show_inactive(&win);
         }
     }
-    emit(app, registry, label);
+    true
+}
+
+/// Pin window `label` where it is: on the window of another app right
+/// under its centre (the frontmost one), else on the desktop.
+pub fn pin(app: &AppHandle, registry: &Handle, label: &str) -> Result<()> {
+    let win = app
+        .get_webview_window(label)
+        .ok_or_else(|| anyhow!("window {label} not found"))?;
+    if win.is_maximized().unwrap_or(false) {
+        let _ = win.unmaximize();
+    }
+    let own = lens::inner_rect(&win)?;
+    let found = under(foreign_window::list(), own);
+    tracing::debug!(
+        "pin {label} at {own:?} on {:?}",
+        found.as_ref().map(|w| (&w.app, w.rect))
+    );
+    match found {
+        Some(target) => {
+            let header = header_css(app, label);
+            attach(app, registry, label, &target, Dock::Pin, header)
+        }
+        None => {
+            // One change for the window: from its attachment straight
+            // to the pin (an audio window keeps its source), as large as
+            // it is now.
+            release(app, registry, label, false);
+            registry.desktop.lock().insert(label.to_string());
+            emit(app, registry, label);
+            Ok(())
+        }
+    }
+}
+
+/// End the pin of `label` (an attachment at another dock stays).
+pub fn unpin(app: &AppHandle, registry: &Handle, label: &str) {
+    if registry.desktop.lock().remove(label) {
+        emit(app, registry, label);
+        return;
+    }
+    if registry.attachment(label).dock == Some(Dock::Pin) {
+        detach(app, registry, label);
+    }
+}
+
+/// The frontmost window in `windows` (front to back) under the centre
+/// of `own`, leaving out the desktop's own windows (taskbar, wallpaper).
+fn under(windows: Vec<ForeignWindow>, own: Rect) -> Option<ForeignWindow> {
+    let (cx, cy) = (own.x + own.w as i32 / 2, own.y + own.h as i32 / 2);
+    windows.into_iter().find(|w| {
+        let r = w.rect;
+        cx >= r.x
+            && cy >= r.y
+            && cx < r.x + r.w as i32
+            && cy < r.y + r.h as i32
+            && !foreign_window::is_desktop_shell(w.id)
+    })
 }
 
 /// Follow window `id` for the attachment `serial` of `label` until that
@@ -348,8 +437,13 @@ fn step(app: &AppHandle, registry: &Handle, label: &str, serial: u64) {
         .follow
         .step(anchor, actual, follow::monitor_of(&win, anchor));
     let changed = e.follow.dock() != before;
+    let released = e.follow.released();
     // Moving the window runs its move handlers, right here on Windows.
     drop(entries);
+    if released {
+        detach(app, registry, label);
+        return;
+    }
     if let Some(target) = target {
         follow::move_to(&win, actual, target);
     }
@@ -474,6 +568,28 @@ pub async fn detach_window(
     Ok(())
 }
 
+/// Pin window `label` where it is (see [`pin`]), or end its pin.
+#[tauri::command]
+pub async fn set_window_pin(
+    label: String,
+    pinned: bool,
+    app: AppHandle,
+    registry: State<'_, Handle>,
+) -> Result<(), String> {
+    let registry = registry.inner().clone();
+    tokio::task::spawn_blocking(move || {
+        if pinned {
+            pin(&app, &registry, &label)
+        } else {
+            unpin(&app, &registry, &label);
+            Ok(())
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 pub async fn window_attachment(
     label: String,
@@ -502,6 +618,36 @@ mod tests {
         w: 400,
         h: 200,
     };
+
+    #[test]
+    fn a_pin_goes_on_the_frontmost_window_under_the_centre() {
+        let back = Rect {
+            x: 0,
+            y: 0,
+            w: 1000,
+            h: 800,
+        };
+        // In front, under a corner only.
+        let corner = Rect {
+            x: 0,
+            y: 0,
+            w: 150,
+            h: 150,
+        };
+        let front = Rect {
+            x: 250,
+            y: 150,
+            w: 400,
+            h: 300,
+        };
+        let list = vec![window(1, corner), window(2, front), window(3, back)];
+        assert_eq!(under(list.clone(), OWN).map(|w| w.id), Some(2));
+        assert_eq!(
+            under(vec![window(1, corner), window(3, back)], OWN).map(|w| w.id),
+            Some(3)
+        );
+        assert!(under(vec![window(1, corner)], OWN).is_none());
+    }
 
     #[test]
     fn the_window_under_the_follower_comes_first() {

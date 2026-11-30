@@ -14,6 +14,7 @@
   import {
     ATTACH_EVENT,
     DETACHED,
+    docked,
     targetName,
     type AttachDock,
     type Attachment
@@ -33,6 +34,7 @@
     setLensReadMode,
     setLensTextDock,
     setLensView,
+    setWindowPin,
     windowAttachment,
     setStream,
     setStreamPaint,
@@ -450,6 +452,14 @@
     if (next.target && next.target.id !== attachment.target?.id) snapped++;
     attachment = next;
   }
+  /** 吸着メニュー・見出しの対象（ピン留めは対象外）。 */
+  const attached = $derived(docked(attachment));
+  /** ピン留め中：移動・サイズ変更・最大化は不可。 */
+  const pinned = $derived(attachment.pinned);
+  function togglePin() {
+    attachOpen = false;
+    setWindowPin(id, !pinned).catch(() => {});
+  }
 
   /** Composite window for stream capture of the window this one is
    * attached to (see `stream.rs`). While it runs, what is painted here
@@ -843,9 +853,11 @@
     {operate}
     {operateKey}
     onoperate={() => setOperate(!operate)}
-    attachedTo={attachment.target ? targetName(attachment.target) : ''}
+    attachedTo={attached.target ? targetName(attached.target) : ''}
     {attachOpen}
     onattach={() => (attachOpen = !attachOpen)}
+    {pinned}
+    onpin={togglePin}
     onrefresh={refresh}
     onoriginal={() => (showOriginal = !showOriginal)}
     onlanguage={changeLanguage}
@@ -860,14 +872,14 @@
     onclose={close}
     >
     {#snippet lead()}
-      <span class="title pointer-events-none" data-tauri-drag-region
-        >{attachment.target ? t('common:attached_name', { name: targetName(attachment.target) }) : t('common:window_translation')}</span
+      <span class="title pointer-events-none" data-tauri-drag-region={pinned ? undefined : ''}
+        >{attached.target ? t('common:attached_name', { name: targetName(attached.target) }) : t('common:window_translation')}</span
       >
     {/snippet}
     {#if attachOpen}
       <AttachMenu
         label={id}
-        {attachment}
+        attachment={attached}
         docks={ATTACH_DOCKS}
         {stream}
         onstream={toggleStream}
@@ -958,7 +970,7 @@
       {#if snapped}<div class="snap" aria-hidden="true"></div>{/if}
     {/key}
     <!-- Resize grip (also clickable while the body lets the mouse through). -->
-    {#if !maximized}
+    {#if !maximized && !pinned}
       <div class="grip" role="presentation" title={t('common:resize')} onpointerdown={startResize}></div>
     {/if}
   </section>

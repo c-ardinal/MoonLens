@@ -222,6 +222,76 @@ pub fn probe(id: u64) -> Probe {
     }
 }
 
+/// Whether window `id` belongs to the desktop itself (taskbar, desktop
+/// background), not to an app: nothing to pin onto.
+#[cfg(windows)]
+pub fn is_desktop_shell(id: u64) -> bool {
+    use std::ffi::c_void;
+
+    #[link(name = "user32")]
+    extern "system" {
+        fn GetClassNameW(hwnd: *mut c_void, name: *mut u16, len: i32) -> i32;
+    }
+    const SHELL: [&str; 4] = [
+        "Shell_TrayWnd",
+        "Shell_SecondaryTrayWnd",
+        "Progman",
+        "WorkerW",
+    ];
+    let mut name = [0u16; 64];
+    // SAFETY: a possibly stale handle (the call then fails) and a buffer
+    // of the length passed along.
+    let len = unsafe {
+        GetClassNameW(
+            id as usize as *mut c_void,
+            name.as_mut_ptr(),
+            name.len() as i32,
+        )
+    };
+    if len <= 0 {
+        return false;
+    }
+    let class = String::from_utf16_lossy(&name[..len as usize]);
+    SHELL.contains(&class.as_str())
+}
+
+#[cfg(target_os = "linux")]
+pub fn is_desktop_shell(id: u64) -> bool {
+    use x11rb::protocol::xproto::{AtomEnum, ConnectionExt};
+
+    let Ok((c, _)) = x11rb::connect(None) else {
+        return false;
+    };
+    let atom = |name: &str| {
+        c.intern_atom(true, name.as_bytes())
+            .ok()
+            .and_then(|r| r.reply().ok())
+            .map(|r| r.atom)
+    };
+    let (Some(kind), Some(desktop), Some(dock)) = (
+        atom("_NET_WM_WINDOW_TYPE"),
+        atom("_NET_WM_WINDOW_TYPE_DESKTOP"),
+        atom("_NET_WM_WINDOW_TYPE_DOCK"),
+    ) else {
+        return false;
+    };
+    let Some(reply) = c
+        .get_property(false, id as u32, kind, AtomEnum::ATOM, 0, 16)
+        .ok()
+        .and_then(|r| r.reply().ok())
+    else {
+        return false;
+    };
+    reply
+        .value32()
+        .is_some_and(|mut types| types.any(|t| t == desktop || t == dock))
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
+pub fn is_desktop_shell(_id: u64) -> bool {
+    false
+}
+
 /// How often [`probe`] may be asked while the window moves, and while
 /// it holds still (milliseconds).
 pub const PROBE_MOVING_MS: u64 = if cfg!(any(windows, target_os = "linux")) {

@@ -133,4 +133,14 @@ describe('SourceLinker', () => {
     await linker.follow(null);
     expect(state.source).toEqual(system);
   });
+
+  it('a pin keeps the source and the next attachment restores what was before it', async () => {
+    const { state, linker } = setup();
+    await linker.follow({ ...target(10, 'a'), id: 1 });
+    await linker.forget(); // pinned: app A stays the source
+    expect(state.source).toEqual(of(10));
+    await linker.follow({ ...target(20, 'b'), id: 2 });
+    await linker.follow(null);
+    expect(state.source).toEqual(of(10));
+  });
 });

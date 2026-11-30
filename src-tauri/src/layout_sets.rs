@@ -533,6 +533,8 @@ fn snapshot(app: &AppHandle) -> Vec<Restored> {
             let attach = attachment
                 .target
                 .zip(attachment.dock)
+                // A pin belongs to the moment, not to the set.
+                .filter(|(_, dock)| *dock != crate::follow::Dock::Pin)
                 .and_then(|(t, dock)| {
                     // A target that is hidden now has no place to keep the
                     // window's place against.
