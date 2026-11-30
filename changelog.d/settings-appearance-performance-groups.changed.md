@@ -1,0 +1,1 @@
+- Settings: Appearance and Performance are now top-level categories with their own tabs (Appearance: Language & format / Main window / Translation windows; Performance: GPU & memory / Translation processing). System keeps Startup, Data and Advanced.
