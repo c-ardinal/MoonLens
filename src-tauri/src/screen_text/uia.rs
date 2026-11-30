@@ -430,9 +430,37 @@ unsafe fn range_lines(
             {
                 break;
             }
-            let text = line.GetText(MAX_LINE_CHARS)?.to_string();
+            // The line cut to the visible range: a line expands over
+            // text scrolled out of view (a field scrolled sideways, the
+            // first line of a range that starts mid-line).
+            let piece = line.Clone()?;
+            if piece.CompareEndpoints(
+                TextPatternRangeEndpoint_Start,
+                range,
+                TextPatternRangeEndpoint_Start,
+            )? < 0
+            {
+                piece.MoveEndpointByRange(
+                    TextPatternRangeEndpoint_Start,
+                    range,
+                    TextPatternRangeEndpoint_Start,
+                )?;
+            }
+            if piece.CompareEndpoints(
+                TextPatternRangeEndpoint_End,
+                range,
+                TextPatternRangeEndpoint_End,
+            )? > 0
+            {
+                piece.MoveEndpointByRange(
+                    TextPatternRangeEndpoint_End,
+                    range,
+                    TextPatternRangeEndpoint_End,
+                )?;
+            }
+            let text = piece.GetText(MAX_LINE_CHARS)?.to_string();
             if !text.trim().is_empty() {
-                if let Some(r) = union(line.GetBoundingRectangles()?) {
+                if let Some(r) = union(piece.GetBoundingRectangles()?) {
                     if !r.empty() && r.intersects(&area) {
                         out.push(ScreenLine {
                             text: text.trim_end_matches(['\r', '\n']).to_string(),
