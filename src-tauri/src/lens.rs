@@ -222,6 +222,21 @@ pub mod geometry {
         }
     }
 
+    /// Pointer at (`px`, `py`) in CSS px from the top left of the client
+    /// area `inner`, or `None` while it is outside of it. Feeds the
+    /// pointer balloon of the renderer (display mode `balloon`).
+    pub fn client_point(inner: LensOuterRect, scale: f64, px: i32, py: i32) -> Option<(i32, i32)> {
+        let inside = px >= inner.x
+            && py >= inner.y
+            && px < inner.x + inner.w as i32
+            && py < inner.y + inner.h as i32;
+        if !inside || scale <= 0.0 {
+            return None;
+        }
+        let css = |v: i32| (v as f64 / scale).floor() as i32;
+        Some((css(px - inner.x), css(py - inner.y)))
+    }
+
     /// Whether a pointer at (`px`, `py`) should reach the lens window
     /// rather than the app underneath (see [`pointer_zone`]).
     pub fn hits_controls(
@@ -345,6 +360,24 @@ pub mod geometry {
         }
 
         #[test]
+        fn client_point_is_css_px_inside_the_client_area() {
+            let inner = LensOuterRect {
+                x: 100,
+                y: 100,
+                w: 400,
+                h: 300,
+            };
+            assert_eq!(client_point(inner, 2.0, 300, 250), Some((100, 75)));
+            assert_eq!(client_point(inner, 1.0, 100, 100), Some((0, 0)));
+            assert_eq!(
+                client_point(inner, 1.0, 500, 250),
+                None,
+                "right edge is outside"
+            );
+            assert_eq!(client_point(inner, 1.0, 50, 50), None);
+        }
+
+        #[test]
         fn insets_that_consume_the_window_return_none() {
             let outer = LensOuterRect {
                 x: 0,
@@ -465,6 +498,9 @@ struct LensEntry {
     hold_chrome: bool,
     /// Text view shown outside the window (see [`crate::lens_text`]).
     text: Option<Follow>,
+    /// The renderer wants the pointer position over the body
+    /// ([`POINTER_EVENT`]; display mode `balloon`).
+    pointer_feed: bool,
     /// View state of the renderer, kept as it reports it.
     view: serde_json::Value,
 }
@@ -554,6 +590,7 @@ impl LensRegistry {
                 operate: false,
                 hold_chrome: false,
                 text: None,
+                pointer_feed: false,
                 view,
             },
         ));
@@ -605,6 +642,22 @@ impl LensRegistry {
             e.interactive = on;
             e.hold_chrome = hold;
         }
+    }
+
+    /// Send (`on`) or stop sending the pointer position to the renderer
+    /// of lens `id` ([`POINTER_EVENT`]).
+    pub fn set_pointer_feed(&self, id: &str, on: bool) {
+        if let Some((_, e)) = self.entries.lock().iter_mut().find(|(i, _)| i == id) {
+            e.pointer_feed = on;
+        }
+    }
+
+    fn pointer_feed(&self, id: &str) -> bool {
+        self.entries
+            .lock()
+            .iter()
+            .find(|(i, _)| i == id)
+            .is_some_and(|(_, e)| e.pointer_feed)
     }
 
     /// Whether lens `id` keeps its title bar and frame shown.
@@ -1096,6 +1149,8 @@ async fn run_passthrough(app: AppHandle, registry: LensRegistryHandle, id: Strin
     let mut since_apply = 0u32;
     let started = std::time::Instant::now();
     let mut reveal = crate::auto_hide::Reveal::new(0);
+    // Pointer position last sent to the renderer (display mode `balloon`).
+    let mut sent_point: Option<Option<(i32, i32)>> = None;
     loop {
         tokio::time::sleep(Duration::from_millis(PASSTHROUGH_POLL_MS)).await;
         let Some(win) = app.get_webview_window(&id) else {
@@ -1104,9 +1159,11 @@ async fn run_passthrough(app: AppHandle, registry: LensRegistryHandle, id: Strin
         let Some(body_interactive) = registry.interactive(&id) else {
             break;
         };
-        let hidden = app.state::<attach::Handle>().hidden(&id);
+        let attachments = app.state::<attach::Handle>();
+        let hidden = attachments.hidden(&id);
         lens_text::follow(&app, &registry, &id, &win, lens_text::Cause::Poll, hidden);
-        let zone = pointer_zone(&app, &win, &registry, &id);
+        let pinned = attachments.pinned(&id);
+        let zone = pointer_zone(&app, &win, &registry, &id).map(|z| z.pinned(pinned));
         since_apply += 1;
         let resend = since_apply >= 25;
         let shown = crate::auto_hide::poll(
@@ -1118,6 +1175,21 @@ async fn run_passthrough(app: AppHandle, registry: LensRegistryHandle, id: Strin
             registry.holds_chrome(&id),
             resend,
         );
+        if registry.pointer_feed(&id) {
+            let point = feed_point(&app, &win);
+            if sent_point != Some(point) {
+                let _ = win.emit_to(
+                    tauri::EventTarget::WebviewWindow {
+                        label: win.label().to_string(),
+                    },
+                    POINTER_EVENT,
+                    point,
+                );
+                sent_point = Some(point);
+            }
+        } else {
+            sent_point = None;
+        }
         // Unknown pointer: keep the window usable rather than unreachable.
         // Hidden controls let the mouse through like the body.
         let take = body_interactive || (shown && zone.is_none_or(|z| z.on_controls()));
@@ -1138,6 +1210,18 @@ async fn run_passthrough(app: AppHandle, registry: LensRegistryHandle, id: Strin
         streams.forget(&id);
     }
     crate::stream::attachment_changed(&app, &id);
+}
+
+/// Pointer position over the client area of a lens window, in CSS px
+/// ([`POINTER_EVENT`]). The renderer shows the translation of the
+/// paragraph under it (display mode `balloon`); the body lets the mouse
+/// through, so the renderer itself does not see the pointer.
+pub const POINTER_EVENT: &str = "moonlens://lens-pointer";
+
+fn feed_point(app: &AppHandle, win: &WebviewWindow) -> Option<(i32, i32)> {
+    let p = pointer_position(app)?;
+    let inner = inner_rect(win).ok()?;
+    geometry::client_point(inner, win.scale_factor().unwrap_or(1.0), p.0, p.1)
 }
 
 /// Where the pointer is relative to lens `id` (see

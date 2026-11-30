@@ -45,6 +45,16 @@ impl Zone {
     pub fn on_controls(self) -> bool {
         matches!(self, Zone::Bar | Zone::Edge)
     }
+
+    /// The zone of a window that is pinned (`pinned`): it offers no
+    /// edges to resize it by, they let the mouse through like the body.
+    pub fn pinned(self, pinned: bool) -> Zone {
+        if pinned && self == Zone::Edge {
+            Zone::Body
+        } else {
+            self
+        }
+    }
 }
 
 /// The mode as set in the settings: off, or the delay before hiding.
@@ -259,5 +269,12 @@ mod tests {
         a.auto_hide_title_bar = false;
         assert!(mode.apply(&a));
         assert_eq!(mode.delay(), None);
+    }
+
+    #[test]
+    fn a_pinned_window_offers_no_edges() {
+        assert_eq!(Zone::Edge.pinned(true), Zone::Body);
+        assert_eq!(Zone::Edge.pinned(false), Zone::Edge);
+        assert_eq!(Zone::Bar.pinned(true), Zone::Bar);
     }
 }

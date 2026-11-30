@@ -274,7 +274,7 @@ const BLOCKS = [
 const lensMock = (lang) => JSON.stringify({
   get_settings: { appearance: { ui_language: lang }, subtitle: { target_language: 'ja', show_original: true, font_size_px: 22 }, hotkeys: { toggle_window_operate: 'Ctrl+Shift+O', toggle_window_pause: 'Ctrl+Shift+X' } },
   list_lens_windows: [{ id: 'lens-1', target_language: 'ja' }], refresh_lens: true, subtitle_state: false,
-  window_attachment: { target: null, dock: null },
+  window_attachment: { target: null, dock: null, pinned: false },
   stream_state: { supported: true, active: false, title: null },
   set_stream: { supported: true, active: true, title: label(lang)('stream:moonlens_stream_name').replace('{name}', 'Chapter 1 — The Lighthouse') },
   list_attach_targets: [

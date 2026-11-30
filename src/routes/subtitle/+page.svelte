@@ -12,6 +12,7 @@
     languageItem,
     operateItem,
     originalItem,
+    pinItem,
     speakItem,
     windowItems,
     type BarItem
@@ -30,6 +31,7 @@
     setSubtitleLanguage,
     setSubtitleMouse,
     setSubtitleSource,
+    setWindowPin,
     subtitleSession,
     windowAttachment,
     type AudioApp,
@@ -38,7 +40,7 @@
   } from '$lib/ipc';
   import { errorText } from '$lib/errors';
   import AttachMenu from '$lib/components/AttachMenu.svelte';
-  import { ATTACH_EVENT, DETACHED, targetName, type Attachment } from '$lib/attach';
+  import { ATTACH_EVENT, DETACHED, docked, targetName, type Attachment } from '$lib/attach';
   import {
     SUBTITLE_DOCKS,
     SourceLinker
@@ -130,11 +132,25 @@
   });
 
   function applyAttachment(next: Attachment) {
-    const before = attachment.target;
+    const before = docked(attachment).target;
     attachment = next;
     // 対面会話：音源はマイク固定（吸着先アプリへ連動しない）。
     if (conversation) return;
-    if ((next.target?.id ?? null) !== (before?.id ?? null)) linker.follow(next.target);
+    // 位置固定：音源は変更なし（吸着から位置固定への切替時も吸着時の音源を維持し、連動の記録のみ破棄）。
+    if (next.pinned) {
+      if (before) linker.forget();
+      return;
+    }
+    const target = docked(next).target;
+    if ((target?.id ?? null) !== (before?.id ?? null)) linker.follow(target);
+  }
+  /** 吸着メニュー・吸着表示の対象（ピン留めは対象外）。 */
+  const attached = $derived(docked(attachment));
+  /** ピン留め中：移動・サイズ変更・最大化は不可。 */
+  const pinned = $derived(attachment.pinned);
+  function togglePin() {
+    attachOpen = false;
+    setWindowPin(label, !pinned).catch(() => {});
   }
 
   function toggleAttach() {
@@ -380,12 +396,13 @@
     ),
     operateItem(operate, operateKey, () => setOperate(!operate), { side: 1, group: 4, keep: 11 }),
     attachItem(
-      attachment.target ? targetName(attachment.target) : '',
+      attached.target ? targetName(attached.target) : '',
       attachOpen,
       toggleAttach,
       { side: 1, group: 4, keep: 10 }
     ),
-    ...windowItems(maximized, toggleMaximize, close, 4)
+    pinItem(pinned, togglePin, { side: 1, group: 4, keep: 9 }, maximized),
+    ...windowItems(maximized, toggleMaximize, close, 4, pinned)
   ]);
 
   function close() {
@@ -560,9 +577,15 @@
 </script>
 
 <main class="sub" class:operate class:chrome-off={!chromeShown}>
-  <WindowTitleBar {items} label={t('subtitle:audio_translation_controls')} concealed={!chromeShown} bind:menuOpen={barMenuOpen}>
+  <WindowTitleBar
+    {items}
+    label={t('subtitle:audio_translation_controls')}
+    concealed={!chromeShown}
+    locked={pinned}
+    bind:menuOpen={barMenuOpen}
+  >
     {#snippet lead()}
-      <span class="title" data-tauri-drag-region>{conversation ? t('subtitle:conversation') : t('common:audio_translation')}</span>
+      <span class="title" data-tauri-drag-region={pinned ? undefined : ''}>{conversation ? t('subtitle:conversation') : t('common:audio_translation')}</span>
     {/snippet}
   </WindowTitleBar>
   <!-- 処理中（認識・翻訳・補正）：タイトルバー直下の細線を走査（transform のみ） -->
@@ -690,13 +713,13 @@
     <div class="attach-pop">
       <AttachMenu
         {label}
-        {attachment}
+        attachment={attached}
         docks={SUBTITLE_DOCKS}
         onclose={() => (attachOpen = false)}
       />
     </div>
   {/if}
-  {#if !maximized}
+  {#if !maximized && !pinned}
     <div class="grip" role="presentation" title={t('common:resize')} onpointerdown={startResize}></div>
   {/if}
 </main>

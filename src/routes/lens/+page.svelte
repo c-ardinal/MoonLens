@@ -9,9 +9,12 @@
   import LensActions from '$lib/components/LensActions.svelte';
   import LensText from '$lib/components/LensText.svelte';
   import AttachMenu from '$lib/components/AttachMenu.svelte';
+  import AsideText, { type AsideItem } from '$lib/components/AsideText.svelte';
+  import { DEFAULT_DISPLAY, type DisplayMode } from '$lib/lens-display';
   import {
     ATTACH_EVENT,
     DETACHED,
+    docked,
     targetName,
     type AttachDock,
     type Attachment
@@ -26,10 +29,12 @@
     runExplain,
     setLensInteractive,
     setLensOperate,
+    setLensPointer,
     setLensLanguage,
     setLensReadMode,
     setLensTextDock,
     setLensView,
+    setWindowPin,
     windowAttachment,
     setStream,
     setStreamPaint,
@@ -45,6 +50,8 @@
     groupFontCaps,
     joinedText,
     languageName,
+    blockCssRect,
+    rgb,
     sameCaps,
     sizeGroupKey,
     type FittedSize
@@ -123,6 +130,8 @@
   let explanation = $state<Explanation | null>(null);
   let targetLanguage = $state('ja');
   let readMode = $state<LensReadMode>('subtitle');
+  /** 訳文の表示形式（`lens-display.ts`）。重畳以外は原文を非遮蔽。 */
+  let display = $state<DisplayMode>(DEFAULT_DISPLAY);
   let dpr = $state(typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1);
   let vw = $state(typeof window !== 'undefined' ? window.innerWidth : 0);
   const boxes = $derived(liveBoxes(blocks, hidden, dpr, vw * dpr));
@@ -299,6 +308,26 @@
     setLensReadMode(id, mode).catch(() => {});
   }
 
+  /** 外部表示：テキスト表示をウィンドウ外へ（ウィンドウ内の欄は範囲を遮蔽）。 */
+  const OUTSIDE_FALLBACK = 'right';
+  function showOutside() {
+    if (placement === 'inside') setPlacement(OUTSIDE_FALLBACK);
+    showText = true;
+  }
+  function changeDisplay(mode: DisplayMode) {
+    display = mode;
+    retreated = false;
+    if (mode === 'outside') showOutside();
+  }
+
+  /** 直下表示で配置不可の段落・吹出しの高さ超過あり：外部表示へ退避（表示形式の変更まで維持）。 */
+  let retreated = false;
+  function unplaced(n: number) {
+    if (n === 0 || retreated || (display !== 'below' && display !== 'balloon')) return;
+    retreated = true;
+    if (!showText || placement === 'inside') showOutside();
+  }
+
   async function explain() {
     const src = source?.trim() || joinedText(blocks, 'source');
     if (!src) return;
@@ -363,13 +392,48 @@
   // What a layout set saves of this window.
   $effect(() => {
     if (!viewReady) return;
-    setLensView(id, { continuous, text: showText, placement, speak: speakOn }).catch(() => {});
+    setLensView(id, { continuous, text: showText, placement, speak: speakOn, display }).catch(() => {});
   });
   $effect(() => {
     void textReady;
     if (!textOutside) return;
     emitTo(textWindowLabel(id), TEXT_VIEW_EVENT, $state.snapshot(textView)).catch(() => {});
   });
+
+  /** 直下・吹出し：訳文の段落（翻訳済のみ）と、非遮蔽の対象（認識済の全原文）。 */
+  const asideItems = $derived<AsideItem[]>(
+    boxes
+      .filter((b) => !b.pending && b.block.translation?.trim())
+      .map((b) => ({
+        key: b.rect.key,
+        rect: b.rect,
+        text: b.block.translation ?? '',
+        lineHeight: b.block.line_height / dpr,
+        color: b.block.colors ? rgb(b.block.colors.foreground, '#111') : null,
+        background: b.block.colors ? rgb(b.block.colors.background, '#fff') : null
+      }))
+  );
+  const origin = { x: 0, y: 0, w: 0, h: 0 };
+  const obstacles = $derived(
+    blocks.filter((b, i) => !hidden.has(i) && b.bbox[2] > 0 && b.bbox[3] > 0).map((b) => blockCssRect(b, origin, dpr))
+  );
+  let bodyW = $state(0);
+  let bodyH = $state(0);
+  /** 吹出し：本体上のポインター位置（本体基準の CSS px、範囲外：null）。 */
+  let pointer = $state<{ x: number; y: number } | null>(null);
+  $effect(() => {
+    if (!viewReady) return;
+    const on = display === 'balloon';
+    setLensPointer(id, on).catch(() => {});
+    if (!on) pointer = null;
+  });
+  function pointerAt(p: [number, number] | null) {
+    if (!p || !bodyEl) return (pointer = null);
+    const r = bodyEl.getBoundingClientRect();
+    const x = p[0] - r.left;
+    const y = p[1] - r.top;
+    pointer = x >= 0 && y >= 0 && x < r.width && y < r.height ? { x, y } : null;
+  }
 
   /** The overflow menu of the header is open (it hangs into the body). */
   let menuOpen = $state(false);
@@ -387,6 +451,14 @@
   function applyAttachment(next: Attachment) {
     if (next.target && next.target.id !== attachment.target?.id) snapped++;
     attachment = next;
+  }
+  /** 吸着メニュー・見出しの対象（ピン留めは対象外）。 */
+  const attached = $derived(docked(attachment));
+  /** ピン留め中：移動・サイズ変更・最大化は不可。 */
+  const pinned = $derived(attachment.pinned);
+  function togglePin() {
+    attachOpen = false;
+    setWindowPin(id, !pinned).catch(() => {});
   }
 
   /** Composite window for stream capture of the window this one is
@@ -434,7 +506,8 @@
     // The members left behind share the cap of those still shown.
     queueFontCaps();
     if (!stream.active || !bodyEl) return;
-    const shown = showOriginal || peek || paused ? [] : boxes;
+    // 重畳以外：範囲上の訳文は原文の位置と無関係のため対象外
+    const shown = showOriginal || peek || paused || display !== 'overlay' ? [] : boxes;
     const items = streamItems(shown, layouts, dpr, bodyEl.offsetTop, windowText);
     // After the boxes of this update were laid out (their layouts
     // arrive in the same flush).
@@ -617,7 +690,8 @@
         const me = lenses.find((l) => l.id === id);
         targetLanguage = me?.target_language ?? s?.subtitle?.target_language ?? 'ja';
         readMode = me?.read_mode ?? 'subtitle';
-        const view = parseView(me?.view, { continuous, text: showText, placement, speak: speakOn });
+        const view = parseView(me?.view, { continuous, text: showText, placement, speak: speakOn, display });
+        display = view.display;
         speakOn = view.speak;
         continuous = view.continuous;
         showText = view.text;
@@ -672,6 +746,9 @@
       // Operate-mode hotkey (all windows at once).
       unlisteners.push(await win.listen<boolean>('moonlens://lens-operate', (e) => setOperate(e.payload)));
       unlisteners.push(await listenChrome(win, (shown) => (chromeShown = shown)));
+      unlisteners.push(
+        await win.listen<[number, number] | null>('moonlens://lens-pointer', (e) => pointerAt(e.payload))
+      );
       // Outside text window: it asks for the content once it listens,
       // and passes on what the user does there.
       unlisteners.push(await win.listen(TEXT_READY_EVENT, () => textReady++));
@@ -766,6 +843,8 @@
     {targetLanguage}
     {readMode}
     onreadmode={changeReadMode}
+    {display}
+    ondisplay={changeDisplay}
     speak={speakOn}
     onspeak={toggleSpeak}
     {hasText}
@@ -774,9 +853,11 @@
     {operate}
     {operateKey}
     onoperate={() => setOperate(!operate)}
-    attachedTo={attachment.target ? targetName(attachment.target) : ''}
+    attachedTo={attached.target ? targetName(attached.target) : ''}
     {attachOpen}
     onattach={() => (attachOpen = !attachOpen)}
+    {pinned}
+    onpin={togglePin}
     onrefresh={refresh}
     onoriginal={() => (showOriginal = !showOriginal)}
     onlanguage={changeLanguage}
@@ -791,14 +872,14 @@
     onclose={close}
     >
     {#snippet lead()}
-      <span class="title pointer-events-none" data-tauri-drag-region
-        >{attachment.target ? t('common:attached_name', { name: targetName(attachment.target) }) : t('common:window_translation')}</span
+      <span class="title pointer-events-none" data-tauri-drag-region={pinned ? undefined : ''}
+        >{attached.target ? t('common:attached_name', { name: targetName(attached.target) }) : t('common:window_translation')}</span
       >
     {/snippet}
     {#if attachOpen}
       <AttachMenu
         label={id}
-        {attachment}
+        attachment={attached}
         docks={ATTACH_DOCKS}
         {stream}
         onstream={toggleStream}
@@ -810,6 +891,8 @@
   <!-- The observed range. Transparent; the mouse passes through it. -->
   <section
     bind:this={bodyEl}
+    bind:clientWidth={bodyW}
+    bind:clientHeight={bodyH}
     class="body"
     class:operate
     class:working={working && !paused}
@@ -817,7 +900,20 @@
     aria-label={t('common:translated_text')}
     aria-busy={working && !paused}
   >
-    {#if !showOriginal && !peek && !paused}
+    {#if !showOriginal && !peek && !paused && (display === 'below' || display === 'balloon')}
+      <AsideText
+        mode={display}
+        items={asideItems}
+        {obstacles}
+        area={{ width: bodyW, height: bodyH }}
+        {pointer}
+        fontFamily={windowText.family}
+        weight={windowText.weight === 'source' ? null : fontWeight(windowText.weight, false)}
+        opacity={windowText.opacity}
+        selectable={operate}
+        onunplaced={unplaced}
+      />
+    {:else if !showOriginal && !peek && !paused && display === 'overlay'}
       {#each boxes as b (b.rect.key)}
         {@const paint = blockPaint(b.block, dpr)}
         <div
@@ -874,7 +970,7 @@
       {#if snapped}<div class="snap" aria-hidden="true"></div>{/if}
     {/key}
     <!-- Resize grip (also clickable while the body lets the mouse through). -->
-    {#if !maximized}
+    {#if !maximized && !pinned}
       <div class="grip" role="presentation" title={t('common:resize')} onpointerdown={startResize}></div>
     {/if}
   </section>

@@ -408,6 +408,8 @@ export type LensReadMode = 'subtitle' | 'ui';
 export const setLensReadMode = (id: string, mode: LensReadMode) =>
   safeInvoke<void>('set_lens_read_mode', { id, mode });
 export const setLensOperate = (id: string, on: boolean) => safeInvoke<void>('set_lens_operate', { id, on });
+/** `on`：本体上のポインター位置を通知（`moonlens://lens-pointer`、表示形式：吹出し）。 */
+export const setLensPointer = (id: string, on: boolean) => safeInvoke<void>('set_lens_pointer', { id, on });
 /** `on`：本体がマウスを受付。`hold`：タイトルバー・枠を表示維持（メニュー展開中等、自動非表示モード）。 */
 export const setLensInteractive = (id: string, on: boolean, hold = false) =>
   safeInvoke<void>('set_lens_interactive', { id, on, hold });
@@ -979,7 +981,10 @@ export const attachWindow = (label: string, target: number, dock: AttachDock) =>
   safeInvoke<void>('attach_window', { label, target, dock });
 export const detachWindow = (label: string) => safeInvoke<void>('detach_window', { label });
 export const windowAttachment = (label: string) =>
-  safeInvoke<Attachment>('window_attachment', { label }, { target: null, dock: null });
+  safeInvoke<Attachment>('window_attachment', { label }, { target: null, dock: null, pinned: false });
+/** `label` を現在位置へピン留め（直下の他アプリのウィンドウ上、該当なしはデスクトップ上）、または解除。 */
+export const setWindowPin = (label: string, pinned: boolean) =>
+  safeInvoke<void>('set_window_pin', { label, pinned });
 
 // ---- 配置セット（layout_sets.rs、型は `$lib/layout-sets`） ----
 export const listLayoutSets = () => safeInvoke<LayoutSet[]>('list_layout_sets', undefined, []);
