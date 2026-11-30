@@ -1,0 +1,5 @@
+- Windows: MoonLens no longer crashes during the first-run hardware check on PCs with an older Visual C++ runtime (access violation in MSVCP140.dll); the C/C++ runtime is now built into the executable.
+- Windows: an outdated Visual C++ runtime no longer crashes text recognition; OCR uses the built-in engine and a notice explains how to update the runtime.
+- A CPU without AVX2 / FMA / F16C / BMI2 now gets an "unsupported CPU" message in the setup instead of a crash.
+- A GPU driver that crashes while MoonLens lists the GPUs no longer takes the app down: MoonLens runs on the CPU and suggests a driver update.
+- When MoonLens itself crashes (all platforms), a dialog shows the likely cause and what to do, and the next start lists it on the home screen.

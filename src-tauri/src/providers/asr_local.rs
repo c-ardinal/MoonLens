@@ -370,6 +370,8 @@ mod engine {
             .map_err(|e| ProviderError::Other(e.to_string()))?;
         // Flash attention is a clear win on GPUs and roughly neutral on
         // CPUs.
+        // whisper.cpp shares llama.cpp's ggml: same GPU check first.
+        crate::gpu::prepare();
         let mut ctx = unsafe { mlw_init(c.as_ptr(), use_gpu, use_gpu) };
         let mut gpu = use_gpu;
         if ctx.is_null() && use_gpu {

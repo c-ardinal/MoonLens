@@ -5,7 +5,6 @@
   import { page } from '$app/state';
   import { afterNavigate, goto } from '$app/navigation';
   import {
-    getOnboardingStatus,
     getSettings,
     mainWindowReady,
     onNavigate,
@@ -24,6 +23,7 @@
   import Toaster from '$lib/components/Toaster.svelte';
   import ContextMenu from '$lib/components/ContextMenu.svelte';
   import { watchFileDrop } from '$lib/file-drop.svelte';
+  import { loadSetupGate, setupGate } from '$lib/setup-gate.svelte';
 
   let { children } = $props();
   const unlisteners: (() => void)[] = [];
@@ -54,7 +54,7 @@
 
   onMount(async () => {
     // ファイルのドロップ：メインウィンドウの全画面で受付、ファイル翻訳で処理
-    watchFileDrop(() => page.url.pathname !== '/file/' && goto('/file/'))
+    watchFileDrop(() => !setupGate.locked && page.url.pathname !== '/file/' && goto('/file/'))
       .then((stop) => unlisteners.push(stop))
       .catch(() => {});
     try {
@@ -68,8 +68,8 @@
       // Tray menu, hotkeys and other windows open main-window pages.
       // Only the main window receives this event.
       unlisteners.push(await onNavigate((path) => goto(path)));
-      // 初回起動（翻訳・OCR モデル未取得かつ初期設定未完了）：初期設定へ誘導。
-      if (page.url.pathname === '/' && (await getOnboardingStatus()).needs_setup) goto('/setup/');
+      // 初回起動：初期設定画面で開始（バックエンドで判定）。完了まで他画面への遷移を抑止。
+      await loadSetupGate();
     } catch {
       /* backend not reachable during pure-frontend dev; keep defaults */
     }

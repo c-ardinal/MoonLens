@@ -75,10 +75,12 @@ impl SettingsStore {
     /// load: the loader words its own notices (upgrades, syntax errors),
     /// so the display language has to be known first.
     pub fn peek_ui_language(app: &AppHandle) -> String {
-        app.path()
-            .app_config_dir()
-            .ok()
-            .and_then(|dir| std::fs::read_to_string(dir.join("config.toml")).ok())
+        Self::peek_ui_language_in(app.path().app_config_dir().ok().as_deref())
+    }
+
+    /// [`Self::peek_ui_language`] for the config folder `dir`.
+    pub fn peek_ui_language_in(dir: Option<&std::path::Path>) -> String {
+        dir.and_then(|dir| std::fs::read_to_string(dir.join("config.toml")).ok())
             .and_then(|raw| raw.parse::<toml::Table>().ok())
             .and_then(|t| {
                 Some(
@@ -89,6 +91,24 @@ impl SettingsStore {
                 )
             })
             .unwrap_or_else(super::schema::default_ui_language)
+    }
+
+    /// The config folder without a Tauri handle (where `app_config_dir`
+    /// points), for a process that starts no app (the crash dialog).
+    pub fn default_config_dir() -> Option<PathBuf> {
+        let base = if cfg!(target_os = "windows") {
+            std::env::var_os("APPDATA").map(PathBuf::from)
+        } else if cfg!(target_os = "macos") {
+            std::env::var_os("HOME")
+                .map(PathBuf::from)
+                .map(|h| h.join("Library/Application Support"))
+        } else {
+            std::env::var_os("XDG_CONFIG_HOME")
+                .map(PathBuf::from)
+                .filter(|p| p.is_absolute())
+                .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
+        };
+        base.map(|b| b.join(crate::providers::ocr_ocrs::APP_IDENTIFIER))
     }
 
     pub fn load_or_default(app: &AppHandle) -> Result<Self> {
