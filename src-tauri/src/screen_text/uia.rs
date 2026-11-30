@@ -46,6 +46,10 @@ const TRANSACTION_TIMEOUT_MS: u32 = 300;
 /// into view reports only its visible part; this guards against one
 /// that does not).
 const MAX_LINES_PER_RANGE: usize = 400;
+/// Pixels a reported box may reach past the window it belongs to, or
+/// under a window above, before it counts as partly covered (boxes
+/// include some padding around the text).
+const EDGE_SLACK: i32 = 2;
 /// Characters of one line at most.
 const MAX_LINE_CHARS: i32 = 2000;
 
@@ -138,11 +142,16 @@ impl Rect {
     fn contains(&self, o: &Rect) -> bool {
         self.l <= o.l && self.t <= o.t && self.r >= o.r && self.b >= o.b
     }
-    fn contains_point(&self, x: i32, y: i32) -> bool {
-        x >= self.l && x < self.r && y >= self.t && y < self.b
-    }
-    fn center(&self) -> (i32, i32) {
-        ((self.l + self.r) / 2, (self.t + self.b) / 2)
+    /// `by` pixels smaller on every side (never inverted).
+    fn shrunk(&self, by: i32) -> Self {
+        let bx = by.min((self.r - self.l) / 2);
+        let byy = by.min((self.b - self.t) / 2);
+        Self {
+            l: self.l + bx,
+            t: self.t + byy,
+            r: self.r - bx,
+            b: self.b - byy,
+        }
     }
     fn xywh(&self) -> [i32; 4] {
         [self.l, self.t, self.r - self.l, self.b - self.t]
@@ -250,8 +259,11 @@ fn read_area(
                     r: l.rect[0] + l.rect[2],
                     b: l.rect[1] + l.rect[3],
                 };
-                let (x, y) = r.center();
-                frame.contains_point(x, y) && !above.iter().any(|a| a.contains_point(x, y))
+                // Partly covered (by a window above, or cut by its own
+                // frame): the text reported is more than is visible.
+                // Left to OCR.
+                frame.contains(&r.shrunk(EDGE_SLACK))
+                    && !above.iter().any(|a| a.intersects(&r.shrunk(EDGE_SLACK)))
             }));
         }
         if frame.contains(&area) {

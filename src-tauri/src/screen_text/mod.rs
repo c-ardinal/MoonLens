@@ -87,6 +87,9 @@ const FRAGMENT_SHARE: f32 = 0.4;
 /// A row of a wrapped label is at least this share of the label's
 /// height per row.
 const ROW_SHARE: f32 = 0.5;
+/// Pixels a reported box may reach past the capture before it counts as
+/// cut off (boxes include some padding around the text).
+const EDGE_SLACK: i32 = 2;
 /// Known text painted over a little wider than its box (anti-aliasing).
 const MASK_PAD: u32 = 2;
 /// An OCR line that overlaps known text by this share of its own area
@@ -105,9 +108,15 @@ pub fn known_lines(img: &RgbaImage, origin: (i32, i32), lines: &[ScreenLine]) ->
             continue;
         }
         let [x, y, w, h] = line.rect;
-        let Some(rect) = clip(img, [x - origin.0, y - origin.1, w, h]) else {
+        let reported = [x - origin.0, y - origin.1, w, h];
+        let Some(rect) = clip(img, reported) else {
             continue;
         };
+        // Cut by the capture edge: the text reported is more than the
+        // capture shows. Left to OCR.
+        if cut_off(reported, rect) {
+            continue;
+        }
         let bg = background(img, rect);
         let Some(ink) = fit(img, rect, bg) else {
             continue;
@@ -186,6 +195,17 @@ fn overlap(a: [f32; 4], b: [f32; 4]) -> f32 {
     let w = (a[0] + a[2]).min(b[0] + b[2]) - a[0].max(b[0]);
     let h = (a[1] + a[3]).min(b[1] + b[3]) - a[1].max(b[1]);
     w.max(0.0) * h.max(0.0)
+}
+
+/// Whether clipping `reported` to the picture (giving `kept`) took
+/// more than [`EDGE_SLACK`] pixels off any side.
+fn cut_off(reported: [i32; 4], kept: [u32; 4]) -> bool {
+    let [x, y, w, h] = reported;
+    let [kx, ky, kw, kh] = kept.map(|v| v as i32);
+    kx - x > EDGE_SLACK
+        || ky - y > EDGE_SLACK
+        || (x + w) - (kx + kw) > EDGE_SLACK
+        || (y + h) - (ky + kh) > EDGE_SLACK
 }
 
 /// `[x, y, w, h]` cut to the picture. `None` when nothing is left.

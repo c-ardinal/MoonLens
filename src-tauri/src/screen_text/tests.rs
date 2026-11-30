@@ -55,6 +55,30 @@ fn a_line_with_nothing_drawn_or_outside_the_capture_is_dropped() {
 }
 
 #[test]
+fn a_line_the_capture_edge_cuts_is_left_to_ocr() {
+    let mut img = canvas(200, 40);
+    draw(&mut img, [10, 10, 100, 14]);
+    // The second row of this label lies below the capture.
+    let got = known_lines(
+        &img,
+        (0, 0),
+        &[line(
+            "first row second row",
+            [5, 5, 150, 50],
+            LineKind::Label,
+        )],
+    );
+    assert!(got.is_empty(), "{got:?}");
+    // Padding a little past the edge still counts as inside.
+    let got = known_lines(
+        &img,
+        (0, 0),
+        &[line("whole", [5, 5, 150, 36], LineKind::Line)],
+    );
+    assert_eq!(got.len(), 1);
+}
+
+#[test]
 fn a_wrapped_label_is_split_into_its_rows() {
     let mut img = canvas(300, 120);
     draw(&mut img, [10, 10, 200, 14]);
