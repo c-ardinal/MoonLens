@@ -90,6 +90,12 @@ const ROW_SHARE: f32 = 0.5;
 /// Pixels a reported box may reach past the capture before it counts as
 /// cut off (boxes include some padding around the text).
 const EDGE_SLACK: i32 = 2;
+/// Narrowest widths of a character, as a share of the drawn row height
+/// (condensed fonts, thin letters): below these a reported text cannot
+/// be what is drawn.
+const MIN_NARROW_WIDTH: f32 = 0.3;
+const MIN_WIDE_WIDTH: f32 = 0.7;
+const MIN_SPACE_WIDTH: f32 = 0.15;
 /// Known text painted over a little wider than its box (anti-aliasing).
 const MASK_PAD: u32 = 2;
 /// An OCR line that overlaps known text by this share of its own area
@@ -125,6 +131,11 @@ pub fn known_lines(img: &RgbaImage, origin: (i32, i32), lines: &[ScreenLine]) ->
             LineKind::Line => vec![ink],
             LineKind::Label => rows(img, ink, bg),
         };
+        // More text than the drawn rows can hold: the application cut it
+        // (an ellipsis, a narrow column) and reports the whole of it.
+        if !fits(text, &rows) {
+            continue;
+        }
         let texts = match rows.len() {
             1 => vec![text.to_string()],
             _ => split_text(text, &rows.iter().map(|r| r[2]).collect::<Vec<_>>()),
@@ -195,6 +206,34 @@ fn overlap(a: [f32; 4], b: [f32; 4]) -> f32 {
     let w = (a[0] + a[2]).min(b[0] + b[2]) - a[0].max(b[0]);
     let h = (a[1] + a[3]).min(b[1] + b[3]) - a[1].max(b[1]);
     w.max(0.0) * h.max(0.0)
+}
+
+/// Whether `text` can be drawn in `rows`: its narrowest plausible width
+/// ([`MIN_NARROW_WIDTH`], [`MIN_WIDE_WIDTH`] of the row height per
+/// character) is within the rows' total width.
+fn fits(text: &str, rows: &[[u32; 4]]) -> bool {
+    let mut heights: Vec<u32> = rows.iter().map(|r| r[3]).collect();
+    heights.sort_unstable();
+    let height = heights.get(heights.len() / 2).copied().unwrap_or(0) as f32;
+    let width: f32 = rows.iter().map(|r| r[2] as f32).sum();
+    let needed: f32 = text
+        .chars()
+        .filter(|c| !c.is_control())
+        .map(|c| match c {
+            ' ' => MIN_SPACE_WIDTH,
+            c if wide(c) => MIN_WIDE_WIDTH,
+            _ => MIN_NARROW_WIDTH,
+        })
+        .sum::<f32>()
+        * height;
+    needed <= width
+}
+
+/// Characters set about a full em wide (CJK, kana, full-width forms).
+fn wide(c: char) -> bool {
+    matches!(c as u32,
+        0x1100..=0x115F | 0x2E80..=0xA4CF | 0xAC00..=0xD7A3 | 0xF900..=0xFAFF
+        | 0xFE30..=0xFE4F | 0xFF00..=0xFF60 | 0xFFE0..=0xFFE6)
 }
 
 /// Whether clipping `reported` to the picture (giving `kept`) took

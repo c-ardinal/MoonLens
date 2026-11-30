@@ -79,6 +79,35 @@ fn a_line_the_capture_edge_cuts_is_left_to_ocr() {
 }
 
 #[test]
+fn a_label_cut_short_by_its_application_is_left_to_ocr() {
+    let mut img = canvas(300, 40);
+    // "A long file na…": 60 px drawn for a much longer name.
+    draw(&mut img, [10, 10, 60, 14]);
+    let got = known_lines(
+        &img,
+        (0, 0),
+        &[line(
+            "A long file name that does not fit the column.txt",
+            [5, 5, 80, 24],
+            LineKind::Label,
+        )],
+    );
+    assert!(got.is_empty(), "{got:?}");
+    let got = known_lines(
+        &img,
+        (0, 0),
+        &[line("Report.txt", [5, 5, 80, 24], LineKind::Label)],
+    );
+    assert_eq!(got.len(), 1);
+    let got = known_lines(
+        &img,
+        (0, 0),
+        &[line("設定画面", [5, 5, 80, 24], LineKind::Label)],
+    );
+    assert_eq!(got.len(), 1);
+}
+
+#[test]
 fn a_wrapped_label_is_split_into_its_rows() {
     let mut img = canvas(300, 120);
     draw(&mut img, [10, 10, 200, 14]);
