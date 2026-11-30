@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { Settings } from '$lib/ipc';
   import { t } from '$lib/i18n';
+  import { markTransparentWindow } from '$lib/transparent-window';
   import { onDestroy, onMount, tick, untrack } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
   import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
@@ -89,6 +90,9 @@
   import { autoHideSwitch, listenChrome } from '$lib/auto-hide';
   import { unspoken, type Spoken } from '$lib/speech';
   import { Speaker } from '$lib/speech.svelte';
+
+  // 背景の透明化（app.css、読込順に非依存）
+  markTransparentWindow();
 
   // Window translation, continuous. The window sits over the observed
   // range: the header above it can be dragged, the edges and the corner
@@ -999,7 +1003,6 @@
 <style>
   :global(html),
   :global(body) {
-    background: transparent;
     margin: 0;
   }
   .lens {

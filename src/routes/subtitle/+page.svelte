@@ -1,5 +1,6 @@
 <script lang="ts">
   import { t } from '$lib/i18n';
+  import { markTransparentWindow } from '$lib/transparent-window';
   import { onDestroy, onMount, tick } from 'svelte';
   import { type UnlistenFn } from '@tauri-apps/api/event';
   import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
@@ -66,6 +67,9 @@
   } from '$lib/subtitle';
   import { LevelScope, levelRatio, type InputState } from '$lib/subtitle-level';
   import { Speaker } from '$lib/speech.svelte';
+
+  // 背景の透明化（app.css、読込順に非依存）
+  markTransparentWindow();
 
   // 音声翻訳ウィンドウ（複数可）。タイトルバーのドラッグで移動、右下隅で寸法変更、
   // × で当該ウィンドウを停止・閉鎖、＋ でウィンドウ追加。音源（PC 全体／アプリ単位）は
@@ -738,7 +742,6 @@
 <style>
   :global(html),
   :global(body) {
-    background: transparent;
     margin: 0;
   }
   .sub {
