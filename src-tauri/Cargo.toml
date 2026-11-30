@@ -110,6 +110,8 @@ minijinja-contrib = { version = "2", optional = true, default-features = false, 
 wasmtime = { version = "36", features = ["component-model", "runtime"] }
 wasmtime-wasi = "36"
 # Total RAM / CPU model for the first-run model recommendation (setup.rs).
+# Crash dialog (src/crash_guard.rs); the same rfd tauri-plugin-dialog uses.
+rfd = { version = "0.17", default-features = false, features = ["common-controls-v6"] }
 sysinfo = { version = "0.36.1", default-features = false, features = ["system"] }
 sys-locale = "0.3.2"
 # File subtitles: demuxes media files and decodes their audio track only
@@ -155,6 +157,10 @@ wat = "1"
 
 # Windows.Media.Ocr (WinRT): the OS's own OCR engine, used in the OCR
 # chain next to PP-OCR (providers/ocr_windows.rs).
+[target.'cfg(unix)'.dependencies]
+# Fatal signal handlers (src/crash_guard.rs).
+libc = "0.2"
+
 [target.'cfg(windows)'.dependencies]
 # DirectML: the GPU path of ONNX Runtime on Windows.
 ort = { version = "=2.0.0-rc.15", optional = true, default-features = false, features = ["directml"] }

@@ -533,13 +533,16 @@ impl Provider for LlamaTranslator {
 
 /// The bundled llama.cpp is built for x86-64-v3 (see
 /// `src-tauri/.cargo/config.toml`); refuse to run it on older CPUs
-/// rather than crash with an illegal instruction.
+/// rather than crash with an illegal instruction. Also guards anything
+/// that only initialises its backends (GPU listing for the setup
+/// wizard): the CPU backend's start-up already runs those instructions.
 pub fn cpu_supported() -> bool {
     #[cfg(target_arch = "x86_64")]
     {
         std::arch::is_x86_feature_detected!("avx2")
             && std::arch::is_x86_feature_detected!("fma")
             && std::arch::is_x86_feature_detected!("f16c")
+            && std::arch::is_x86_feature_detected!("bmi2")
     }
     #[cfg(not(target_arch = "x86_64"))]
     {

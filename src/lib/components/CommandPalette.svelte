@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { setupGate } from '$lib/setup-gate.svelte';
   import type { Icon } from 'lucide-svelte';
   import { t } from '$lib/i18n';
   import { EXTENSIONS_ENABLED } from '$lib/extensions';
@@ -157,6 +158,7 @@
   }
 
   function show() {
+    if (setupGate.locked) return;
     open = true;
     q = '';
     getSettings()

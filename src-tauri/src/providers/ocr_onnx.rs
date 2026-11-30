@@ -290,6 +290,10 @@ pub mod runtime {
         }
         ENVIRONMENT
             .get_or_init(|| {
+                // ONNX Runtime imports the PC's MSVCP140.dll: an old one
+                // would crash the process at the first lock.
+                #[cfg(windows)]
+                crate::vc_runtime::check()?;
                 preload_directml(&path);
                 ort::init_from(&path)
                     .map_err(|e| format!("load {}: {e}", path.display()))?

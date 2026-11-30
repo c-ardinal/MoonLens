@@ -8,6 +8,7 @@
   import { onDestroy, onMount } from 'svelte';
   import { getSettings, hideMain, onSettingsChanged } from '$lib/ipc';
   import { languageLabel } from '$lib/lens-overlay';
+  import { setupGate } from '$lib/setup-gate.svelte';
 
   // The main window is frameless: this bar is its title bar (drag to
   // move, double-click to maximize) and carries minimize / close. Close
@@ -51,13 +52,15 @@
     href === '/' ? HOME_PATHS.includes(page.url.pathname) : page.url.pathname.startsWith(href);
   /** 選択中タブの位置（該当なしは -1）：括弧カーソルの移動先。 */
   const current = $derived(items.findIndex((item) => active(item.href)));
+  /** 初期設定の完了まで画面遷移の要素を非表示。 */
+  const shown = $derived(setupGate.locked ? [] : items);
 </script>
 
 <nav class="sticky top-0 z-30" aria-label={t('app-nav:main_menu')} data-tauri-drag-region>
   <div class="bar" data-tauri-drag-region>
-    <a href="/" class="logo" aria-label={t('app-nav:moonlens_home')}><PixelLogo /></a>
+    <a href={setupGate.locked ? undefined : '/'} class="logo" aria-label={t('app-nav:moonlens_home')}><PixelLogo /></a>
     <ul class="tabs" data-tauri-drag-region>
-      {#each items as item (item.href)}
+      {#each shown as item (item.href)}
         <li>
           <a
             href={item.href}
@@ -68,11 +71,11 @@
           </a>
         </li>
       {/each}
-      {#if current >= 0}
+      {#if current >= 0 && !setupGate.locked}
         <li class="cursor" style="--i: {current}" aria-hidden="true"></li>
       {/if}
     </ul>
-    {#if target}
+    {#if target && !setupGate.locked}
       <a href="/settings/" class="px-chip target" title={t('app-nav:target_language_target_change_in_settings', { target })}>{target}<span class="px-tri" aria-hidden="true"></span></a>
     {/if}
     <div class="ctls" data-tauri-drag-region>
