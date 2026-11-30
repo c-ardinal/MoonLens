@@ -521,7 +521,7 @@ unsafe fn union(sa: *mut SAFEARRAY) -> Option<Rect> {
         let mut data: *mut core::ffi::c_void = std::ptr::null_mut();
         if n >= 4 && SafeArrayAccessData(sa, &mut data).is_ok() {
             let v = std::slice::from_raw_parts(data as *const f64, n);
-            for q in v.chunks_exact(4) {
+            for q in v.as_chunks::<4>().0 {
                 let r = Rect {
                     l: q[0].round() as i32,
                     t: q[1].round() as i32,
