@@ -7995,6 +7995,12 @@ int whisper_full(
         }
         samples = vad_samples.data();
         n_samples = vad_samples.size();
+    } else {
+        // MoonLens: a context reused without VAD must not map the new
+        // timestamps through the previous call's VAD segments.
+        ctx->state->has_vad_segments = false;
+        ctx->state->vad_mapping_table.clear();
+        ctx->state->vad_segments.clear();
     }
     return whisper_full_with_state(ctx, ctx->state, params, samples, n_samples);
 }

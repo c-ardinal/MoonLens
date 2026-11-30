@@ -184,7 +184,7 @@ Read the [PLaMo Community License](https://plamo.preferredai.jp/info/plamo-commu
 
 MoonLens itself is under the [MIT License](LICENSE).
 
-Full license texts of bundled libraries (Rust crates, npm packages, llama.cpp) ship with every release as
+Full license texts of bundled libraries and models (Rust crates, npm packages, llama.cpp, whisper.cpp, Silero VAD for voice activity detection) ship with every release as
 `THIRD_PARTY_LICENSES.html`.
 The bundled DotGothic16 font is under the SIL Open Font License 1.1 (`static/fonts/DotGothic16-OFL.txt`).
 
