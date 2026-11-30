@@ -156,6 +156,28 @@ pub fn known_lines(img: &RgbaImage, origin: (i32, i32), lines: &[ScreenLine]) ->
     out
 }
 
+/// The known lines whose pixels are the same in `before` and `after`,
+/// two captures of one place: the text of a line that changed between
+/// them may be newer than `before`. Captures of different sizes keep
+/// none.
+pub fn still(before: &RgbaImage, after: &RgbaImage, known: Vec<OcrLine>) -> Vec<OcrLine> {
+    if before.dimensions() != after.dimensions() {
+        return Vec::new();
+    }
+    known
+        .into_iter()
+        .filter(|l| {
+            let [x, y, w, h] = l.bbox.map(|v| v as i32);
+            let Some(r) = clip(before, [x, y, w, h]) else {
+                return false;
+            };
+            (r[1]..r[1] + r[3]).all(|py| {
+                (r[0]..r[0] + r[2]).all(|px| before.get_pixel(px, py) == after.get_pixel(px, py))
+            })
+        })
+        .collect()
+}
+
 /// `img` with the known lines painted over in their background colour.
 pub fn mask(img: &DynamicImage, known: &[OcrLine]) -> DynamicImage {
     let mut rgba = img.to_rgba8();

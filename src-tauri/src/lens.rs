@@ -1415,10 +1415,29 @@ pub fn grab(
     // The windows left out of the picture: what lies under them is read.
     let (captured, left_out) = captured;
     let (image, covered) = captured?;
-    let known = match app_text {
+    let mut known = match app_text {
         true => known_text(app, &image, covered, &left_out),
         false => Vec::new(),
     };
+    if !known.is_empty() {
+        // The text was asked for after the picture was taken: a line
+        // that changed in between (typed, scrolled) belongs to another
+        // picture. Taken again, the lines whose pixels moved are left
+        // to OCR.
+        let again = match EXCLUDED_FROM_CAPTURE {
+            true => lens_shield::excluded(&left_out, hidden_from_captures(app), || {
+                capture::capture_global_rect_clipped(covered)
+            })
+            .ok(),
+            false => None,
+        };
+        known = match again {
+            Some((after, at)) if at == covered => {
+                crate::screen_text::still(&image.to_rgba8(), &after.to_rgba8(), known)
+            }
+            _ => Vec::new(),
+        };
+    }
     Ok(Grab {
         image,
         observed,

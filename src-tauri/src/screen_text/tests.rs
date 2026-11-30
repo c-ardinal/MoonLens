@@ -202,3 +202,28 @@ fn ocr_lines_over_known_text_are_dropped_others_merge_in_reading_order() {
     let texts: Vec<_> = merged.iter().map(|l| l.text.as_str()).collect();
     assert_eq!(texts, ["picture", "known"]);
 }
+
+#[test]
+fn lines_that_changed_between_two_captures_are_dropped() {
+    let mut before = canvas(200, 60);
+    draw(&mut before, [10, 10, 50, 12]);
+    draw(&mut before, [10, 34, 50, 12]);
+    let mut after = before.clone();
+    draw(&mut after, [70, 34, 20, 12]); // the second line grew
+    let known = vec![
+        OcrLine {
+            text: "same".into(),
+            bbox: [10.0, 10.0, 50.0, 12.0],
+            confidence: 1.0,
+        },
+        OcrLine {
+            text: "grew".into(),
+            bbox: [10.0, 34.0, 90.0, 12.0],
+            confidence: 1.0,
+        },
+    ];
+    let kept = still(&before, &after, known.clone());
+    assert_eq!(kept.len(), 1);
+    assert_eq!(kept[0].text, "same");
+    assert!(still(&before, &canvas(100, 60), known).is_empty());
+}
