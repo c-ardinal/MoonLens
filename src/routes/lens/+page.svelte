@@ -654,8 +654,10 @@
     if (key === prev) return false;
     geometry++;
     fitInterrupted();
-    // Following another application's window: its content moves along and
-    // the boxes still line up. The reader compares the picture after the move.
+    // Pinned on another application's window: the window moves only along
+    // with it, the content moves too and the boxes still line up. The reader
+    // compares the picture after the move. (An attached window can also be
+    // dragged on its own: its boxes are hidden as for any other move.)
     if (along) return true;
     // Boxes no longer line up: hide them until the range is read again.
     hidden = new Set(blocks.map((_, i) => i));
@@ -788,7 +790,7 @@
       unlisteners.push(
         await win.onMoved(({ payload: p }) => {
           const key = `${p.x},${p.y}`;
-          if (moved(key, lastPos, !!attachment.target)) lastPos = key;
+          if (moved(key, lastPos, attachment.pinned && !!attachment.target)) lastPos = key;
         })
       );
       unlisteners.push(

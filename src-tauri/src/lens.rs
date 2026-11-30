@@ -1689,7 +1689,7 @@ async fn run_watch(
             mode: registry.read_mode(&id).unwrap_or_default(),
             history_kind: crate::pipeline::history_kind::LENS,
             app: attached_to.as_ref().map(|a| a.key.as_str()),
-            follows: attachment.target.is_some(),
+            follows: attachment.pinned && attachment.target.is_some(),
             emit: &emit,
             geometry_now: &geometry_now,
         };

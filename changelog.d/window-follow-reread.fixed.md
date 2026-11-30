@@ -1,1 +1,1 @@
-- Window Translation windows pinned or attached to another app's window no longer read and translate again when that window moves: the translations stay on screen during the move, and the text is read again only when the picture under the window changed.
+- Window Translation windows pinned or attached to another app's window no longer read and translate again when that window moves: when the picture under the window is the same after the move, the translations are shown again at once (pinned windows keep them on screen during the move).

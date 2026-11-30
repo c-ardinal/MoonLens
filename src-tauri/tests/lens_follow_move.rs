@@ -1,10 +1,10 @@
 //! A window-translation window that moves without changing its size.
 //!
-//! Following an application window (attached or pinned to it), the
-//! content moves along: the same picture after the move shows the same
-//! translations again with no OCR and no translation request, and they
-//! stay on screen during the move. A move to another picture, a resize
-//! or text still waiting for its reading is read as before.
+//! Moving along with an application window (attached or pinned to it),
+//! the content moves too: the same picture after the move shows the same
+//! translations again with no OCR and no translation request. Pinned,
+//! they stay on screen during the move. A move to another picture, a
+//! resize or text still waiting for its reading is read as before.
 //!
 //! Drives the shared [`Tracker`] with stub OCR / translate providers
 //! that count their calls.
@@ -272,11 +272,13 @@ async fn following_an_app_that_moves_reads_nothing_again() {
         "translations hidden during the move: {events:?}"
     );
 
-    // The drop reads at once, like a manual refresh.
+    // The drop reads at once, like a manual refresh: the translations
+    // are sent again (the window may have hidden them, as on resuming
+    // after a pause), nothing is read.
     assert_eq!(run.tick(1, &["Hello"], true).await, Tick::Unchanged);
     let (ocr, requests, events) = run.take();
     assert_eq!((ocr, requests), (0, 0));
-    assert!(events.is_empty(), "{events:?}");
+    assert!(shown_again(&events), "{events:?}");
 
     // Later ticks compare with the picture after the move.
     assert_eq!(run.tick(1, &["Hello"], false).await, Tick::Unchanged);
@@ -292,7 +294,7 @@ async fn a_moved_window_over_the_same_picture_shows_its_translations_again_unrea
     let (_, _, events) = run.take();
     assert!(
         stale(&events),
-        "a window moved by hand hides its translations"
+        "a window that can be dragged hides its translations"
     );
 
     assert_eq!(run.tick(1, &["Hello"], true).await, Tick::Unchanged);

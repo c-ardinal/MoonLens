@@ -32,11 +32,11 @@
 //! for a line to be typed out in full and are translated with the lines
 //! before them; interface text is translated reading by reading.
 //!
-//! A region that keeps its size and moves along with the window it
-//! follows (an application window it is attached or pinned to) still
-//! shows the same content: its translations stay on screen during the
-//! move, and when the picture after the move is the one before it,
-//! nothing is read again (see [`Tracker::region_moved`]).
+//! A region that moved without changing its size and shows the same
+//! picture as before (it went along with the application window it is
+//! attached or pinned to) shows its translations again without reading
+//! anything. A region pinned on an application window keeps them on
+//! screen during the move (see [`Tracker::region_moved`]).
 //!
 //! The capture loop and the window live in `lens`.
 
@@ -171,8 +171,9 @@ pub struct TickEnv<'a> {
     /// Key of the app the region belongs to, when it follows one of its
     /// windows ([`crate::pipeline::CaptureFlowResult::app`]).
     pub app: Option<&'a str>,
-    /// The region follows a window of another application (attached or
-    /// pinned to it): a move of that window carries the content along.
+    /// The region is pinned on a window of another application: it moves
+    /// only along with that window, which carries the content with it.
+    /// (An attached window can also be moved on its own by the user.)
     pub follows: bool,
     pub emit: &'a (dyn Fn(LiveEvent) + Send + Sync),
     /// Region geometry now. A translation finished after the region moved
@@ -337,8 +338,10 @@ impl Tracker {
     }
 
     /// The first tick after a move that kept the size: the same picture
-    /// as before the move shows the shown blocks again (`true`).
-    fn same_after_move(&mut self, thumb: &Thumb, env: &TickEnv<'_>) -> bool {
+    /// as before the move shows the shown blocks again (`true`). A forced
+    /// reading (a refresh, resuming after a pause) always sends them: the
+    /// window may have hidden them on its own.
+    fn same_after_move(&mut self, thumb: &Thumb, force: bool, env: &TickEnv<'_>) -> bool {
         let Some(before) = self.moved_from.take() else {
             return false;
         };
@@ -348,7 +351,7 @@ impl Tracker {
         }
         self.last_thumb = Some(thumb.clone());
         self.scrolling = false;
-        if !self.shown.stale.is_empty() {
+        if !self.shown.stale.is_empty() || (force && !self.shown.blocks.is_empty()) {
             self.shown.stale.clear();
             (env.emit)(LiveEvent::Blocks {
                 blocks: self.shown.blocks.clone(),
@@ -394,7 +397,7 @@ impl Tracker {
             if self.moved_from.take().is_some() {
                 self.forget_place();
             }
-        } else if self.same_after_move(&thumb, env) {
+        } else if self.same_after_move(&thumb, force, env) {
             return Ok(Tick::Unchanged);
         }
         let previous = self.last_thumb.replace(thumb.clone());
