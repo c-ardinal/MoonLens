@@ -502,8 +502,8 @@ const ALL_SECTIONS: Section[] = [
   },
   {
     id: 'appearance',
-    title: 'settings:appearance',
-    description: 'settings:display_language_and_main_window_appearance',
+    title: 'settings:language_format',
+    description: 'settings:language_format_description',
     fields: [
       {
         kind: 'select',
@@ -526,7 +526,14 @@ const ALL_SECTIONS: Section[] = [
           { value: 'mdy', label: 'settings:date_format_mdy' },
           { value: 'dmy', label: 'settings:date_format_dmy' }
         ]
-      },
+      }
+    ]
+  },
+  {
+    id: 'appearance-main',
+    title: 'settings:main_window',
+    description: 'settings:main_window_appearance_description',
+    fields: [
       {
         kind: 'select',
         path: 'appearance.theme',
@@ -570,6 +577,19 @@ const ALL_SECTIONS: Section[] = [
       },
       {
         kind: 'toggle',
+        path: 'appearance.reduced_motion',
+        label: 'settings:reduce_motion',
+        help: 'settings:turns_animations_off'
+      }
+    ]
+  },
+  {
+    id: 'appearance-window',
+    title: 'settings:translation_windows',
+    description: 'settings:translation_windows_appearance_description',
+    fields: [
+      {
+        kind: 'toggle',
         path: 'appearance.auto_hide_title_bar',
         label: 'settings:auto_hide_title_bar',
         help: 'settings:auto_hide_title_bar_help'
@@ -583,19 +603,13 @@ const ALL_SECTIONS: Section[] = [
         step: 0.5,
         unit: 'settings:s',
         slider: true
-      },
-      {
-        kind: 'toggle',
-        path: 'appearance.reduced_motion',
-        label: 'settings:reduce_motion',
-        help: 'settings:turns_animations_off'
       }
     ]
   },
   {
     id: 'performance',
-    title: 'settings:performance',
-    description: 'settings:translation_speed_and_load',
+    title: 'settings:gpu_memory',
+    description: 'settings:gpu_memory_description',
     fields: [
       {
         kind: 'toggle',
@@ -613,7 +627,14 @@ const ALL_SECTIONS: Section[] = [
         step: 1,
         unit: 'settings:min',
         zeroLabel: 'settings:off'
-      },
+      }
+    ]
+  },
+  {
+    id: 'performance-translation',
+    title: 'settings:translation_processing',
+    description: 'settings:translation_speed_and_load',
+    fields: [
       {
         kind: 'number',
         path: 'performance.max_concurrent_tasks',
@@ -690,7 +711,9 @@ const ALL_GROUPS: Group[] = [
   { id: 'output', title: 'settings:history_copy', sections: ['history', 'clipboard'] },
   { id: 'hotkeys', title: 'settings:shortcuts', sections: ['hotkeys', 'triggers'] },
   { id: 'plugins', title: 'settings:extensions', sections: ['plugins'] },
-  { id: 'system', title: 'settings:system', sections: ['appearance', 'performance', 'startup', 'data', 'advanced'] }
+  { id: 'appearance', title: 'settings:appearance', sections: ['appearance', 'appearance-main', 'appearance-window'] },
+  { id: 'performance', title: 'settings:performance', sections: ['performance', 'performance-translation'] },
+  { id: 'system', title: 'settings:system', sections: ['startup', 'data', 'advanced'] }
 ];
 
 /** 無効中の機能の小分類・大分類を除外（EXTENSIONS_ENABLED）。 */

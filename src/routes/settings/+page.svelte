@@ -387,9 +387,9 @@
   {:else if visible.length === 0}
     <p class="px-win empty">{t('settings:no_results_for_query', { query })}</p>
   {:else}
-    <div class="body">
+    <div class="body" style="--n: {groups.length}">
       <!-- 大分類：等幅の斜め帯を階段状に配置（左右端とも同じ傾きで整列） -->
-      <nav aria-label={t('settings:settings_categories')} class="tabs scrollbar-minimal" style="--n: {groups.length}" use:wheelStep={wheelGroup}>
+      <nav aria-label={t('settings:settings_categories')} class="tabs scrollbar-minimal" use:wheelStep={wheelGroup}>
         {#each groups as { group }, i (group.id)}
           <button
             class="px-chip tab"
@@ -576,10 +576,11 @@
     grid-template-columns: var(--tab-col) minmax(0, 1fr);
     gap: var(--ml-sp-4);
     min-height: 0;
-    /* 大分類の帯：幅 280px、1 段ごとに 12px 後退（帯自体の傾き 0.3 と同等） */
+    /* 大分類の帯：幅 280px、1 段ごとに 12px 後退（帯自体の傾き 0.3 と同等）。段数は最低 6 段、分類数に追従 */
     --tab-w: 280px;
     --tab-step: var(--ml-sp-3);
-    --tab-col: calc(var(--tab-w) + 6 * var(--tab-step));
+    --tab-span: max(6, var(--n) - 1);
+    --tab-col: calc(var(--tab-w) + var(--tab-span) * var(--tab-step));
   }
   .tabs {
     display: flex;
@@ -592,7 +593,7 @@
   .tab {
     flex-shrink: 0;
     width: var(--tab-w);
-    margin-left: calc((var(--step) + 6 - (var(--n) - 1)) * var(--tab-step));
+    margin-left: calc((var(--step) + var(--tab-span) - (var(--n) - 1)) * var(--tab-step));
     white-space: nowrap;
     text-align: left;
   }
