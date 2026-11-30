@@ -48,7 +48,7 @@ fs4 = "0.13"
 zip = { version = "9", default-features = false, features = ["deflate"] }
 
 # Plugin signature verification
-ed25519-dalek = "2"
+ed25519-dalek = "3"
 sha2 = "0.10"
 base64 = "0.22"
 
