@@ -3,7 +3,7 @@
 Usage: python bench.py <name> <model.gguf> [general|app|app_delim|plamo|translategemma|hymt]
 Needs: pip install llama-cpp-python "sacrebleu[ja]" jinja2, and data/wmt.json
 from sample_wmt.py. Results land in results/<name>.json.
-See docs/translation-models.md for the method and the numbers.
+See the translation-model development record for the method and the numbers.
 """
 import sys, json, time, os, resource
 from jinja2.sandbox import ImmutableSandboxedEnvironment

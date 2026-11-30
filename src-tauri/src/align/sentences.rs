@@ -12,7 +12,7 @@ const MAX_GROUP: usize = 6;
 /// Cost per sentence merged beyond 1 ↔ 1, in average coarse links per
 /// sentence: a group grows only when the links it gains outweigh a
 /// typical sentence's worth (stray look-alike links do not). Measured
-/// in `docs/phrase-alignment.md`.
+/// in the phrase-alignment development record.
 const MERGE_WEIGHT: f32 = 1.0;
 
 /// Non-blank sentences (byte ranges). A single line break is a wrapped

@@ -275,7 +275,7 @@ threads = 0
 # default chains; add "ollama.gemma4" to a chain to enable it.
 #
 # Model choice for both backends is backed by the benchmark in
-# docs/translation-models.md. With Ollama, `gemma4:e4b` also serves
+# the translation-model development record. With Ollama, `gemma4:e4b` also serves
 # explain / summarize; `hf.co/pfnet/plamo-3-translate-2b-GGUF:Q4_K_M` is the
 # better translator (translation only) and gets its PFML3 prompt
 # automatically.

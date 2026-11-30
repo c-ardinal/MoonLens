@@ -100,7 +100,7 @@ pub fn align(models_dir: &Path, a: &str, b: &str) -> anyhow::Result<Option<Vec<L
 /// translate which ([`sentences::group`]), then each group is matched
 /// on its own. Matching whole paragraphs links look-alike words and
 /// function words across sentences (hover hit 0.52 vs 0.79,
-/// `docs/phrase-alignment.md`).
+/// the phrase-alignment development record).
 pub fn by_sentences(x: &dyn PhraseAligner, a: &str, b: &str) -> anyhow::Result<Vec<Link>> {
     let sa = sentences::sentences(a);
     let sb = sentences::sentences(b);
