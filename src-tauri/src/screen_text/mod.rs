@@ -104,12 +104,22 @@ const MASK_PAD: u32 = 2;
 /// is that text read again.
 const OVERLAP_SHARE: f32 = 0.3;
 
+/// A line of [`known_lines`].
+#[derive(Debug, Clone)]
+pub struct KnownLine {
+    /// The text with its box fitted to the drawn pixels.
+    pub line: OcrLine,
+    /// The rect its application reported, in `img` pixels: where text
+    /// added after the capture would be drawn (see [`still`]).
+    pub reported: [u32; 4],
+}
+
 /// `lines` (screen pixels) as OCR lines of `img`, a capture whose top
 /// left corner lies at `origin` on the screen. Lines with nothing drawn
 /// in the capture are dropped, boxes are fitted to the drawn pixels,
 /// and a label drawn on several rows is split at its line breaks (one
 /// without a break per row is left to OCR).
-pub fn known_lines(img: &RgbaImage, origin: (i32, i32), lines: &[ScreenLine]) -> Vec<OcrLine> {
+pub fn known_lines(img: &RgbaImage, origin: (i32, i32), lines: &[ScreenLine]) -> Vec<KnownLine> {
     let mut out = Vec::new();
     for line in lines {
         let text = line.text.trim();
@@ -152,10 +162,13 @@ pub fn known_lines(img: &RgbaImage, origin: (i32, i32), lines: &[ScreenLine]) ->
             if text.trim().is_empty() {
                 continue;
             }
-            out.push(OcrLine {
-                text: text.trim().to_string(),
-                bbox: row.map(|v| v as f32),
-                confidence: 1.0,
+            out.push(KnownLine {
+                line: OcrLine {
+                    text: text.trim().to_string(),
+                    bbox: row.map(|v| v as f32),
+                    confidence: 1.0,
+                },
+                reported: rect,
             });
         }
     }
@@ -164,16 +177,17 @@ pub fn known_lines(img: &RgbaImage, origin: (i32, i32), lines: &[ScreenLine]) ->
 
 /// The known lines whose pixels are the same in `before` and `after`,
 /// two captures of one place: the text of a line that changed between
-/// them may be newer than `before`. Captures of different sizes keep
-/// none.
-pub fn still(before: &RgbaImage, after: &RgbaImage, known: Vec<OcrLine>) -> Vec<OcrLine> {
+/// them may be newer than `before`. The whole reported rect is compared,
+/// not only the drawn box: text added after `before` lies beyond it.
+/// Captures of different sizes keep none.
+pub fn still(before: &RgbaImage, after: &RgbaImage, known: Vec<KnownLine>) -> Vec<OcrLine> {
     if before.dimensions() != after.dimensions() {
         return Vec::new();
     }
     known
         .into_iter()
-        .filter(|l| {
-            let [x, y, w, h] = l.bbox.map(|v| v as i32);
+        .filter(|k| {
+            let [x, y, w, h] = k.reported.map(|v| v as i32);
             let Some(r) = clip(before, [x, y, w, h]) else {
                 return false;
             };
@@ -181,6 +195,7 @@ pub fn still(before: &RgbaImage, after: &RgbaImage, known: Vec<OcrLine>) -> Vec<
                 (r[0]..r[0] + r[2]).all(|px| before.get_pixel(px, py) == after.get_pixel(px, py))
             })
         })
+        .map(|k| k.line)
         .collect()
 }
 

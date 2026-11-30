@@ -34,9 +34,10 @@ fn lines_move_into_capture_pixels_and_fit_to_the_drawn_text() {
         &[line("Hello", [1026, 518, 70, 20], LineKind::Line)],
     );
     assert_eq!(got.len(), 1);
-    assert_eq!(got[0].text, "Hello");
-    assert_eq!(got[0].bbox, [30.0, 22.0, 60.0, 12.0]);
-    assert_eq!(got[0].confidence, 1.0);
+    assert_eq!(got[0].line.text, "Hello");
+    assert_eq!(got[0].line.bbox, [30.0, 22.0, 60.0, 12.0]);
+    assert_eq!(got[0].line.confidence, 1.0);
+    assert_eq!(got[0].reported, [26, 18, 70, 20]);
 }
 
 #[test]
@@ -134,10 +135,10 @@ fn a_label_wrapped_without_line_breaks_is_left_to_ocr() {
         )],
     );
     assert_eq!(got.len(), 2, "{got:?}");
-    assert_eq!(got[0].text, "The quick brown fox");
-    assert_eq!(got[0].bbox, [10.0, 10.0, 200.0, 14.0]);
-    assert_eq!(got[1].text, "jumps over");
-    assert_eq!(got[1].bbox, [10.0, 32.0, 120.0, 14.0]);
+    assert_eq!(got[0].line.text, "The quick brown fox");
+    assert_eq!(got[0].line.bbox, [10.0, 10.0, 200.0, 14.0]);
+    assert_eq!(got[1].line.text, "jumps over");
+    assert_eq!(got[1].line.bbox, [10.0, 32.0, 120.0, 14.0]);
 }
 
 #[test]
@@ -151,7 +152,7 @@ fn an_accent_above_a_row_is_not_a_row_of_its_own() {
         &[line("Été", [0, 0, 200, 40], LineKind::Label)],
     );
     assert_eq!(got.len(), 1);
-    assert_eq!(got[0].bbox, [10.0, 8.0, 80.0, 18.0]);
+    assert_eq!(got[0].line.bbox, [10.0, 8.0, 80.0, 18.0]);
 }
 
 #[test]
@@ -162,7 +163,7 @@ fn the_strokes_of_one_row_are_not_rows() {
     draw(&mut img, [8, 36, 34, 4]);
     let got = known_lines(&img, (0, 0), &[line("二", [0, 0, 60, 50], LineKind::Label)]);
     assert_eq!(got.len(), 1);
-    assert_eq!(got[0].bbox, [8.0, 10.0, 34.0, 30.0]);
+    assert_eq!(got[0].line.bbox, [8.0, 10.0, 34.0, 30.0]);
 }
 
 #[test]
@@ -211,24 +212,29 @@ fn ocr_lines_over_known_text_are_dropped_others_merge_in_reading_order() {
     assert_eq!(texts, ["picture", "known"]);
 }
 
+fn known_line(text: &str, bbox: [u32; 4], reported: [u32; 4]) -> KnownLine {
+    KnownLine {
+        line: OcrLine {
+            text: text.into(),
+            bbox: bbox.map(|v| v as f32),
+            confidence: 1.0,
+        },
+        reported,
+    }
+}
+
+/// The second line grew past its drawn box after the first capture
+/// (`Hello` → `Hello!`): its reported rect shows the change.
 #[test]
 fn lines_that_changed_between_two_captures_are_dropped() {
     let mut before = canvas(200, 60);
     draw(&mut before, [10, 10, 50, 12]);
     draw(&mut before, [10, 34, 50, 12]);
     let mut after = before.clone();
-    draw(&mut after, [70, 34, 20, 12]); // the second line grew
+    draw(&mut after, [70, 34, 20, 12]); // beyond the drawn box
     let known = vec![
-        OcrLine {
-            text: "same".into(),
-            bbox: [10.0, 10.0, 50.0, 12.0],
-            confidence: 1.0,
-        },
-        OcrLine {
-            text: "grew".into(),
-            bbox: [10.0, 34.0, 90.0, 12.0],
-            confidence: 1.0,
-        },
+        known_line("same", [10, 10, 50, 12], [6, 6, 120, 20]),
+        known_line("grew", [10, 34, 50, 12], [6, 30, 120, 20]),
     ];
     let kept = still(&before, &after, known.clone());
     assert_eq!(kept.len(), 1);
