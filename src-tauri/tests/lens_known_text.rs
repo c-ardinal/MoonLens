@@ -109,7 +109,7 @@ fn known() -> Vec<OcrLine> {
     }]
 }
 
-async fn read(fail: bool) -> (Tick, Vec<RgbaImage>) {
+async fn read(fail: bool) -> (Result<Tick, String>, Vec<RgbaImage>) {
     let tmp = tempfile::tempdir().unwrap();
     let store = SettingsStore::load_from(tmp.path().join("config.toml")).unwrap();
     let mut s = Settings::default();
@@ -158,7 +158,7 @@ async fn read(fail: bool) -> (Tick, Vec<RgbaImage>) {
         visible: None,
         known: known(),
     };
-    let tick = Tracker::new().tick(frame, true, &env).await.unwrap();
+    let tick = Tracker::new().tick(frame, true, &env).await;
     let seen = seen.lock().clone();
     (tick, seen)
 }
@@ -166,6 +166,7 @@ async fn read(fail: bool) -> (Tick, Vec<RgbaImage>) {
 #[tokio::test]
 async fn known_text_is_taken_as_is_and_ocr_reads_only_the_rest() {
     let (tick, seen) = read(false).await;
+    let tick = tick.unwrap();
     let Tick::Translated { source, .. } = &tick else {
         panic!("{tick:?}");
     };
@@ -181,10 +182,10 @@ async fn known_text_is_taken_as_is_and_ocr_reads_only_the_rest() {
 }
 
 #[tokio::test]
-async fn known_text_stands_when_ocr_fails() {
-    let (tick, _) = read(true).await;
-    let Tick::Translated { source, .. } = &tick else {
-        panic!("{tick:?}");
-    };
-    assert_eq!(source, "The north wind");
+async fn an_ocr_failure_beside_known_text_is_reported_for_a_retry() {
+    // A partial reading kept as the reading would never be completed
+    // while the picture holds still.
+    let (tick, seen) = read(true).await;
+    assert!(tick.is_err(), "{tick:?}");
+    assert_eq!(seen.len(), 1);
 }

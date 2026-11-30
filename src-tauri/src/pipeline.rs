@@ -627,7 +627,8 @@ impl Pipeline {
     /// applications under the window report, see [`crate::screen_text`]).
     /// OCR reads only the rest: the known lines are painted over first,
     /// and what it still finds on them is dropped. Without known lines
-    /// it is [`Self::analyze_capture_lines`].
+    /// it is [`Self::analyze_capture_lines`]. Without an OCR engine the
+    /// known lines are the reading; an OCR failure is returned.
     pub async fn analyze_capture_known(
         &self,
         image_png: Vec<u8>,
@@ -647,11 +648,12 @@ impl Pipeline {
             .map_err(|e| ProviderError::Other(e.to_string()))?;
         let mut ocr = match self.read_lines(masked).await {
             Ok(lines) => crate::screen_text::outside(lines, known),
-            // The known text stands without OCR.
-            Err(e) => {
-                tracing::warn!("OCR beside known text failed: {e}");
-                Vec::new()
-            }
+            // No OCR engine at all: the known text is all there is to
+            // read, now and later.
+            Err(ProviderError::NotInstalled(_)) => Vec::new(),
+            // A failure the next reading may not have: reported, so the
+            // caller reads again instead of keeping a partial reading.
+            Err(e) => return Err(e),
         };
         // OCR corrections apply to OCR lines only: known text is exact.
         let rgba = img.to_rgba8();
