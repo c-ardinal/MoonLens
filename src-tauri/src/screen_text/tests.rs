@@ -108,10 +108,11 @@ fn a_label_cut_short_by_its_application_is_left_to_ocr() {
 }
 
 #[test]
-fn a_wrapped_label_is_split_into_its_rows() {
+fn a_label_wrapped_without_line_breaks_is_left_to_ocr() {
     let mut img = canvas(300, 120);
     draw(&mut img, [10, 10, 200, 14]);
     draw(&mut img, [10, 32, 120, 14]);
+    // Which words lie on which row cannot be told from the name.
     let got = known_lines(
         &img,
         (0, 0),
@@ -121,13 +122,22 @@ fn a_wrapped_label_is_split_into_its_rows() {
             LineKind::Label,
         )],
     );
+    assert!(got.is_empty(), "{got:?}");
+    // With one line break per row, each row gets its line.
+    let got = known_lines(
+        &img,
+        (0, 0),
+        &[line(
+            "The quick brown fox\njumps over",
+            [5, 5, 260, 50],
+            LineKind::Label,
+        )],
+    );
     assert_eq!(got.len(), 2, "{got:?}");
+    assert_eq!(got[0].text, "The quick brown fox");
     assert_eq!(got[0].bbox, [10.0, 10.0, 200.0, 14.0]);
+    assert_eq!(got[1].text, "jumps over");
     assert_eq!(got[1].bbox, [10.0, 32.0, 120.0, 14.0]);
-    let joined = format!("{} {}", got[0].text, got[1].text);
-    assert_eq!(joined, "The quick brown fox jumps over the dog");
-    // Cut at a space, the longer row holding more of the text.
-    assert!(got[0].text.len() > got[1].text.len());
 }
 
 #[test]
@@ -156,14 +166,12 @@ fn the_strokes_of_one_row_are_not_rows() {
 }
 
 #[test]
-fn explicit_lines_of_a_label_go_to_their_rows() {
+fn explicit_lines_count_only_non_empty_ones() {
     assert_eq!(
-        split_text("first line\nsecond", &[100, 60]),
-        vec!["first line".to_string(), "second".to_string()]
+        explicit_lines("first line\n\n second ", 2),
+        Some(vec!["first line".to_string(), "second".to_string()])
     );
-    let parts = split_text("日本語の文章を二行へ", &[100, 100]);
-    assert_eq!(parts.len(), 2);
-    assert_eq!(parts.concat(), "日本語の文章を二行へ");
+    assert_eq!(explicit_lines("日本語の文章を二行へ", 2), None);
 }
 
 #[test]

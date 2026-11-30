@@ -107,7 +107,8 @@ const OVERLAP_SHARE: f32 = 0.3;
 /// `lines` (screen pixels) as OCR lines of `img`, a capture whose top
 /// left corner lies at `origin` on the screen. Lines with nothing drawn
 /// in the capture are dropped, boxes are fitted to the drawn pixels,
-/// and a label that wraps is split into its rows.
+/// and a label drawn on several rows is split at its line breaks (one
+/// without a break per row is left to OCR).
 pub fn known_lines(img: &RgbaImage, origin: (i32, i32), lines: &[ScreenLine]) -> Vec<OcrLine> {
     let mut out = Vec::new();
     for line in lines {
@@ -140,7 +141,12 @@ pub fn known_lines(img: &RgbaImage, origin: (i32, i32), lines: &[ScreenLine]) ->
         }
         let texts = match rows.len() {
             1 => vec![text.to_string()],
-            _ => split_text(text, &rows.iter().map(|r| r[2]).collect::<Vec<_>>()),
+            // Which part of a wrapped text lies on which row is known
+            // only from explicit line breaks; otherwise OCR reads it.
+            n => match explicit_lines(text, n) {
+                Some(lines) => lines,
+                None => continue,
+            },
         };
         for (row, text) in rows.into_iter().zip(texts) {
             if text.trim().is_empty() {
@@ -389,46 +395,15 @@ fn rows(img: &RgbaImage, r: [u32; 4], bg: [u8; 3]) -> Vec<[u32; 4]> {
         .collect()
 }
 
-/// `text` split into one piece per row, by the rows' `widths`. A text
-/// with one explicit line per row keeps its lines; otherwise the cut
-/// falls on the nearest space when the text has spaces.
-fn split_text(text: &str, widths: &[u32]) -> Vec<String> {
-    let given: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
-    if given.len() == widths.len() {
-        return given.into_iter().map(str::to_string).collect();
-    }
-    let flat: Vec<char> = text
+/// The lines of `text` when it has exactly `rows` non-empty ones.
+fn explicit_lines(text: &str, rows: usize) -> Option<Vec<String>> {
+    let lines: Vec<String> = text
         .lines()
         .map(str::trim)
-        .collect::<Vec<_>>()
-        .join(" ")
-        .chars()
+        .filter(|l| !l.is_empty())
+        .map(str::to_string)
         .collect();
-    let total: u64 = widths.iter().map(|&w| u64::from(w)).sum::<u64>().max(1);
-    let mut out = Vec::with_capacity(widths.len());
-    let mut from = 0usize;
-    let mut acc = 0u64;
-    for (i, &w) in widths.iter().enumerate() {
-        if i + 1 == widths.len() {
-            out.push(flat[from..].iter().collect());
-            break;
-        }
-        acc += u64::from(w);
-        let mut cut = ((flat.len() as u64 * acc) / total) as usize;
-        cut = cut.clamp(from, flat.len());
-        // The nearest space, at most a quarter of the row away.
-        let reach = ((cut - from) / 4).max(1);
-        let space = (0..=reach).find_map(|d| {
-            [cut.checked_sub(d), Some(cut + d)]
-                .into_iter()
-                .flatten()
-                .find(|&c| c > from && c < flat.len() && flat[c] == ' ')
-        });
-        let cut = space.unwrap_or(cut);
-        out.push(flat[from..cut].iter().collect());
-        from = cut;
-    }
-    out
+    (lines.len() == rows).then_some(lines)
 }
 
 #[cfg(test)]
