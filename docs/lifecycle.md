@@ -60,10 +60,10 @@ MoonLens の導入〜削除の各段階で発生するケースと、期待動�
 | D-3 | ショートカット・トレイ・パレットからウィンドウ翻訳 | マウス位置へウィンドウを追加（画面端ではモニター内へ補正） | 修正 | `lens::tests::a_new_window_opens_under_the_pointer_inside_the_monitor` |
 | D-4 | 範囲内に文字なし | 「テキスト未検出。範囲を再選択。」 | OK | 既存 |
 | D-5 | 既に翻訳先言語の文 | 翻訳せず「翻訳不要」表示 | OK | 既存テスト |
-| D-24 | 翻訳先「やさしい日本語」で日本語の画面を読取 | 通常の日本語・漢字のみの短いラベルも翻訳対象（平易な表現へ書換）。数字・記号のみの行は従来通り対象外 | 追加 | `lang::tests::easy_japanese_rewrites_japanese`、実モデル確認は `docs/translation-models.md` |
+| D-24 | 翻訳先「やさしい日本語」で日本語の画面を読取 | 通常の日本語・漢字のみの短いラベルも翻訳対象（平易な表現へ書換）。数字・記号のみの行は従来通り対象外 | 追加 | `lang::tests::easy_japanese_rewrites_japanese`、実モデル確認は開発記録「翻訳モデルの選定」 |
 | D-6 | QR コードの URL を「開く」 | その URL を既定ブラウザで表示（http／https のみ） | 修正 | **以前は Google の画像検索 URL に QR の URL を付与して起動**（前提違反かつ機能不全）。`open_external_url` に置換 |
 | D-7 | 翻訳が制限時間を超過 | 「制限時間（15 秒）超過。範囲を縮小して再試行」 | 修正 | `user_error` |
-| D-23 | 文字の多い範囲を翻訳（長文記事・設定画面など） | 先頭の数ブロックの訳が約 0.5 秒で表示され、残りは順に表示。全体が 15 秒を超えても各リクエストは制限時間内 | 修正 | 以前は全文を読み終えるまで何も出ず、長文は制限時間超過で失敗した。`translate_plan` テスト、`docs/translation-latency.md` の計測 |
+| D-23 | 文字の多い範囲を翻訳（長文記事・設定画面など） | 先頭の数ブロックの訳が約 0.5 秒で表示され、残りは順に表示。全体が 15 秒を超えても各リクエストは制限時間内 | 修正 | 以前は全文を読み終えるまで何も出ず、長文は制限時間超過で失敗した。`translate_plan` テスト、開発記録「初回訳の表示時間」の計測 |
 | D-8 | 訳文ポップアップの「常時」 | ポップアップの原文範囲へヘッダーを直上に配置したウィンドウ翻訳のウィンドウを表示。範囲上へ訳文を重ね、変化時に再翻訳 | 修正 | 旧ピン留め（範囲外のポップアップへ訳文表示）を廃止。`lens::geometry::window_for_region` テスト |
 | D-9 | ウィンドウ翻訳ウィンドウの自己キャプチャ | 発生させない（ウィンドウ自体を撮影すると再翻訳が停止しない）。利用者のスクリーンショット・録画にはウィンドウを表示（Windows、設定「撮影への表示」OFF で常時除外）。撮影ツールの静止画表示中は読取を停止し、訳文を維持 | 修正 | Windows は読取の瞬間のみ撮影除外（`lens_shield`、`lens_capture_windows` テスト）、macOS は常時撮影除外（`content_protected`）、Linux は撮影時に一時非表示 |
 | D-26 | 画像ファイル翻訳（開く・Ctrl+V・ドロップ） | PNG・JPEG・WebP を認識・翻訳し、画像上に訳文を重ねて表示。写真の EXIF 回転を反映。40 MB 超・非対応形式は理由を表示 | 修正 | `capture::image_file_tests`、`ipc::image_file_tests`。実アプリで JPEG（EXIF 回転付き）・WebP を確認 |
@@ -133,7 +133,7 @@ MoonLens の導入〜削除の各段階で発生するケースと、期待動�
 | C-5 | 「初期値に復元」 | 同梱の既定値（`default.toml`）を復元（以前は Rust 側の別定義） | 修正 | `get_default_settings` |
 | C-6 | 起動中に `config.toml` を手動編集し構文エラー | 直前の設定を維持し、ホームに通知 | 修正 | Xvfb：保存直後にホームへ通知表示 |
 | C-7 | 構文エラーの `config.toml` で起動 | 既定値で起動、元ファイルを `config.toml.broken-<時刻>` に退避、通知 | 修正 | `settings_file_roundtrip`、Xvfb |
-| C-8 | 一部の値のみ不正（型不一致・誤記・選択肢外・範囲外） | 不正な値のみ無視し他は有効。ホームに項目単位の警告と修正案（改名・補正・既定値復元・削除）。個別／全件修正、修正前のファイルは `config.toml.bak-<時刻>` に退避 | 修正 | `settings::validate::tests`、Xvfb（`docs/settings-validation.md`） |
+| C-8 | 一部の値のみ不正（型不一致・誤記・選択肢外・範囲外） | 不正な値のみ無視し他は有効。ホームに項目単位の警告と修正案（改名・補正・既定値復元・削除）。個別／全件修正、修正前のファイルは `config.toml.bak-<時刻>` に退避 | 修正 | `settings::validate::tests`、Xvfb（開発記録「設定の検証と自動修正」） |
 | C-15 | 「ログイン時の自動起動」を ON／OFF | ユーザー単位のログイン項目を登録／解除（管理者権限不要。Windows：`HKCU\…\Run`、macOS：`~/Library/LaunchAgents/MoonLens.plist`、Linux：`$XDG_CONFIG_HOME/autostart/MoonLens.desktop`、既定 `~/.config`）。ログイン時は `--hidden` 付きで通知領域へ常駐起動。登録・解除の失敗時はホームに通知 | 新規 | `autostart::tests`、`tests/autostart_live.rs`（Linux 実ファイル） |
 | C-16 | 自動起動 ON のまま実行ファイルを移動（ポータブル配布） | 次回の手動起動時、現在の実行ファイルの位置で登録を更新。AppImage はマウント先でなくイメージ本体を登録 | 新規 | `start_rewrites_an_active_entry_so_it_follows_a_moved_exe`、`an_appimage_registers_the_image_not_its_mount_point` |
 | C-17 | 自動起動 ON の状態で OS 側（タスクマネージャー、Linux は `Hidden=true` 等）から無効化・削除 | OS 側の選択を優先。次回起動時に設定を OFF へ同期（再登録なし） | 新規 | `start_does_not_re_register_what_the_os_switched_off` |
@@ -176,6 +176,6 @@ MoonLens の導入〜削除の各段階で発生するケースと、期待動�
 
 ## 既知の課題（本表作成時点）
 
-- **ライブ字幕の遅延（GPU なし）**：既定の Whisper large-v3-turbo は毎回 30 秒の区間を処理するため、CPU のみでは 1 チャンクの認識に数秒〜十数秒を要する（4 コアのクラウド VM で約 15 秒）。音声の欠落はないが、字幕は遅延する。GPU（Metal／Vulkan／CUDA）では大幅な短縮を想定（未計測）。低速 PC 向けに Whisper small（約 3 倍速、日本語の精度は低下）を用意。詳細は [asr-models.md](asr-models.md)。
+- **ライブ字幕の遅延（GPU なし）**：既定の Whisper large-v3-turbo は毎回 30 秒の区間を処理するため、CPU のみでは 1 チャンクの認識に数秒〜十数秒を要する（4 コアのクラウド VM で約 15 秒）。音声の欠落はないが、字幕は遅延する。GPU（Metal／Vulkan／CUDA）では大幅な短縮を想定（未計測）。低速 PC 向けに Whisper small（約 3 倍速、日本語の精度は低下）を用意。詳細は開発記録「音声認識モデルの選定」。
 - **DirectML の実機未計測**：DirectML による文字認識は Windows CI（GPU なし、ソフトウェア描画）での動作と認識結果の一致のみ確認。実機 GPU での速度は未計測（自動選択は実測に基づくため、CPU より低速な環境では CPU を採用）。macOS の GPU（CoreML）は未対応。
 - **ocrs モデルの整合性検証なし**：PP-OCR と LLM はハッシュ固定だが、ocrs（英語のみの予備エンジン）は配布元がハッシュを公開していない。

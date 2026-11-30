@@ -237,7 +237,7 @@ async fn merged_part_is_retried_per_block_with_context() {
     }
 }
 
-/// Real-model check of the timings in docs/translation-latency.md:
+/// Real-model check of the timings in the translation-latency development record:
 /// `MOONLENS_TEST_GGUF=/path/plamo-3-translate-2b-Q4_K_M.gguf
 ///  cargo test --test translate_in_parts -- --ignored --nocapture`
 #[tokio::test]

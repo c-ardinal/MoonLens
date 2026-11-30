@@ -304,7 +304,7 @@ fn pfml3_lang(code: &str) -> String {
 /// the default instruction, a blank line and the text. Hy-MT has no
 /// system prompt. The card's style variant is not used: Hy-MT3 1.8B
 /// ignored it for plain Japanese and for easy Japanese (measured
-/// 2026-11-29, docs/translation-models.md), so easy Japanese comes out
+/// 2026-11-29, the translation-model development record), so easy Japanese comes out
 /// as ordinary Japanese.
 pub fn hy_mt_prompt(text: &str, target: &str, glossary: &[(String, String)]) -> String {
     let mut p = String::new();

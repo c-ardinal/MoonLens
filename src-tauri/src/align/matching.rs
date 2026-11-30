@@ -4,7 +4,7 @@
 //! directions.
 
 /// Probability both directions must reach. Measured on English ↔
-/// Japanese with LaBSE layer 8 (`docs/phrase-alignment.md`).
+/// Japanese with LaBSE layer 8 (see the phrase-alignment development record).
 pub const THRESHOLD: f32 = 1e-3;
 
 /// Links `(i, j)` between the `n` rows of `a` and the `m` rows of `b`

@@ -113,7 +113,7 @@ pub const CATALOG: &[CatalogModel] = &[
     },
     // Apache-2.0 without extra terms: the choice for business use, where
     // PLaMo needs registration. Below PLaMo 2B on WMT22, see
-    // docs/translation-models.md.
+    // the translation-model development record.
     CatalogModel {
         id: "hy-mt3-1.8b",
         label: "Hy-MT3 1.8B",

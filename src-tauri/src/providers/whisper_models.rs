@@ -30,7 +30,7 @@ pub struct AsrModel {
 /// Model used when the config names none (or an unknown id). Whisper
 /// large-v3-turbo has the best Japanese / English accuracy of the
 /// models that still decode in near real time on a CPU (see
-/// docs/asr-models.md).
+/// the ASR-model development record).
 pub const DEFAULT_MODEL_ID: &str = "whisper-large-v3-turbo";
 
 pub const CATALOG: &[AsrModel] = &[

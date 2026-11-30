@@ -1,6 +1,6 @@
 //! Ollama HTTP client for local LLM translation.
 //!
-//! Latency notes (measured, see `docs/translation-models.md`):
+//! Latency notes (measured, see the translation-model development record):
 //! - `think: false` is sent on every request. Ollama turns reasoning *on*
 //!   by default for thinking-capable models (Gemma 4, Qwen 3.5, ...),
 //!   which streams hundreds of hidden tokens before the first translated
@@ -22,7 +22,7 @@ use super::lang::translation_prompt_with;
 use super::{Capability, Provider, ProviderError, TaskInput, TaskOutput};
 
 /// Default local model. Chosen by the benchmark in
-/// `docs/translation-models.md`; keep the two in sync.
+/// the translation-model development record; keep the two in sync.
 pub const DEFAULT_MODEL: &str = "gemma4:e4b";
 pub const DEFAULT_ENDPOINT: &str = "http://127.0.0.1:11434";
 pub const DEFAULT_KEEP_ALIVE: &str = "30m";

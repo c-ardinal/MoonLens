@@ -15,7 +15,7 @@ capture flow produces them. Strategies:
 
 Reports, per screen: time to the first streamed token, time until the
 first block is complete, total time, and chrF against references.
-See docs/translation-latency.md for the method and results.
+See the translation-latency development record for the method and results.
 """
 import json, os, sys, time
 from llama_cpp import Llama
