@@ -157,9 +157,11 @@
       name: sheetName(item),
       translate: (shown, run, target) => batch.request(index, target, run, shown),
       cached: (target) => {
-        // 翻訳済みの表示も訳文言語の切替（出力・一括翻訳の言語を表示へ同期）
-        batch.use(target);
-        return results.get(resultKey(target, turn, key)) ?? null;
+        const kept = results.get(resultKey(target, turn, key)) ?? null;
+        // 翻訳済みの表示も訳文言語の切替（出力・一括翻訳の言語を表示へ同期）。
+        // 未翻訳は直後の表示の要求で切替（表示の項目を優先、進行通知も表示側）
+        if (kept) batch.use(target);
+        return kept;
       }
     };
     view = 'image';
