@@ -261,8 +261,16 @@ pub fn set_dock(app: &AppHandle, registry: &Handle, label: &str, dock: Dock) {
 /// End the attachment of `label`; the window stays where it is. A
 /// dock stretched it along the target: it gets its own size back.
 pub fn detach(app: &AppHandle, registry: &Handle, label: &str) {
+    if release(app, registry, label) {
+        emit(app, registry, label);
+    }
+}
+
+/// End the attachment of `label` without telling the window (see
+/// [`detach`]). Returns whether there was one.
+fn release(app: &AppHandle, registry: &Handle, label: &str) -> bool {
     let Some(old) = registry.entries.lock().remove(label) else {
-        return;
+        return false;
     };
     if let Some(win) = app.get_webview_window(label) {
         if old.follow.stretches() {
@@ -273,7 +281,7 @@ pub fn detach(app: &AppHandle, registry: &Handle, label: &str) {
             follow::show_inactive(&win);
         }
     }
-    emit(app, registry, label);
+    true
 }
 
 /// Pin window `label` where it is: on the window of another app right
@@ -297,9 +305,9 @@ pub fn pin(app: &AppHandle, registry: &Handle, label: &str) -> Result<()> {
             attach(app, registry, label, &target, Dock::Pin, header)
         }
         None => {
-            if registry.entries.lock().contains_key(label) {
-                detach(app, registry, label);
-            }
+            // One change for the window: from its attachment straight
+            // to the pin (an audio window keeps its source).
+            release(app, registry, label);
             registry.desktop.lock().insert(label.to_string());
             emit(app, registry, label);
             Ok(())
