@@ -154,12 +154,15 @@
     if (mode !== 'ruby') return null;
     const out: { it: AsideItem; font: number; parts: { text: string; at: CssRect }[] }[] = [];
     const rest: AsideItem[] = [];
+    // 配置済のルビも後続段落の障害物へ追加（段落間のルビの重複を回避）
+    const taken = [...obstacles];
     for (const it of items) {
-      const layout = it.lines?.length ? placeRuby(it.lines, obstacles, area, 10 / zoom) : null;
+      const layout = it.lines?.length ? placeRuby(it.lines, taken, area, 10 / zoom) : null;
       if (!layout || !it.lines) {
         rest.push(it);
         continue;
       }
+      taken.push(...layout.slots);
       const texts = splitByWeights(
         it.text,
         it.lines.map((l) => l.width)
@@ -173,13 +176,15 @@
     return { out, rest };
   });
   /** ルビ：原文の行幅を超える訳文は横方向へ縮小（下限 0.5 倍）。 */
-  function fitWidth(node: HTMLElement, width: number) {
-    const apply = (w: number) => {
+  type Fit = { width: number; text: string; font: number };
+  function fitWidth(node: HTMLElement, fit: Fit) {
+    // 訳文・文字サイズの変化でも再計測（引数へ含めて update を発火）
+    const apply = ({ width }: Fit) => {
       node.style.transform = '';
       const natural = node.scrollWidth;
-      if (natural > w && natural > 0) node.style.transform = `scaleX(${Math.max(0.5, w / natural)})`;
+      if (natural > width && natural > 0) node.style.transform = `scaleX(${Math.max(0.5, width / natural)})`;
     };
-    apply(width);
+    apply(fit);
     return { update: apply };
   }
 
@@ -280,7 +285,7 @@
                font-size: {r.font}px; font-family: {fontFamily}; font-weight: {weight ?? 'normal'}; opacity: {opacity};
                --ink: {r.it.color ?? '#f4f4f5'}; --halo: {r.it.background ?? 'rgba(24, 24, 28, 0.9)'};"
       >
-        <span use:fitWidth={p.at.width}>{p.text}</span>
+        <span use:fitWidth={{ width: p.at.width, text: p.text, font: r.font }}>{p.text}</span>
       </div>
     {/each}
   {/each}
@@ -353,6 +358,9 @@
     text-shadow:
       0 0 2px var(--halo),
       0 0 2px var(--halo);
+  }
+  .ruby.selectable {
+    pointer-events: auto;
   }
   .ruby span {
     display: inline-block;

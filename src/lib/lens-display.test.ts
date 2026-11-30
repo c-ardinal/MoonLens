@@ -188,4 +188,18 @@ describe('ruby', () => {
     expect(out.slots[0].top + out.slots[0].height).toBeLessThanOrEqual(100);
     expect(overlaps(out.slots[0], next)).toBe(false);
   });
+
+  it('keeps ruby of adjacent paragraphs apart when earlier slots are obstacles', async () => {
+    const { placeRuby } = await import('./lens-display');
+    const box = { width: 400, height: 112 };
+    const a = r(10, 50, 200, 20);
+    const b = r(10, 90, 200, 20);
+    const first = placeRuby([a], [a, b], box)!;
+    expect(first.slots).toHaveLength(1);
+    // 未確保では重複（下側の余白のみ、上側は先行段落のルビ）
+    const naive = placeRuby([b], [a, b], box)!;
+    expect(overlaps(naive.slots[0], first.slots[0])).toBe(true);
+    // 確保済のルビを障害物へ追加：重複せず、余白不足として吹出しへ退避
+    expect(placeRuby([b], [a, b, ...first.slots], box)).toBeNull();
+  });
 });
