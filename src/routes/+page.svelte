@@ -199,7 +199,7 @@
   });
 
   function onRegion(r: HomeRegion) {
-    if (r === 'go') activate(selected);
+    if (r === 'go' || r === 'title') activate(selected);
     else if (r === 'engines') goto('/settings/#section-models');
     else goto('/history/');
   }
