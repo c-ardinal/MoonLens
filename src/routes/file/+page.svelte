@@ -26,6 +26,7 @@
   import { fileDrop, takeDropped } from '$lib/file-drop.svelte';
   import { openPdf, type PdfDocument, type RenderedPage } from '$lib/pdf-document';
   import { contextTail, isComplete } from '$lib/pdf-lines';
+  import { normalTurn, rotateImage } from '$lib/image-rotate';
 
   /** 表示中の画面。ファイルの種別で確定（画像：画像翻訳、動画・音声：字幕生成）。 */
   let view = $state<FileView>('idle');
@@ -49,10 +50,17 @@
   const sheet = $derived(sheets[sheetAt] ?? null);
   /** 開いた PDF 文書（ファイルの選択・ドロップで入替）。 */
   let docs = new Map<string, PdfDocument>();
-  /** PDF のページの翻訳結果（キー：パス・ページ・訳文言語）。再表示時の再翻訳を回避。 */
+  /** PDF のページの翻訳結果（キー：パス・ページ・回転・訳文言語）。再表示時の再翻訳を回避。 */
   // eslint-disable-next-line svelte/prefer-svelte-reactivity -- 再描画の対象外（内部管理用）
   let pageResults = new Map<string, CaptureFlowResult>();
-  const pageKey = (path: string, page: number, target: string) => `${target}|${page}|${path}`;
+  const pageKey = (path: string, page: number, turn: number, target: string) => `${target}|${turn}|${page}|${path}`;
+  /** 項目単位の回転（時計回り、キー：`sheetKey`）。PDF の未指定のページは文字方向から自動判定。 */
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- 再描画の対象外（内部管理用）
+  let turns = new Map<string, number>();
+  const sheetKey = (path: string, page: number | null) => `${page ?? 0}|${path}`;
+  /** ペースト画像（回転時の再表示用）。 */
+  let pasted: { bytes: Uint8Array; name: string } | null = null;
+  const PASTED = 'pasted';
   /** 画面の初期化（ジョブの状態の取得）の完了。ドロップの処理は完了後。 */
   let ready = $state(false);
   let opened = 0;
@@ -71,6 +79,8 @@
 
   /** PDF のページを表示（描画・テキスト層の取得、翻訳は表示側）。 */
   function showPdfPage(doc: PdfDocument, path: string, page: number, rendered: RenderedPage) {
+    const turn = rendered.turn;
+    const earlierTurn = turns.get(sheetKey(path, page - 1)) ?? 0;
     const name = doc.pages > 1 ? t('file:pdf_page_name', { name: baseName(path), page }) : baseName(path);
     image = {
       id: ++opened,
@@ -82,15 +92,15 @@
           bytes,
           {
             lines: rendered.lines,
-            earlier: contextTail(pageResults.get(pageKey(path, page - 1, target))?.blocks ?? [])
+            earlier: contextTail(pageResults.get(pageKey(path, page - 1, earlierTurn, target))?.blocks ?? [])
           },
           run,
           target
         ),
-      cached: (target) => pageResults.get(pageKey(path, page, target)) ?? null,
+      cached: (target) => pageResults.get(pageKey(path, page, turn, target)) ?? null,
       // 未翻訳のブロックが残る結果（途中の失敗）は保持せず、再表示時に再翻訳
       ondone: (result, target) => {
-        if (isComplete(result)) pageResults.set(pageKey(path, page, target), result);
+        if (isComplete(result)) pageResults.set(pageKey(path, page, turn, target), result);
       }
     };
     view = 'image';
@@ -98,6 +108,8 @@
 
   /** 表示要求の世代：後発の要求（移動・ファイルの選択・ペースト）より前の要求の結果を破棄。 */
   let shows = 0;
+  /** 表示中の要求の項目（連続の移動操作は要求中の項目から移動）。 */
+  let pendingAt: number | null = null;
 
   /**
    * 一覧の項目を表示。失敗時は表示中の画面を維持し、理由を通知。
@@ -107,15 +119,18 @@
     const item = sheets[index];
     if (!item) return false;
     const seq = ++shows;
+    pendingAt = index;
     error = null;
     try {
       const doc = item.page == null ? null : docs.get(item.path);
+      const key = sheetKey(item.path, item.page);
       if (doc && item.page != null) {
-        const rendered = await doc.page(item.page);
+        const rendered = await doc.page(item.page, turns.get(key));
         if (seq !== shows) return null;
+        turns.set(key, rendered.turn);
         showPdfPage(doc, item.path, item.page, rendered);
       } else {
-        const bytes = new Uint8Array(await readImageFile(item.path));
+        const bytes = await rotateImage(new Uint8Array(await readImageFile(item.path)), turns.get(key) ?? 0);
         if (seq !== shows) return null;
         if (!showImage(bytes, baseName(item.path))) return false;
       }
@@ -125,13 +140,15 @@
       if (seq !== shows) return null;
       error = item.page == null ? parseError(e) : pdfError(e);
       return false;
+    } finally {
+      if (seq === shows) pendingAt = null;
     }
   }
 
   /**
    * 前後の項目へ移動。読込不可の項目は理由を通知し、次の項目を表示（残りの項目への到達を維持）。
    */
-  async function stepSheet(dir: 1 | -1, from = sheetAt) {
+  async function stepSheet(dir: 1 | -1, from = pendingAt ?? sheetAt) {
     let skipped: UiError | null = null;
     for (let i = from + dir; i >= 0 && i < sheets.length; i += dir) {
       const shown = await showSheetAt(i);
@@ -142,6 +159,28 @@
       }
       skipped ??= error;
     }
+  }
+
+  /** 表示中の項目（ペースト画像を含む）を時計回りに 90 度回転し、再表示・再翻訳。 */
+  async function rotate() {
+    if (pasted) {
+      const turn = normalTurn((turns.get(PASTED) ?? 0) + 90);
+      turns.set(PASTED, turn);
+      const seq = ++shows;
+      const { bytes, name } = pasted;
+      try {
+        const turned = await rotateImage(bytes, turn);
+        if (seq === shows) showImage(turned, name);
+      } catch (e) {
+        if (seq === shows) error = parseError(e);
+      }
+      return;
+    }
+    const item = sheets[sheetAt];
+    if (!item) return;
+    const key = sheetKey(item.path, item.page);
+    turns.set(key, normalTurn((turns.get(key) ?? 0) + 90));
+    await showSheetAt(sheetAt);
   }
 
   /** 番号（1 始まり）の項目へ移動。範囲外は端の項目。 */
@@ -164,6 +203,8 @@
     for (const doc of docs.values()) doc.close().catch(() => {});
     docs = new Map();
     pageResults = new Map();
+    turns = new Map();
+    pasted = null;
   }
 
   /**
@@ -293,7 +334,9 @@
     shows++;
     sheets = [];
     closeDocs();
-    showImage(new Uint8Array(await file.arrayBuffer()), file.name || t('image:pasted_image'));
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const name = file.name || t('image:pasted_image');
+    if (showImage(bytes, name)) pasted = { bytes, name };
   }
 
   onMount(async () => {
@@ -345,7 +388,14 @@
 </script>
 
 {#if view === 'image' && image}
-  <ImageTranslate {image} notice={error} {dragging} onpick={pick}>
+  <ImageTranslate
+    {image}
+    notice={error}
+    {dragging}
+    onpick={pick}
+    onrotate={rotate}
+    onstep={sheets.length > 1 ? (dir) => stepSheet(dir) : undefined}
+  >
     {#snippet extra()}
       {#if sheets.length > 1}
         <!-- 複数の画像・ページ：前後の項目へ切替、番号の入力で移動 -->

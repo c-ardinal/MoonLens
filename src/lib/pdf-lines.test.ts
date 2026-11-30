@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildLines, contextTail, isComplete, renderScale, usableLines, type TextPiece } from './pdf-lines';
+import { buildLines, contextTail, isComplete, renderScale, uprightTurn, usableLines, type TextPiece } from './pdf-lines';
 
 const piece = (text: string, x: number, y: number, width: number, extra: Partial<TextPiece> = {}): TextPiece => ({
   text,
@@ -124,5 +124,27 @@ describe('isComplete', () => {
     expect(isComplete({ blocks: [] })).toBe(true);
     expect(isComplete({ blocks: [{ translation: 'A' }, { translation: null }] })).toBe(false);
     expect(isComplete({ blocks: [{}] })).toBe(false);
+  });
+});
+
+describe('uprightTurn', () => {
+  const long = 'RA1/AN1/CPS1/C12IN1-';
+  it('turns a page whose text mostly reads bottom to top a quarter clockwise', () => {
+    const r = uprightTurn([
+      piece('PIC16F/LF1826/27', 0, 0, 100),
+      piece(long, 0, 0, 100, { angle: -Math.PI / 2 }),
+      piece(long, 0, 0, 100, { angle: -Math.PI / 2 })
+    ]);
+    expect(r).toBe(90);
+  });
+  it('turns top to bottom text three quarters and upside-down text half', () => {
+    expect(uprightTurn([piece(long, 0, 0, 100, { angle: Math.PI / 2 })])).toBe(270);
+    expect(uprightTurn([piece(long, 0, 0, 100, { angle: Math.PI })])).toBe(180);
+  });
+  it('keeps pages that are mostly level, sparse, slanted or vertical-font', () => {
+    expect(uprightTurn([piece(long, 0, 0, 100), piece(long, 0, 0, 100, { angle: -Math.PI / 2 })])).toBe(0);
+    expect(uprightTurn([piece('Fig. 1', 0, 0, 100, { angle: -Math.PI / 2 })])).toBe(0);
+    expect(uprightTurn([piece(long, 0, 0, 100, { angle: -Math.PI / 4 })])).toBe(0);
+    expect(uprightTurn([piece('縦書きの本文の文字列が二十字以上ある段落の例', 0, 0, 100, { angle: -Math.PI / 2, vertical: true })])).toBe(0);
   });
 });
