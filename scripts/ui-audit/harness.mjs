@@ -314,7 +314,7 @@ export async function walkWindows(browser, url, { only = null, lang = 'ja' } = {
       });
       await pg.evaluate(() => window.__emit('moonlens://speech', { kind: 'skipped', reason: 'no_voice', lang: 'ko' })); await wait(pg, 100); await visit(pg, `lens-${w}-speak`);
       // 縦メニューは収納項目が有る幅のみ表示
-      if (await pg.locator('.wtb-more:not(.off)').count()) { await reach(`lens-${w}-menu`, async () => { await pg.click('.wtb-more:not(.off)', { timeout: 2000 }); await pg.locator('.wtb-menu').waitFor({ timeout: 2000 }); }); await visit(pg, `lens-${w}-menu`); }
+      if (await pg.locator('.wtb-more:not(.off)').count()) { await reach(`lens-${w}-menu`, async () => { if (!(await pg.locator('.wtb-menu').count())) await pg.click('.wtb-more:not(.off)', { timeout: 2000 }); await pg.locator('.wtb-menu').waitFor({ timeout: 2000 }); }); await visit(pg, `lens-${w}-menu`); }
       // 吸着メニュー：吸着なし（候補一覧）・吸着中（配置・解除）。縦メニューへ収納中の幅は縦メニュー経由
       const attachMenu = async (state) => {
         await reach(state, async () => {
@@ -360,7 +360,7 @@ export async function walkWindows(browser, url, { only = null, lang = 'ja' } = {
       await emit({ kind: 'candidate', phrase: 'Thank you.' }); await m('candidate');
       // タイトルバーの縦メニュー（収納項目が有る幅のみ）
       if (await pg.locator('.wtb-more:not(.off)').count()) {
-        await reach(`subtitle-${w}-menu`, async () => { await pg.click('.wtb-more:not(.off)', { timeout: 2000 }); await pg.locator('.wtb-menu').waitFor({ timeout: 2000 }); });
+        await reach(`subtitle-${w}-menu`, async () => { if (!(await pg.locator('.wtb-menu').count())) await pg.click('.wtb-more:not(.off)', { timeout: 2000 }); await pg.locator('.wtb-menu').waitFor({ timeout: 2000 }); });
         await m('menu');
         await pg.click('.wtb-more:not(.off)', { timeout: 2000 });
       }

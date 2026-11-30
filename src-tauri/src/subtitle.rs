@@ -591,6 +591,10 @@ impl SubtitleService {
             .min_inner_size(260.0, 96.0)
             .decorations(false)
             .transparent(true)
+            // As the lens: the frame is drawn by the page, and the
+            // system's own border and shadow (Windows 11) would stay
+            // when the title bar and frame auto-hide.
+            .shadow(false)
             .always_on_top(true)
             .skip_taskbar(true)
             .resizable(true)

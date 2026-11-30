@@ -20,10 +20,10 @@
 
   /**
    * ウィンドウ翻訳のタイトルバー（共通部品 WindowTitleBar の項目定義）。
-   * 操作ボタン（常時表示）：ウィンドウ追加 | 再取得・コピー・内容説明 | 翻訳先 | 操作透過・吸着 | 縦メニュー |
+   * 操作ボタン（常時表示）：ウィンドウ追加 | 再取得・コピー・内容説明 | 翻訳先 | 原文 | 操作透過・吸着 | 縦メニュー |
    * 位置固定・最大化・閉じる（幅不足時は保持順位の低い順に縦メニューへ収納）。
-   * 設定項目は最初から縦メニュー内へ名称付きで配置（ON/OFF は右端のスイッチ）。順：連続翻訳・読取方式 |
-   * 表示形式・テキスト表示・原文・読上 | 自動非表示。
+   * 設定項目は最初から縦メニュー内へ名称付きで配置（ON/OFF は右端のスイッチ、選択式は選択欄）。順：連続翻訳・
+   * 読取方式 | 表示形式・テキスト表示・読上 | 自動非表示。
    */
   let {
     continuous,
@@ -132,6 +132,10 @@
   } = $props();
 
   const displayOptions = $derived(DISPLAY_MODES.map((m) => ({ value: m.value, label: t(m.label) })));
+  const readModeOptions = $derived([
+    { value: 'ui', label: t('lens-actions:read_mode_option_ui') },
+    { value: 'subtitle', label: t('lens-actions:read_mode_option_subtitle') }
+  ]);
 
   const items = $derived<BarItem[]>([
     addItem(t('lens-actions:add_window_same_size_placed_alongside'), onadd),
@@ -215,18 +219,17 @@
       run: oncontinuous
     },
     {
-      kind: 'button',
+      kind: 'select',
       key: 'readmode',
       side: 1,
       group: 2,
       menu: true,
       icon: readMode === 'ui' ? AppWindow : Captions,
-      label: readMode === 'ui' ? t('lens-actions:read_mode_ui') : t('lens-actions:read_mode_subtitles'),
-      title:
-        readMode === 'ui'
-          ? t('lens-actions:read_mode_ui_translates_each_read_on')
-          : t('lens-actions:read_mode_subtitles_translates_once_the_text'),
-      run: () => onreadmode?.(readMode === 'ui' ? 'subtitle' : 'ui')
+      label: t('lens-actions:read_mode'),
+      value: readMode,
+      options: readModeOptions,
+      widthEm: textEm(readModeOptions.find((o) => o.value === readMode)?.label ?? ''),
+      onchange: (v) => onreadmode?.(v as LensReadMode)
     },
     languageItem('language', t('common:target_language'), targetLanguage, onlanguage, { side: 1, group: 2, keep: 6 }),
     {
@@ -255,7 +258,7 @@
       toggle: true,
       run: ontext
     },
-    originalItem(showOriginal, onoriginal, { side: 1, group: 3, menu: true }, !hasText),
+    originalItem(showOriginal, onoriginal, { side: 1, group: 3, keep: 8 }, !hasText),
     speakItem(
       speak,
       speak ? t('speech:read_aloud_on_window') : t('speech:read_aloud_off_window'),
