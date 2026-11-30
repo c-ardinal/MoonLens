@@ -1399,9 +1399,10 @@ pub fn grab(
             h: wanted.h,
         };
         let windows = shield(app, registry, Some((id, covered)));
-        lens_shield::excluded(&windows, hidden_from_captures(app), || {
+        let result = lens_shield::excluded(&windows, hidden_from_captures(app), || {
             capture::capture_global_rect_clipped(wanted)
-        })
+        });
+        (result, windows)
     } else {
         // No content protection: hide the window for the moment of the
         // grab, with a brief pause so the compositor unmaps it first.
@@ -1409,11 +1410,13 @@ pub fn grab(
         std::thread::sleep(std::time::Duration::from_millis(60));
         let result = capture::capture_global_rect_clipped(wanted);
         win.show().ok();
-        result
+        (result, handle(&win).into_iter().collect())
     };
+    // The windows left out of the picture: what lies under them is read.
+    let (captured, left_out) = captured;
     let (image, covered) = captured?;
     let known = match app_text {
-        true => known_text(app, &image, covered),
+        true => known_text(app, &image, covered, &left_out),
         false => Vec::new(),
     };
     Ok(Grab {
@@ -1430,12 +1433,13 @@ fn known_text(
     app: &AppHandle,
     image: &DynamicImage,
     covered: crate::capture::rect::GlobalRect,
+    left_out: &[lens_shield::Handle],
 ) -> Vec<crate::providers::OcrLine> {
     let Some(source) = app.try_state::<crate::screen_text::Handle>() else {
         return Vec::new();
     };
     let started = std::time::Instant::now();
-    let lines = source.0.read(covered);
+    let lines = source.0.read(covered, left_out);
     if lines.is_empty() {
         return Vec::new();
     }

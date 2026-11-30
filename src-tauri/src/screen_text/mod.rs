@@ -47,8 +47,10 @@ pub enum LineKind {
 pub trait ScreenText: Send + Sync {
     /// The text `area` shows, topmost application first. Empty when no
     /// application there reports any. Windows of MoonLens itself are
-    /// not read.
-    fn read(&self, area: GlobalRect) -> Vec<ScreenLine>;
+    /// not read, and cover what lies under them unless they are in
+    /// `see_through` (native handles of the windows the capture leaves
+    /// out).
+    fn read(&self, area: GlobalRect, see_through: &[isize]) -> Vec<ScreenLine>;
 }
 
 /// The source of the platform, managed as Tauri state.
@@ -72,7 +74,7 @@ impl Handle {
 pub struct Nothing;
 
 impl ScreenText for Nothing {
-    fn read(&self, _area: GlobalRect) -> Vec<ScreenLine> {
+    fn read(&self, _area: GlobalRect, _see_through: &[isize]) -> Vec<ScreenLine> {
         Vec::new()
     }
 }

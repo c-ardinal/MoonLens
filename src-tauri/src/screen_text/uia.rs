@@ -1,7 +1,8 @@
 //! [`ScreenText`] of Windows: UI Automation.
 //!
 //! The top-level windows over the area are taken in z-order (topmost
-//! first), MoonLens's own skipped. Of each, one cached snapshot of the
+//! first); MoonLens's own are not read but cover what lies under them,
+//! unless the capture leaves them out. Of each, one cached snapshot of the
 //! control view is fetched in one call ([`IUIAutomationElement::BuildUpdatedCache`]);
 //! an element with the text pattern gives the lines it shows
 //! (`GetVisibleRanges`, one range per line), a label without one its
@@ -56,9 +57,9 @@ const MAX_LINE_CHARS: i32 = 2000;
 pub struct Automation;
 
 impl ScreenText for Automation {
-    fn read(&self, area: GlobalRect) -> Vec<ScreenLine> {
+    fn read(&self, area: GlobalRect, see_through: &[isize]) -> Vec<ScreenLine> {
         let deadline = Instant::now() + BUDGET;
-        let read = with_client(|client| read_area(client, area, deadline));
+        let read = with_client(|client| read_area(client, area, see_through, deadline));
         match read {
             Some(Ok(lines)) => lines,
             Some(Err(e)) => {
@@ -157,13 +158,23 @@ impl Rect {
     }
 }
 
-/// Visible top-level windows of other processes over `area`, topmost
-/// first, with their frames as drawn.
-fn windows_over(area: Rect) -> Vec<(HWND, Rect)> {
-    struct Walk {
+/// A window over the area.
+struct Over {
+    hwnd: HWND,
+    frame: Rect,
+    /// A window of MoonLens itself: in the picture (unless it is one of
+    /// the windows the capture leaves out), never read.
+    own: bool,
+}
+
+/// Visible top-level windows over `area`, topmost first, with their
+/// frames as drawn. `see_through`: windows the capture leaves out.
+fn windows_over(area: Rect, see_through: &[isize]) -> Vec<Over> {
+    struct Walk<'a> {
         own: u32,
         area: Rect,
-        found: Vec<(HWND, Rect)>,
+        see_through: &'a [isize],
+        found: Vec<Over>,
     }
     unsafe extern "system" fn each(hwnd: HWND, data: LPARAM) -> BOOL {
         // SAFETY: `data` is the `Walk` passed to `EnumWindows` below,
@@ -174,11 +185,11 @@ fn windows_over(area: Rect) -> Vec<(HWND, Rect)> {
             if !IsWindowVisible(hwnd).as_bool() || IsIconic(hwnd).as_bool() {
                 return true.into();
             }
-            let mut pid = 0u32;
-            GetWindowThreadProcessId(hwnd, Some(&mut pid));
-            if pid == walk.own {
+            if walk.see_through.contains(&(hwnd.0 as isize)) {
                 return true.into();
             }
+            let mut pid = 0u32;
+            GetWindowThreadProcessId(hwnd, Some(&mut pid));
             // Click-through overlays (layered and transparent) show what
             // lies under them.
             let ex = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
@@ -210,7 +221,11 @@ fn windows_over(area: Rect) -> Vec<(HWND, Rect)> {
             }
             let r = Rect::of(r);
             if !r.empty() && r.intersects(&walk.area) {
-                walk.found.push((hwnd, r));
+                walk.found.push(Over {
+                    hwnd,
+                    frame: r,
+                    own: pid == walk.own,
+                });
             }
         }
         true.into()
@@ -218,6 +233,7 @@ fn windows_over(area: Rect) -> Vec<(HWND, Rect)> {
     let mut walk = Walk {
         own: std::process::id(),
         area,
+        see_through,
         found: Vec::new(),
     };
     // SAFETY: the callback only dereferences `walk`, which outlives the
@@ -231,6 +247,7 @@ fn windows_over(area: Rect) -> Vec<(HWND, Rect)> {
 fn read_area(
     client: &IUIAutomation,
     area: GlobalRect,
+    see_through: &[isize],
     deadline: Instant,
 ) -> windows::core::Result<Vec<ScreenLine>> {
     let area = Rect::of_area(area);
@@ -238,9 +255,17 @@ fn read_area(
     let mut out: Vec<ScreenLine> = Vec::new();
     // Frames of the windows above the one being read.
     let mut above: Vec<Rect> = Vec::new();
-    for (hwnd, frame) in windows_over(area) {
+    for Over { hwnd, frame, own } in windows_over(area, see_through) {
         if Instant::now() >= deadline {
             break;
+        }
+        if own {
+            // Covers what lies under it; OCR reads it.
+            if frame.contains(&area) {
+                break;
+            }
+            above.push(frame);
+            continue;
         }
         // SAFETY: COM calls on a live client; a stale handle fails.
         let root = unsafe {
