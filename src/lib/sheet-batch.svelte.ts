@@ -170,7 +170,9 @@ export class SheetBatch<R> {
         try {
           const r = await this.#deps.translate(req.index, req.target, req.run, req.bytes);
           if (generation !== this.#generation) return;
-          this.#failures.delete(req.index);
+          // 未翻訳のブロックが残る結果（途中の失敗）は失敗扱い（表示は部分結果、再開時に再試行）
+          if (this.#deps.done(req.index, req.target)) this.#failures.delete(req.index);
+          else this.#failures.add(req.index);
           req.waiters.forEach((w) => w.ok(r));
         } catch (e) {
           if (generation !== this.#generation) return;

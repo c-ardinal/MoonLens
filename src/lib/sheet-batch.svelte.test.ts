@@ -138,5 +138,21 @@ describe('SheetBatch', () => {
     expect(calls.at(-1)).toBe('1:ja:0');
     expect(batch.finished).toBe(2);
   });
-});
 
+  it('counts an incomplete result as failed instead of retrying it forever', async () => {
+    const calls: string[] = [];
+    const batch = new SheetBatch<string>({
+      translate: async (index) => {
+        calls.push(String(index));
+        return 'partial';
+      },
+      done: () => false
+    });
+    batch.reset(2);
+    expect(await batch.request(0, 'ja', 1)).toBe('partial');
+    await settle();
+    expect(calls).toEqual(['0', '1']);
+    expect(batch.failed).toBe(2);
+    expect(batch.running).toBe(false);
+  });
+});

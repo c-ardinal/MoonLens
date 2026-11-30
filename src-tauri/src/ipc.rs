@@ -442,7 +442,7 @@ pub async fn translate_document_page(
     if let Some(doc) = meta.document {
         state.documents.record(
             &state.storage,
-            state.settings.snapshot().storage.keep_history,
+            &state.settings.snapshot().storage,
             &doc,
             &target,
             &result,

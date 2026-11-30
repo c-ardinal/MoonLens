@@ -40,16 +40,17 @@ pub fn paragraphs(result: &CaptureFlowResult) -> Vec<(String, String)> {
 
 impl DocumentRecords {
     /// ページの翻訳結果を文書の履歴へ記録。履歴の無効時・段落なしのページは省略。
+    /// 新しい履歴の作成時は保持期間・件数の上限を適用。
     /// 失敗は記録のみ（翻訳結果の表示は継続）。
     pub fn record(
         &self,
         storage: &Storage,
-        keep_history: bool,
+        settings: &crate::settings::schema::StorageSettings,
         doc: &DocumentRef,
         target: &str,
         result: &CaptureFlowResult,
     ) {
-        if !keep_history {
+        if !settings.keep_history {
             return;
         }
         let lines = paragraphs(result);
@@ -79,6 +80,12 @@ impl DocumentRecords {
                 match started {
                     Ok(id) => {
                         rows.insert(key, id);
+                        // 新しい履歴の作成時：保持期間・件数の上限を適用（他の履歴の記録と同一）
+                        if let Err(e) =
+                            storage.apply_retention(settings.retention_days, settings.max_entries)
+                        {
+                            tracing::warn!("history retention failed: {e}");
+                        }
                         id
                     }
                     Err(e) => {
