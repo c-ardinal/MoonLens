@@ -83,23 +83,34 @@ export function placeBands(
 
 /**
  * 余白欄（領域外の右側の列）への退避：各帯を段落の高さへ揃え、重複時は下へ順送り。
+ * 下端が `maxHeight` を超過する場合は上へ順送り（合計の高さが超過する場合のみ下端を超過）。
  * `items` は段落の上端の昇順を前提としない（内部で整列）。
  */
 export function stackInColumn(
   items: { source: CssRect; size: Size }[],
   left: number,
-  gap = 4
+  gap = 4,
+  maxHeight = Infinity
 ): CssRect[] {
   const order = items.map((_, i) => i).sort((a, b) => items[a].source.top - items[b].source.top);
-  const out: CssRect[] = new Array(items.length);
+  const tops: number[] = new Array(items.length);
   let floor = -Infinity;
   for (const i of order) {
-    const { source, size } = items[i];
-    const top = Math.max(source.top, floor);
-    out[i] = { left, top, ...size };
-    floor = top + size.height + gap;
+    tops[i] = Math.max(items[i].source.top, floor);
+    floor = tops[i] + items[i].size.height + gap;
   }
-  return out;
+  let ceiling = maxHeight;
+  for (const i of [...order].reverse()) {
+    tops[i] = Math.max(0, Math.min(tops[i], ceiling - items[i].size.height));
+    ceiling = tops[i] - gap;
+  }
+  // 上送りで先頭が 0 へ到達した場合：上から順に再配置（重複の解消を優先、下端は超過）
+  floor = -Infinity;
+  for (const i of order) {
+    tops[i] = Math.max(tops[i], floor);
+    floor = tops[i] + items[i].size.height + gap;
+  }
+  return items.map((it, i) => ({ left, top: tops[i], ...it.size }));
 }
 
 /**

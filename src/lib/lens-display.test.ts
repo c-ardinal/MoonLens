@@ -82,6 +82,24 @@ describe('stackInColumn', () => {
     expect(out[1]).toEqual(r(420, 10, 100, 60));
     expect(out[0]).toEqual(r(420, 74, 100, 40));
   });
+
+  it('moves bands up to stay above the bottom of the area', () => {
+    const items = [
+      { source: r(0, 250, 10, 10), size: { width: 100, height: 40 } },
+      { source: r(0, 280, 10, 10), size: { width: 100, height: 40 } }
+    ];
+    const out = stackInColumn(items, 420, 4, 300);
+    expect(out[1].top + out[1].height).toBeLessThanOrEqual(300);
+    expect(out[0].top + out[0].height + 4).toBeLessThanOrEqual(out[1].top);
+  });
+
+  it('runs past the bottom only when the bands do not fit at all', () => {
+    const items = [0, 1, 2].map((i) => ({ source: r(0, i * 10, 10, 10), size: { width: 100, height: 60 } }));
+    const out = stackInColumn(items, 420, 4, 100);
+    expect(out[0].top).toBe(0);
+    expect(out[1].top).toBe(64);
+    expect(out[2].top).toBe(128);
+  });
 });
 
 describe('placeBalloon', () => {

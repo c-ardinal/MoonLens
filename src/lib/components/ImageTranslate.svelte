@@ -101,6 +101,8 @@
   }
   /** 直下表示：画像の右側の余白欄（配置不可の段落の退避先）。 */
   const MARGIN_GAP = 8;
+  /** 訳文帯の下端（余白欄の帯が画像の下端を超過する場合、枠内で縦スクロール）。 */
+  let asideBottom = $state(0);
 
   let imgEl = $state<HTMLImageElement | null>(null);
   /** 画像枠の内寸（CSS px）と画像の原寸。表示寸法は枠へ収まる最大の等比。 */
@@ -414,9 +416,12 @@
       class="relative overflow-hidden rounded-ml border bg-surface-muted p-2 {dragging ? 'border-accent' : 'border-border'}"
       aria-label={t('common:image')}
     >
-      <div class="room" use:trackRoom>
+      <div class="room" class:aside={margin > 0} use:trackRoom>
         <!-- 画像と訳文の重畳：原文準拠の表示（ドット絵外観の走査線・書体・拡大補間の対象外） -->
-        <div class="stage" style="width: {shown.w + (margin ? margin + MARGIN_GAP : 0)}px; height: {shown.h}px">
+        <div
+          class="stage"
+          style="width: {shown.w + (margin ? margin + MARGIN_GAP : 0)}px; height: {Math.max(shown.h, margin ? asideBottom : 0)}px"
+        >
         <div
           class="shot"
           style="width: {shown.w}px; height: {shown.h}px"
@@ -445,6 +450,7 @@
               margin={margin ? { left: shown.w + MARGIN_GAP, width: margin } : null}
               zoom={room.zoom}
               selectable
+              onextent={(b) => (asideBottom = b)}
             />
           {:else if crop && !showOriginal && shown.w > 0}
             {#each blocks as b, i (i)}
@@ -556,10 +562,15 @@
   }
   .room {
     display: grid;
-    place-items: center;
+    place-items: safe center;
     width: 100%;
     height: 100%;
     overflow: hidden;
+  }
+  /* 直下表示：余白欄の帯が画像の下端を超過する場合のみ縦スクロール（溝は常時確保、幅の再計算の往復を回避） */
+  .room.aside {
+    overflow: hidden auto;
+    scrollbar-gutter: stable;
   }
   .stage {
     position: relative;

@@ -38,7 +38,8 @@
     opacity = 1,
     selectable = false,
     zoom = 1,
-    onunplaced
+    onunplaced,
+    onextent
   }: {
     mode: 'below' | 'balloon';
     items: AsideItem[];
@@ -58,6 +59,8 @@
     zoom?: number;
     /** 配置不可（退避先なし）の段落数の変化。 */
     onunplaced?: (n: number) => void;
+    /** 描画の下端（CSS px、親要素基準）。余白欄の帯が領域の下端を超過する場合の表示領域の確保用。 */
+    onextent?: (bottom: number) => void;
   } = $props();
 
   /** 訳文帯の実測の高さ（描画後に確定）。 */
@@ -86,7 +89,9 @@
       // 余白欄：欄の幅で再計測した高さを使用
       const column = stackInColumn(
         rest.map((r) => ({ source: r.source, size: { width: margin.width, height: marginHeights[r.key] ?? r.height } })),
-        margin.left
+        margin.left,
+        4,
+        area.height
       );
       rest.forEach((r, i) => (out[r.key] = column[i]));
       unplaced = 0;
@@ -95,6 +100,14 @@
   });
   /** 余白欄の幅での高さ（退避分のみ）。 */
   let marginHeights = $state<Record<string, number>>({});
+
+  let lastExtent = -1;
+  $effect(() => {
+    const bottom = spots ? Math.max(0, ...Object.values(spots.out).map((r) => r.top + r.height)) : 0;
+    if (bottom === lastExtent) return;
+    lastExtent = bottom;
+    onextent?.(bottom);
+  });
 
   let lastUnplaced = -1;
   $effect(() => {
