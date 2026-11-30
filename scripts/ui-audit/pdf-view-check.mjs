@@ -83,12 +83,24 @@ let s = await scroll();
 expect(s.w > s.cw, `拡大時は枠を超過しスクロール可能（${s.w} > ${s.cw}）`);
 // ドラッグ移動：画像の余白（文字外）を左上へ
 await pg.evaluate(() => { const s = document.querySelector('.scroller'); s.scrollLeft = s.scrollWidth / 4; s.scrollTop = s.scrollHeight / 4; });
-s = await scroll();
+const imageAt = () => pg.evaluate(() => { const r = document.querySelector('.zoomer').getBoundingClientRect(); return { x: r.left, y: r.top }; });
+const start = await imageAt();
 const from = { x: box.x + 30, y: box.y + box.height - 40 };
 await pg.mouse.move(from.x, from.y); await pg.mouse.down();
 await pg.mouse.move(from.x + 120, from.y - 80, { steps: 5 }); await pg.mouse.up(); await wait(pg, 100);
-const moved = await scroll();
-expect(moved.x < s.x && moved.y > s.y, `ドラッグで表示位置を移動（${s.x},${s.y} → ${moved.x},${moved.y}）`);
+const end = await imageAt();
+const dx = end.x - start.x, dy = end.y - start.y;
+expect(Math.abs(dx - 120) < 2 && Math.abs(dy + 80) < 2, `ドラッグ量どおりに画像が移動（${dx.toFixed(1)}, ${dy.toFixed(1)}、本文画面の拡縮込み）`);
+// 拡大の中心：枠の中心の点を維持
+const centerPoint = () => pg.evaluate(() => {
+  const s = document.querySelector('.scroller').getBoundingClientRect();
+  const z = document.querySelector('.zoomer').getBoundingClientRect();
+  return { x: (s.left + s.width / 2 - z.left) / z.width, y: (s.top + s.height / 2 - z.top) / z.height };
+});
+const c0 = await centerPoint();
+await pg.getByRole('button', { name: l('image:zoom_in') }).click(); await wait(pg, 200);
+const c1 = await centerPoint();
+expect(Math.abs(c0.x - c1.x) < 0.01 && Math.abs(c0.y - c1.y) < 0.01, `拡大時に枠の中心の点を維持（${c0.x.toFixed(3)},${c0.y.toFixed(3)} → ${c1.x.toFixed(3)},${c1.y.toFixed(3)}）`);
 if (out) await pg.screenshot({ path: `${out}/zoomed.png` });
 await pg.keyboard.press('0'); await wait(pg, 200);
 expect((await zoomText()) === '100%', `0 キーで全体表示（${await zoomText()}）`);

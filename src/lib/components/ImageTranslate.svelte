@@ -140,9 +140,10 @@
     zoom = z;
     await tick();
     if (!scroller || !zoomer) return;
+    // 画面上の距離（本文画面の CSS zoom の適用後）→ スクロール量（適用前）
     const nr = zoomer.getBoundingClientRect();
-    scroller.scrollLeft += nr.left + ox * k - p.x;
-    scroller.scrollTop += nr.top + oy * k - p.y;
+    scroller.scrollLeft += (nr.left + ox * k - p.x) / room.zoom;
+    scroller.scrollTop += (nr.top + oy * k - p.y) / room.zoom;
   }
   /** Ctrl＋ホイール：拡大縮小（受動的でない登録が必要）。 */
   function wheelZoom(node: HTMLElement) {
@@ -168,8 +169,8 @@
   }
   function panMove(e: PointerEvent) {
     if (!panning || panning.id !== e.pointerId || !scroller) return;
-    scroller.scrollLeft -= e.clientX - panning.x;
-    scroller.scrollTop -= e.clientY - panning.y;
+    scroller.scrollLeft -= (e.clientX - panning.x) / room.zoom;
+    scroller.scrollTop -= (e.clientY - panning.y) / room.zoom;
     panning = { ...panning, x: e.clientX, y: e.clientY };
   }
   function panEnd(e: PointerEvent) {
