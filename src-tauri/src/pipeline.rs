@@ -790,6 +790,17 @@ impl Pipeline {
         self.blocks_of(img, lines, visible, true)
     }
 
+    /// [`Self::lay_out`] for lines of [`Self::analyze_capture_known`]
+    /// (OCR lines already cleaned up, known text exact).
+    pub fn lay_out_known(
+        &self,
+        img: &image::DynamicImage,
+        lines: &[OcrLine],
+        visible: Option<Visible>,
+    ) -> CaptureFlowResult {
+        self.blocks_of_with(img, lines, visible, true, false)
+    }
+
     /// [`Self::lay_out`]. `in_view_only`: drop paragraphs with no row
     /// in view (lines of one reading all are).
     /// Blocks of a document page whose text is known without OCR (the

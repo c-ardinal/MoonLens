@@ -395,11 +395,17 @@ impl Tracker {
             waiting => {
                 // With known text the whole capture is read again: the
                 // applications report the lines a scroll brought in.
+                // Lines the scroll took out of the capture stay, so a
+                // paragraph partly out of view still reads whole.
                 let analyzed = match &step {
                     Some(step) if frame.known.is_empty() => {
                         self.read_scrolled(&frame, step, env).await
                     }
-                    _ => self.read_all(&frame, env).await,
+                    Some(_) => {
+                        let away = self.memory.out_of_picture();
+                        self.read_all(&frame, away, env).await
+                    }
+                    None => self.read_all(&frame, Vec::new(), env).await,
                 }
                 .map_err(|e| {
                     self.last_thumb = None;
@@ -710,10 +716,12 @@ impl Tracker {
         }
     }
 
-    /// Read the whole picture.
+    /// Read the whole picture. `away`: lines a scroll took out of the
+    /// picture, laid out with the reading.
     async fn read_all(
         &mut self,
         frame: &Frame,
+        away: Vec<crate::providers::OcrLine>,
         env: &TickEnv<'_>,
     ) -> anyhow::Result<Result<CaptureFlowResult, ProviderError>> {
         let png = capture::png_bytes(&frame.image)?;
@@ -725,7 +733,13 @@ impl Tracker {
         (env.emit)(LiveEvent::Reading { on: false });
         Ok(analyzed.map(|(bundle, lines)| {
             self.memory.remember(&frame.image, &lines, frame.visible);
-            bundle
+            // No lines: a decoded code, or nothing to add the others to.
+            if away.is_empty() || lines.is_empty() {
+                return bundle;
+            }
+            self.memory.keep_out_of_picture(away);
+            env.pipeline
+                .lay_out_known(&frame.image, &self.memory.lines(), frame.visible)
         }))
     }
 
