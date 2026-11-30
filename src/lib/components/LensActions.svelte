@@ -20,10 +20,10 @@
 
   /**
    * ウィンドウ翻訳のタイトルバー（共通部品 WindowTitleBar の項目定義）。
-   * 左側：ウィンドウ追加・字幕領域へ整形 | 再取得・コピー・内容説明。
-   * 右側：連続翻訳・読取方式・翻訳先 | 原文・表示形式・テキスト表示・読上 | 操作透過・自動非表示・吸着 | 縦メニュー |
-   * 位置固定・最大化・閉じる。
-   * 保持順位：自動非表示・連続翻訳・操作透過・吸着を最優先。
+   * 常時表示：再取得 | 翻訳先 | 操作透過 | 縦メニュー | 位置固定・最大化・閉じる（幅不足時は保持順位の低い順に
+   * 縦メニューへ収納）。他は最初から縦メニュー内へ名称付きで配置（ON/OFF は右端のスイッチ）。
+   * 縦メニューの順：ウィンドウ追加 | コピー・内容説明 | 連続翻訳・読取方式 | 表示形式・テキスト表示・原文・読上 |
+   * 自動非表示・吸着。
    */
   let {
     continuous,
@@ -180,7 +180,7 @@
       key: 'copy',
       side: 0,
       group: 1,
-      keep: 3,
+      menu: true,
       icon: ClipboardCopy,
       label: t('common:copy'),
       title: t('lens-actions:copy_ctrl_c'),
@@ -192,7 +192,7 @@
       key: 'explain',
       side: 0,
       group: 1,
-      keep: 1,
+      menu: true,
       icon: Languages,
       label: t('lens-actions:explain'),
       title: t('lens-actions:explain'),
@@ -204,13 +204,14 @@
       key: 'continuous',
       side: 1,
       group: 2,
-      keep: 12,
+      menu: true,
       icon: Radio,
       label: t('common:continuous'),
       title: continuous
         ? t('lens-actions:continuous_on_retranslates_when_the_screen')
         : t('lens-actions:continuous_off_click_to_follow_screen'),
       pressed: continuous,
+      toggle: true,
       run: oncontinuous
     },
     {
@@ -218,7 +219,7 @@
       key: 'readmode',
       side: 1,
       group: 2,
-      keep: 5,
+      menu: true,
       icon: readMode === 'ui' ? AppWindow : Captions,
       label: readMode === 'ui' ? t('lens-actions:read_mode_ui') : t('lens-actions:read_mode_subtitles'),
       title:
@@ -228,13 +229,12 @@
       run: () => onreadmode?.(readMode === 'ui' ? 'subtitle' : 'ui')
     },
     languageItem('language', t('common:target_language'), targetLanguage, onlanguage, { side: 1, group: 2, keep: 6 }),
-    originalItem(showOriginal, onoriginal, { side: 1, group: 3, keep: 8 }, !hasText),
     {
       kind: 'select',
       key: 'display',
       side: 1,
       group: 3,
-      keep: 3.5,
+      menu: true,
       icon: Layers,
       label: t('lens-display:display_mode'),
       value: display,
@@ -247,22 +247,24 @@
       key: 'text',
       side: 1,
       group: 3,
-      keep: 2.5,
+      menu: true,
       icon: TextSelect,
       label: t('lens-actions:show_text'),
       title: t('lens-actions:show_text'),
       pressed: showText,
+      toggle: true,
       run: ontext
     },
+    originalItem(showOriginal, onoriginal, { side: 1, group: 3, menu: true }, !hasText),
     speakItem(
       speak,
       speak ? t('speech:read_aloud_on_window') : t('speech:read_aloud_off_window'),
       () => onspeak?.(),
-      { side: 1, group: 3, keep: 4 }
+      { side: 1, group: 3, menu: true }
     ),
     operateItem(operate, operateKey, onoperate, { side: 1, group: 4, keep: 11 }),
-    autoHideItem(autoHide, autoHideKey, onautohide, { side: 1, group: 4, keep: 13 }),
-    attachItem(attachedTo, attachOpen, onattach, { side: 1, group: 4, keep: 10 }),
+    autoHideItem(autoHide, autoHideKey, onautohide, { side: 1, group: 4, menu: true }),
+    attachItem(attachedTo, attachOpen, onattach, { side: 1, group: 4, menu: true }),
     ...windowItems(maximized, onmaximize, onclose, 4, { pinned, run: onpin })
   ]);
 </script>

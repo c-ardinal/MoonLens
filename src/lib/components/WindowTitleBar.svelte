@@ -4,6 +4,7 @@
   import { ChevronDown, EllipsisVertical } from 'lucide-svelte';
   import { planBar, type BarPlan } from '$lib/title-bar';
   import type { BarButton, BarItem, BarSelect } from '$lib/title-bar-items';
+  import Switch from './Switch.svelte';
 
   /**
    * 翻訳ウィンドウ（ウィンドウ翻訳・音声翻訳）共通のタイトルバー。左寄せ：操作、中央：見出し（lead）、
@@ -91,7 +92,8 @@
         side: it.side,
         group: it.group,
         keep: it.keep ?? Number.POSITIVE_INFINITY,
-        more: it.kind === 'more'
+        more: it.kind === 'more',
+        menu: it.menu
       })),
       rowEl.clientWidth - MID,
       SEP
@@ -234,6 +236,7 @@
           <button
             class="mi"
             data-action={it.key}
+            class:sw-row={it.toggle}
             role={it.pressed === undefined || it.popup ? 'menuitem' : 'menuitemcheckbox'}
             aria-checked={it.popup ? undefined : it.pressed}
             disabled={it.disabled}
@@ -241,6 +244,7 @@
             title={it.title}
           >
             <it.icon class="h-4 w-4 {it.spin ? 'animate-spin' : ''}" /><span class="lb">{it.text ?? it.label}</span>
+            {#if it.toggle}<Switch on={!!it.pressed} />{/if}
           </button>
         {/if}
       {/each}
@@ -430,5 +434,19 @@
   }
   .mi.sel-row .sel {
     margin-left: auto;
+  }
+  /* ON/OFF：状態は右端のスイッチで表示（行の強調表示なし） */
+  .mi.sw-row {
+    gap: 8px;
+  }
+  .mi.sw-row .lb {
+    flex: 1;
+    margin-right: 12px;
+  }
+  .mi.sw-row[aria-checked='true'] {
+    background: transparent;
+  }
+  .mi.sw-row[aria-checked='true']:hover:not(:disabled) {
+    background: rgba(255, 255, 255, 0.12);
   }
 </style>

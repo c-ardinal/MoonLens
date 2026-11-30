@@ -1,0 +1,1 @@
+- Translation window title bars: only frequently used buttons stay on the bar; the rest are listed by name in the ⋮ menu, where on/off items show a switch at the right edge.

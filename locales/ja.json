@@ -410,7 +410,6 @@
   "lens-actions:add_window_same_size_placed_alongside": "ウィンドウ追加（同一サイズで隣へ配置）",
   "lens-actions:attach_follow_another_apps_window": "吸着：他アプリのウィンドウへ追従",
   "lens-actions:attached_name_follows_moves_and_resizes": "吸着中：{name}（移動・サイズ変更へ追従）",
-  "lens-actions:click_through_mode": "透過モード",
   "lens-actions:click_through_mode_clicks_pass_to_what": "透過モード：ウィンドウ上のクリックは背面へ（クリックで操作モードへ）",
   "lens-actions:close_esc": "閉じる (Esc)",
   "lens-actions:continuous_off_click_to_follow_screen": "常時翻訳：OFF（クリックで画面変化へ追従）",

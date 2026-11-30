@@ -39,6 +39,8 @@ interface Placement {
   group: number;
   /** 保持順位（小さい順に縦メニューへ収納）。省略時は常時表示。 */
   keep?: number;
+  /** 常用以外：最初から縦メニュー内へ名称付きで配置。 */
+  menu?: boolean;
 }
 
 /** ボタン。`text` 付きは名称を併記（音源選択など）。 */
@@ -53,6 +55,8 @@ export interface BarButton extends Placement {
   /** 押下で一覧を表示（併記文字の右へ ▼）。 */
   popup?: boolean;
   pressed?: boolean;
+  /** ON/OFF の切替（縦メニュー内では名称の右端へスイッチを表示）。 */
+  toggle?: boolean;
   disabled?: boolean;
   spin?: boolean;
   run: () => void;
@@ -79,12 +83,13 @@ export interface BarMore extends Placement {
 
 export type BarItem = BarButton | BarSelect | BarMore;
 
-/** ウィンドウ追加（左端）。 */
+/** ウィンドウ追加（縦メニューの先頭）。 */
 export const addItem = (title: string, run: () => void): BarButton => ({
   kind: 'button',
   key: 'add',
   side: 0,
   group: 0,
+  menu: true,
   icon: Plus,
   label: title,
   title,
@@ -102,9 +107,10 @@ export const originalItem = (
   key: 'original',
   ...place,
   icon: on ? Eye : EyeOff,
-  label: on ? t('common:show_translation') : t('common:show_source'),
+  label: t('common:show_source'),
   title: t('lens-actions:toggle_source_translation'),
   pressed: on,
+  toggle: true,
   disabled,
   run
 });
@@ -124,6 +130,7 @@ export const speakItem = (
   label: t('speech:read_aloud'),
   title,
   pressed: on,
+  toggle: true,
   disabled,
   run
 });
@@ -134,12 +141,13 @@ export const operateItem = (on: boolean, key: string, run: () => void, place: Om
   key: 'operate',
   ...place,
   icon: on ? MousePointerClick : MousePointerBan,
-  label: on ? t('lens-actions:interact_mode') : t('lens-actions:click_through_mode'),
+  label: t('lens-actions:interact_mode'),
   title:
     (on
       ? t('lens-actions:interact_mode_select_and_copy_translations')
       : t('lens-actions:click_through_mode_clicks_pass_to_what')) + (key ? ` (${key})` : ''),
   pressed: on,
+  toggle: true,
   run
 });
 
@@ -157,6 +165,7 @@ export const autoHideItem = (
   label: t('settings:auto_hide_title_bar'),
   title: t('settings:auto_hide_title_bar') + (key ? ` (${key})` : ''),
   pressed: on,
+  toggle: true,
   run
 });
 
