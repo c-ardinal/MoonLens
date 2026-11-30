@@ -829,6 +829,9 @@ impl FileSubtitleService {
         let mut inner = self.inner.lock();
         if let Some(job) = inner.job.take() {
             job.abort();
+            // The abort lands at the job's next await; recognition
+            // still under way must not move the stopped status.
+            inner.run += 1;
             inner.status.phase = Phase::Cancelled;
             let ended = Finished {
                 name: inner.status.name.clone(),

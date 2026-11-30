@@ -533,13 +533,16 @@ impl Provider for LlamaTranslator {
 
 /// The bundled llama.cpp is built for x86-64-v3 (see
 /// `src-tauri/.cargo/config.toml`); refuse to run it on older CPUs
-/// rather than crash with an illegal instruction.
+/// rather than crash with an illegal instruction. Also guards anything
+/// that only initialises its backends (GPU listing for the setup
+/// wizard): the CPU backend's start-up already runs those instructions.
 pub fn cpu_supported() -> bool {
     #[cfg(target_arch = "x86_64")]
     {
         std::arch::is_x86_feature_detected!("avx2")
             && std::arch::is_x86_feature_detected!("fma")
             && std::arch::is_x86_feature_detected!("f16c")
+            && std::arch::is_x86_feature_detected!("bmi2")
     }
     #[cfg(not(target_arch = "x86_64"))]
     {
@@ -548,15 +551,20 @@ pub fn cpu_supported() -> bool {
 }
 
 /// Load `path` in the background so the first capture does not wait for
-/// it. Errors are logged; a later request retries.
-pub fn preload(path: PathBuf, use_gpu: bool, cfg: &serde_json::Value) {
+/// it. Errors are logged; a later request retries. The handle ends when
+/// the model is loaded and warmed up.
+pub fn preload(
+    path: PathBuf,
+    use_gpu: bool,
+    cfg: &serde_json::Value,
+) -> Option<std::thread::JoinHandle<()>> {
     #[cfg(feature = "local-llm")]
     {
         if !path.is_file() || !cpu_supported() {
-            return;
+            return None;
         }
         let params = GenParams::from_config(cfg, use_gpu);
-        std::thread::spawn(move || {
+        Some(std::thread::spawn(move || {
             if let Err(e) = engine::ensure_loaded(&path, &params) {
                 tracing::warn!("preloading {}: {e}", path.display());
                 return;
@@ -564,10 +572,13 @@ pub fn preload(path: PathBuf, use_gpu: bool, cfg: &serde_json::Value) {
             if let Err(e) = engine::warm_up(&path, &params) {
                 tracing::warn!("warming up {}: {e}", path.display());
             }
-        });
+        }))
     }
     #[cfg(not(feature = "local-llm"))]
-    let _ = (path, use_gpu, cfg);
+    {
+        let _ = (path, use_gpu, cfg);
+        None
+    }
 }
 
 /// Count `path` as used now, so [`unload_idle`] keeps it: for a model

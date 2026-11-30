@@ -214,6 +214,11 @@ pub fn build() -> Result<()> {
             crate::apply_log_level(settings.snapshot().privacy.log_level);
             crate::i18n::apply(&settings.snapshot().appearance.ui_language);
             crate::models_dir::apply(&settings.snapshot().storage.models_dir);
+            // First run: the main window opens on the setup wizard
+            // directly (decided while the splash is up, so home never
+            // shows first).
+            crate::setup::set_pending(crate::ipc::needs_setup(&settings.snapshot()));
+            create_main_window(app)?;
             // Originals a move could not delete while they were loaded.
             std::thread::spawn(|| {
                 if let Some(dir) = crate::providers::ocr_ocrs::default_models_dir() {
@@ -290,7 +295,7 @@ pub fn build() -> Result<()> {
                 storage.clone(),
                 plugins.clone(),
             ));
-            pipeline.preload_local_llm();
+            let llm_loading = pipeline.preload_local_llm();
             // Forward LLM streaming chunks to the webviews (file
             // translation renders tokens in real time).
             {
@@ -305,7 +310,17 @@ pub fn build() -> Result<()> {
             }
             {
                 let pipeline = pipeline.clone();
-                tauri::async_runtime::spawn(async move { pipeline.warm_up().await });
+                tauri::async_runtime::spawn(async move {
+                    pipeline.warm_up().await;
+                    // The first window translation should not wait for
+                    // the recogniser. After the translation model, so
+                    // that its loading does not skew the measurement of
+                    // the OCR backends.
+                    if let Some(loading) = llm_loading {
+                        let _ = tauri::async_runtime::spawn_blocking(move || loading.join()).await;
+                    }
+                    pipeline.preload_ocr();
+                });
             }
             let subtitle = Arc::new(SubtitleService::new(
                 settings.clone(),
@@ -638,6 +653,22 @@ fn build_tray(app: &AppHandle) -> Result<()> {
     Ok(())
 }
 
+/// The main window, from its entry in `tauri.conf.json` (`create: false`)
+/// with the start page decided by [`crate::setup::start_path`].
+fn create_main_window(app: &tauri::App) -> Result<()> {
+    let mut config = app
+        .config()
+        .app
+        .windows
+        .iter()
+        .find(|w| w.label == "main")
+        .cloned()
+        .ok_or_else(|| anyhow::anyhow!("main window missing from tauri.conf.json"))?;
+    config.url = tauri::WebviewUrl::App(crate::setup::start_path().into());
+    tauri::WebviewWindowBuilder::from_config(app, &config)?.build()?;
+    Ok(())
+}
+
 pub(crate) fn show_main_window(app: &AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.unminimize();
@@ -650,7 +681,10 @@ pub(crate) fn show_main_window(app: &AppHandle) {
 /// `/settings/#section-models`). The layout navigates client-side, so the
 /// settings screen can still keep unsaved edits.
 pub(crate) fn route_main(app: &AppHandle, path: &str) {
-    let _ = app.emit_to("main", "moonlens://navigate", path);
+    // Until the setup wizard is finished it is the only screen.
+    if !crate::setup::pending() {
+        let _ = app.emit_to("main", "moonlens://navigate", path);
+    }
     show_main_window(app);
 }
 

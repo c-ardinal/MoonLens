@@ -618,6 +618,8 @@ export interface SystemProfile {
   gpus: GpuDevice[];
   disk_free: number | null;
   use_gpu: boolean;
+  /** 内蔵の翻訳エンジンの動作可否（x86 では AVX2 等の命令が必須）。 */
+  cpu_supported: boolean;
 }
 
 export interface ModelPick {

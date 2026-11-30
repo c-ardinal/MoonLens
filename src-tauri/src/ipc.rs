@@ -1906,15 +1906,21 @@ pub async fn get_onboarding_status(state: State<'_, AppState>) -> Result<Onboard
             perms.accessibility,
             crate::macos_permissions::PermissionStatus::Denied
         ));
-    // Users who already prepared the translation and OCR models (before
-    // the wizard existed) are not sent through it.
-    let needs_setup = !snapshot.onboarding.setup_completed && !core_models_ready(&snapshot);
+    // Decided at start-up (see `setup::pending`).
+    let needs_setup = crate::setup::pending();
     Ok(OnboardingStatus {
         platform: platform_label(platform),
         needs_macos_permissions_review,
         needs_setup,
         macos_permissions: perms,
     })
+}
+
+/// First run: no setup finished and no translation / OCR model on disk.
+/// Users who already prepared the models (before the wizard existed) are
+/// not sent through it.
+pub(crate) fn needs_setup(settings: &Settings) -> bool {
+    !settings.onboarding.setup_completed && !core_models_ready(settings)
 }
 
 /// Translation model and PP-OCR on disk: MoonLens can translate.
@@ -1966,7 +1972,9 @@ pub async fn get_system_profile(state: State<'_, AppState>) -> Result<SystemRepo
 pub async fn complete_setup(state: State<'_, AppState>) -> Result<(), String> {
     let mut s = (*state.settings.snapshot()).clone();
     s.onboarding.setup_completed = true;
-    state.settings.save(s).map_err(|e| e.to_string())
+    state.settings.save(s).map_err(|e| e.to_string())?;
+    crate::setup::set_pending(false);
+    Ok(())
 }
 
 /// Re-query the live permission snapshot. The onboarding UI calls this
