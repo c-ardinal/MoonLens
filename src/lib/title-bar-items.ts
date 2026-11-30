@@ -39,7 +39,7 @@ interface Placement {
   group: number;
   /** 保持順位（小さい順に縦メニューへ収納）。省略時は常時表示。 */
   keep?: number;
-  /** 常用以外：最初から縦メニュー内へ名称付きで配置。 */
+  /** 設定項目（ON/OFF・選択）：最初から縦メニュー内へ名称付きで配置。 */
   menu?: boolean;
 }
 
@@ -83,13 +83,12 @@ export interface BarMore extends Placement {
 
 export type BarItem = BarButton | BarSelect | BarMore;
 
-/** ウィンドウ追加（縦メニューの先頭）。 */
+/** ウィンドウ追加（左端）。 */
 export const addItem = (title: string, run: () => void): BarButton => ({
   kind: 'button',
   key: 'add',
   side: 0,
   group: 0,
-  menu: true,
   icon: Plus,
   label: title,
   title,

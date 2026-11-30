@@ -327,9 +327,9 @@
 
   /**
    * タイトルバー（共通部品 WindowTitleBar の項目定義）。
-   * 常時表示：音源 | 翻訳先 | 操作透過 | 縦メニュー | 位置固定・最大化・閉じる（幅不足時は保持順位の低い順に
-   * 縦メニューへ収納）。他は最初から縦メニュー内へ名称付きで配置（ON/OFF は右端のスイッチ）。
-   * 縦メニューの順：ウィンドウ追加 | コピー・消去 | 原文・読上 | 自動非表示・吸着。
+   * 操作ボタン（常時表示）：ウィンドウ追加 | コピー・消去 | 音源・翻訳先 | 操作透過・吸着 | 縦メニュー |
+   * 位置固定・最大化・閉じる（幅不足時は保持順位の低い順に縦メニューへ収納）。
+   * 設定項目は最初から縦メニュー内へ名称付きで配置（ON/OFF は右端のスイッチ）。順：原文・読上 | 自動非表示。
    */
   const items = $derived<BarItem[]>([
     addItem(t('subtitle:add_audio_translation_window'), addWindow),
@@ -338,7 +338,7 @@
       key: 'copy',
       side: 0,
       group: 1,
-      menu: true,
+      keep: 3,
       icon: ClipboardCopy,
       label: t('common:copy'),
       title: t('subtitle:copy_subtitles'),
@@ -350,7 +350,7 @@
       key: 'clear',
       side: 0,
       group: 1,
-      menu: true,
+      keep: 9,
       icon: Eraser,
       label: t('subtitle:clear_subtitles'),
       title: t('subtitle:clear_subtitles_history_is_kept'),
@@ -411,7 +411,7 @@
       attached.target ? targetName(attached.target) : '',
       attachOpen,
       toggleAttach,
-      { side: 1, group: 4, menu: true }
+      { side: 1, group: 4, keep: 10 }
     ),
     ...windowItems(maximized, toggleMaximize, close, 4, { pinned, run: togglePin })
   ]);
