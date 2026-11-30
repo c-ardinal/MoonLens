@@ -196,6 +196,13 @@ pub fn toggle(settings: &SettingsStore) -> anyhow::Result<bool> {
     Ok(on)
 }
 
+/// Title bar button of a translation window: the same switch as the
+/// shortcut and the tray. Returns the new mode.
+#[tauri::command]
+pub fn toggle_auto_hide_title_bar(app: AppHandle) -> Result<bool, String> {
+    toggle(&app.state::<crate::app::AppState>().settings).map_err(|e| format!("{e:#}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

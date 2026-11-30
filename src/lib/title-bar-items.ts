@@ -1,6 +1,7 @@
 /**
  * 翻訳ウィンドウ（ウィンドウ翻訳・音声翻訳）共通のタイトルバー項目。描画：`WindowTitleBar.svelte`、
- * 配置の決定：`title-bar.ts`。両ウィンドウ共通の機能（追加・原文・読上・操作透過・吸着・最大化・閉じる）は
+ * 配置の決定：`title-bar.ts`。両ウィンドウ共通の機能（追加・原文・読上・操作透過・自動非表示・吸着・
+ * 最大化・位置固定・閉じる）は
  * 本ファイルの生成関数で同一の表示・文言とする。
  */
 import type { Icon as LucideIcon } from 'lucide-svelte';
@@ -13,6 +14,8 @@ import {
   Minimize2,
   MousePointerBan,
   MousePointerClick,
+  PanelTop,
+  PanelTopDashed,
   Pin,
   PinOff,
   Plus,
@@ -140,6 +143,23 @@ export const operateItem = (on: boolean, key: string, run: () => void, place: Om
   run
 });
 
+/** タイトルバー自動非表示の切替（全ウィンドウ共通の設定、ホットキー・トレイと同一）。 */
+export const autoHideItem = (
+  on: boolean,
+  key: string,
+  run: () => void,
+  place: Omit<Placement, 'key'>
+): BarButton => ({
+  kind: 'button',
+  key: 'auto_hide',
+  ...place,
+  icon: on ? PanelTopDashed : PanelTop,
+  label: t('settings:auto_hide_title_bar'),
+  title: t('settings:auto_hide_title_bar') + (key ? ` (${key})` : ''),
+  pressed: on,
+  run
+});
+
 /** 吸着メニューの開閉。`attachedTo`：吸着先の名称（空文字：吸着なし）。 */
 export const attachItem = (
   attachedTo: string,
@@ -177,13 +197,16 @@ export const pinItem = (
   run
 });
 
-/** 縦メニュー・最大化・閉じる（右端、常時表示）。`group`：設定群の最終分類。`pinned`：最大化は不可。 */
+/**
+ * 縦メニュー・最大化・位置固定・閉じる（右端、常時表示）。`group`：設定群の最終分類。
+ * 位置固定中は最大化、最大化中は位置固定が不可。
+ */
 export const windowItems = (
   maximized: boolean,
   onmaximize: () => void,
   onclose: () => void,
   group: number,
-  pinned = false
+  pin: { pinned: boolean; run: () => void }
 ): BarItem[] => [
   { kind: 'more', key: 'more', side: 1, group },
   {
@@ -194,9 +217,10 @@ export const windowItems = (
     icon: maximized ? Minimize2 : Maximize2,
     label: maximized ? t('lens-actions:restore_size') : t('common:maximize'),
     title: maximized ? t('lens-actions:restore_size') : t('common:maximize'),
-    disabled: pinned,
+    disabled: pin.pinned,
     run: onmaximize
   },
+  pinItem(pin.pinned, pin.run, { side: 1, group: group + 1 }, maximized),
   {
     kind: 'button',
     key: 'close',

@@ -986,6 +986,9 @@ export const windowAttachment = (label: string) =>
 export const setWindowPin = (label: string, pinned: boolean) =>
   safeInvoke<void>('set_window_pin', { label, pinned });
 
+/** タイトルバー自動非表示の切替（全ウィンドウ共通の設定）。戻り値：切替後の状態。 */
+export const toggleAutoHideTitleBar = () => safeInvoke<boolean>('toggle_auto_hide_title_bar');
+
 // ---- 配置セット（layout_sets.rs、型は `$lib/layout-sets`） ----
 export const listLayoutSets = () => safeInvoke<LayoutSet[]>('list_layout_sets', undefined, []);
 /** 表示中のウィンドウ翻訳を保存。`id` 指定時は当該セットへ上書。 */

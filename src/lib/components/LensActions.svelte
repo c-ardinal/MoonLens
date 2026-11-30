@@ -7,8 +7,8 @@
   import {
     addItem,
     attachItem,
+    autoHideItem,
     languageItem,
-    pinItem,
     operateItem,
     originalItem,
     speakItem,
@@ -21,8 +21,9 @@
   /**
    * ウィンドウ翻訳のタイトルバー（共通部品 WindowTitleBar の項目定義）。
    * 左側：ウィンドウ追加・字幕領域へ整形 | 再取得・コピー・内容説明。
-   * 右側：連続翻訳・読取方式・翻訳先 | 原文・表示形式・テキスト表示・読上 | 操作透過・吸着・ピン留め | 縦メニュー | 最大化・閉じる。
-   * 保持順位：連続翻訳・操作透過・吸着を最優先。
+   * 右側：連続翻訳・読取方式・翻訳先 | 原文・表示形式・テキスト表示・読上 | 操作透過・自動非表示・吸着 | 縦メニュー |
+   * 最大化・位置固定・閉じる。
+   * 保持順位：自動非表示・連続翻訳・操作透過・吸着を最優先。
    */
   let {
     continuous,
@@ -37,6 +38,8 @@
     maximized = false,
     operate = false,
     operateKey = '',
+    autoHide = false,
+    autoHideKey = '',
     attachedTo = '',
     attachOpen = false,
     pinned = false,
@@ -59,6 +62,7 @@
     onfit,
     onmaximize,
     onoperate,
+    onautohide,
     onattach,
     onpin,
     onadd,
@@ -83,11 +87,15 @@
     operate?: boolean;
     /** 操作モード切替のショートカット表記（title へ併記）。 */
     operateKey?: string;
+    /** タイトルバー自動非表示（全ウィンドウ共通の設定）。 */
+    autoHide?: boolean;
+    /** 自動非表示切替のショートカット表記（title へ併記）。 */
+    autoHideKey?: string;
     /** 吸着先（他アプリのウィンドウ）の名称。空文字：吸着なし。 */
     attachedTo?: string;
     /** 吸着メニューの表示中。 */
     attachOpen?: boolean;
-    /** ピン留め中（移動・サイズ変更・最大化は不可）。 */
+    /** 位置固定中（移動・サイズ変更・最大化は不可）。 */
     pinned?: boolean;
     /** 字幕領域への自動整形の状態（未実行・観測中・整形済）。 */
     fit?: 'idle' | 'observing' | 'fitted';
@@ -111,9 +119,11 @@
     onfit: () => void;
     onmaximize: () => void;
     onoperate: () => void;
+    /** タイトルバー自動非表示の切替。 */
+    onautohide: () => void;
     /** 吸着メニューの開閉。 */
     onattach: () => void;
-    /** ピン留めの切替。 */
+    /** 位置固定の切替。 */
     onpin: () => void;
     onadd: () => void;
     onclose: () => void;
@@ -251,9 +261,9 @@
       { side: 1, group: 3, keep: 4 }
     ),
     operateItem(operate, operateKey, onoperate, { side: 1, group: 4, keep: 11 }),
+    autoHideItem(autoHide, autoHideKey, onautohide, { side: 1, group: 4, keep: 13 }),
     attachItem(attachedTo, attachOpen, onattach, { side: 1, group: 4, keep: 10 }),
-    pinItem(pinned, onpin, { side: 1, group: 4, keep: 9 }, maximized),
-    ...windowItems(maximized, onmaximize, onclose, 4, pinned)
+    ...windowItems(maximized, onmaximize, onclose, 4, { pinned, run: onpin })
   ]);
 </script>
 

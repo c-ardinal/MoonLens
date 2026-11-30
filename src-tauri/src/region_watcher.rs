@@ -32,6 +32,12 @@
 //! for a line to be typed out in full and are translated with the lines
 //! before them; interface text is translated reading by reading.
 //!
+//! A region that keeps its size and moves along with the window it
+//! follows (an application window it is attached or pinned to) still
+//! shows the same content: its translations stay on screen during the
+//! move, and when the picture after the move is the one before it,
+//! nothing is read again (see [`Tracker::region_moved`]).
+//!
 //! The capture loop and the window live in `lens`.
 
 use image::{DynamicImage, GrayImage};
@@ -165,6 +171,9 @@ pub struct TickEnv<'a> {
     /// Key of the app the region belongs to, when it follows one of its
     /// windows ([`crate::pipeline::CaptureFlowResult::app`]).
     pub app: Option<&'a str>,
+    /// The region follows a window of another application (attached or
+    /// pinned to it): a move of that window carries the content along.
+    pub follows: bool,
     pub emit: &'a (dyn Fn(LiveEvent) + Send + Sync),
     /// Region geometry now. A translation finished after the region moved
     /// is not shown at the old place; the next tick shows it at the new.
@@ -244,6 +253,10 @@ pub struct Tracker {
     /// Source and translation of earlier readings, oldest first: the
     /// context of the next subtitle. Empty in [`ReadMode::Ui`].
     carried: Vec<(String, String)>,
+    /// The picture before a move that kept the region's size, while the
+    /// shown blocks matched it. The same picture after the move shows
+    /// the same text: no OCR, no translation.
+    moved_from: Option<Thumb>,
 }
 
 /// A reading of new text, kept until the next tick confirms it.
@@ -277,16 +290,36 @@ impl Tracker {
 
     /// The region moved or was resized: hide every shown block (their
     /// boxes no longer line up) and wait for it to hold still.
+    ///
+    /// A move that keeps the size remembers the picture before it: the
+    /// first tick after the move compares against it, and the same
+    /// picture shows the shown blocks again without reading. A region
+    /// that follows another window ([`TickEnv::follows`]) keeps its
+    /// blocks on screen meanwhile: the content moves along with it.
     pub fn region_moved(&mut self, geometry: Geometry, env: &TickEnv<'_>) {
+        let resized = self.last_geometry.is_some_and(|g| g[2..] != geometry[2..]);
+        let before = self.last_thumb.take();
+        if resized {
+            self.moved_from = None;
+        } else if let Some(before) = before {
+            // Blocks still waiting for a reading belong to no picture.
+            let matches =
+                self.pending.is_none() && self.shown.stale.is_empty() && self.shown.text.is_some();
+            self.moved_from = matches.then_some(before);
+        }
         self.last_geometry = Some(geometry);
-        self.last_thumb = None;
         self.pending = None;
         self.unsettled = 0;
-        self.memory.clear();
         self.scrolling = false;
         self.growing = 0;
-        // Another place may show another text.
-        self.carried.clear();
+        if self.moved_from.is_some() {
+            // Whether the content moved along decides the next tick.
+            if env.follows {
+                return;
+            }
+        } else {
+            self.forget_place();
+        }
         let newly: Vec<usize> = (0..self.shown.blocks.len())
             .filter(|i| !self.shown.stale.contains(i))
             .collect();
@@ -294,6 +327,38 @@ impl Tracker {
             self.shown.stale.extend(&newly);
             (env.emit)(LiveEvent::Stale { indices: newly });
         }
+    }
+
+    /// Another place may show another text: nothing learnt from the
+    /// pictures at the old place applies.
+    fn forget_place(&mut self) {
+        self.memory.clear();
+        self.carried.clear();
+    }
+
+    /// The first tick after a move that kept the size: the same picture
+    /// as before the move shows the shown blocks again (`true`).
+    fn same_after_move(&mut self, thumb: &Thumb, env: &TickEnv<'_>) -> bool {
+        let Some(before) = self.moved_from.take() else {
+            return false;
+        };
+        if before.changed_share(thumb, None) >= REGION_CHANGED {
+            self.forget_place();
+            return false;
+        }
+        self.last_thumb = Some(thumb.clone());
+        self.scrolling = false;
+        if !self.shown.stale.is_empty() {
+            self.shown.stale.clear();
+            (env.emit)(LiveEvent::Blocks {
+                blocks: self.shown.blocks.clone(),
+                translating: false,
+                provider: None,
+                via_cloud: false,
+                language: self.shown.language.clone(),
+            });
+        }
+        true
     }
 
     /// Process one reading. `force` reads and shows the region even when
@@ -317,6 +382,21 @@ impl Tracker {
         }
         let visible = frame.visible;
         let thumb = Thumb::of(&frame.image);
+        let language_changed = self
+            .shown
+            .text
+            .as_deref()
+            .is_some_and(|k| k.split('\u{1}').next() != Some(shown_for.as_str()));
+        // Moved along with the content (or back over the same picture):
+        // what is shown is still right, also on a manual refresh after
+        // the drop.
+        if language_changed {
+            if self.moved_from.take().is_some() {
+                self.forget_place();
+            }
+        } else if self.same_after_move(&thumb, env) {
+            return Ok(Tick::Unchanged);
+        }
         let previous = self.last_thumb.replace(thumb.clone());
         let changed = previous
             .as_ref()
@@ -324,11 +404,6 @@ impl Tracker {
         // Nothing changed since the last tick and nothing waits to settle.
         // The target language changed in settings, or the region now
         // follows another application: read and translate again.
-        let language_changed = self
-            .shown
-            .text
-            .as_deref()
-            .is_some_and(|k| k.split('\u{1}').next() != Some(shown_for.as_str()));
         if !changed
             && !force
             && !language_changed
@@ -426,6 +501,9 @@ impl Tracker {
         // The region moved while OCR ran: these boxes belong to the old
         // place. Hide what is shown and read again once it holds still.
         if let Some(now) = (env.geometry_now)().filter(|g| *g != frame.geometry) {
+            // The picture just read is not on screen yet: nothing to
+            // compare the next one with.
+            self.last_thumb = None;
             self.region_moved(now, env);
             return Ok(Tick::Moved);
         }
