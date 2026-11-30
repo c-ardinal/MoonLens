@@ -1,7 +1,7 @@
 /**
  * 翻訳ウィンドウ（ウィンドウ翻訳・音声翻訳）共通のタイトルバー項目。描画：`WindowTitleBar.svelte`、
  * 配置の決定：`title-bar.ts`。両ウィンドウ共通の機能（追加・原文・読上・操作透過・自動非表示・吸着・
- * 最大化・位置固定・閉じる）は
+ * 位置固定・最大化・閉じる）は
  * 本ファイルの生成関数で同一の表示・文言とする。
  */
 import type { Icon as LucideIcon } from 'lucide-svelte';
@@ -198,7 +198,7 @@ export const pinItem = (
 });
 
 /**
- * 縦メニュー・最大化・位置固定・閉じる（右端、常時表示）。`group`：設定群の最終分類。
+ * 縦メニュー・位置固定・最大化・閉じる（右端、常時表示）。`group`：設定群の最終分類。
  * 位置固定中は最大化、最大化中は位置固定が不可。
  */
 export const windowItems = (
@@ -209,6 +209,7 @@ export const windowItems = (
   pin: { pinned: boolean; run: () => void }
 ): BarItem[] => [
   { kind: 'more', key: 'more', side: 1, group },
+  pinItem(pin.pinned, pin.run, { side: 1, group: group + 1 }, maximized),
   {
     kind: 'button',
     key: 'maximize',
@@ -220,7 +221,6 @@ export const windowItems = (
     disabled: pin.pinned,
     run: onmaximize
   },
-  pinItem(pin.pinned, pin.run, { side: 1, group: group + 1 }, maximized),
   {
     kind: 'button',
     key: 'close',
