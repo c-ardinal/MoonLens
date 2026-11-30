@@ -1,0 +1,1 @@
+- Translation windows, audio translation windows and the main window no longer stay black instead of see-through on Windows: the transparency is requested again after focus, resize and click-through changes, and once a second.

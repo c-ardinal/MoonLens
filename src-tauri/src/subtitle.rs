@@ -598,6 +598,7 @@ impl SubtitleService {
             .visible(false)
             .build()
             .context("create subtitle window")?;
+        crate::window_alpha::keep(app, &label);
         if let Err(e) = self.run(app, &label, source, Window::New) {
             let _ = win.destroy();
             return Err(e);
