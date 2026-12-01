@@ -564,7 +564,7 @@
     return { sheets: out, docs: opened, failure };
   }
 
-  /** 一覧の作成の世代：後発のファイルの選択・ペーストより前の作成結果を破棄。 */
+  /** 一覧の世代：一覧の消去・画面の破棄より前の作成結果を破棄（後発の取込とは並存）。 */
   let opens = 0;
 
   /**
@@ -588,7 +588,7 @@
       }
     }
     if (sheetPaths.length > 0) {
-      const seq = ++opens;
+      const seq = opens;
       // 一覧の作成中の後発の表示（ペースト・項目の選択）：追加分は一覧へ追加のみ、表示は維持
       const shown = ++shows;
       const failure = error;
@@ -599,14 +599,19 @@
         for (const doc of built.docs.values()) doc.close().catch(() => {});
         return;
       }
-      for (const [path, doc] of built.docs) docs.set(path, doc);
+      // 並行の取込で追加済みのファイルは除外
+      const added = new Set(sheets.map((x) => x.path));
+      for (const [path, doc] of built.docs) {
+        if (added.has(path)) doc.close().catch(() => {});
+        else docs.set(path, doc);
+      }
       const first = sheets.length;
       const skipped = built.failure;
-      sheets = [...sheets, ...built.sheets];
+      sheets = [...sheets, ...built.sheets.filter((x) => !added.has(x.path))];
       batch.extend(sheets.length);
       error = null;
       // 追加分の先頭（全件が既存の場合は最初のファイル）を表示。読込不可の項目は後続のファイルへ移行
-      const at = built.sheets.length > 0 ? first : sheets.findIndex((x) => x.path === sheetPaths[0]);
+      const at = sheets.length > first ? first : sheets.findIndex((x) => x.path === sheetPaths[0]);
       if (at >= 0 && shown === shows) await stepSheet(1, at - 1, { start: at, end: sheets.length });
       // 字幕生成側・PDF の読込の失敗を表示後も通知
       error ??= skipped ?? failure;
