@@ -34,6 +34,11 @@ export interface PdfDocument {
    * 省略時はテキスト層の文字方向から自動判定（回転した図面等を横書きへ）。
    */
   page(n: number, turn?: number): Promise<RenderedPage>;
+  /**
+   * ページ（1 始まり）の描画結果（canvas）のみ（PNG 変換・テキスト層の行の作成を省略、PDF 出力用）。
+   * canvas の解放は呼出し側。`turn` は `page` と同一。
+   */
+  draw(n: number, turn?: number): Promise<DrawnPage>;
   close(): Promise<void>;
 }
 
@@ -42,6 +47,14 @@ export interface RenderedPage {
   png: Uint8Array;
   /** テキスト層の行（描画画像の画素座標）。空：OCR で読取り。 */
   lines: PageLine[];
+  /** 適用した回転（時計回り、ページ自体の回転指定に加算）。 */
+  turn: number;
+  /** 回転後のページの寸法（ポイント）。 */
+  points: [number, number];
+}
+
+export interface DrawnPage {
+  canvas: HTMLCanvasElement;
   /** 適用した回転（時計回り、ページ自体の回転指定に加算）。 */
   turn: number;
   /** 回転後のページの寸法（ポイント）。 */
@@ -72,6 +85,7 @@ export async function openPdf(data: Uint8Array): Promise<PdfDocument> {
   return {
     pages: doc.numPages,
     page: (n, turn) => renderPage(lib, doc, n, turn),
+    draw: (n, turn) => drawPage(lib, doc, n, turn),
     close: () => doc.loadingTask.destroy()
   };
 }
@@ -96,29 +110,59 @@ function textPieces(lib: PdfJs, content: TextContent, viewport: PageViewport): T
   return pieces;
 }
 
+/** ページの描画（`turn` の省略時のみテキスト層を取得し向きを判定）。 */
+async function paint(
+  lib: PdfJs,
+  page: PdfPage,
+  turn: number | undefined,
+  content: TextContent | null
+): Promise<DrawnPage & { viewport: PageViewport }> {
+  let applied: number;
+  if (turn != null) applied = normalTurn(turn);
+  else {
+    content ??= await page.getTextContent();
+    applied = normalTurn(uprightTurn(textPieces(lib, content, page.getViewport({ scale: 1 }))));
+  }
+  const rotation = (page.rotate + applied) % 360;
+  const base = page.getViewport({ scale: 1, rotation });
+  const viewport = page.getViewport({ scale: renderScale(base.width, base.height), rotation });
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.ceil(viewport.width);
+  canvas.height = Math.ceil(viewport.height);
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('canvas unavailable');
+  // 透過部分は白（紙面の既定）
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  try {
+    await page.render({ canvas, canvasContext: ctx, viewport, annotationMode: lib.AnnotationMode.ENABLE }).promise;
+  } catch (e) {
+    canvas.width = canvas.height = 0;
+    throw e;
+  }
+  return { canvas, viewport, turn: applied, points: [base.width, base.height] };
+}
+
+async function drawPage(lib: PdfJs, doc: PDFDocumentProxy, n: number, turn?: number): Promise<DrawnPage> {
+  const page = await doc.getPage(n);
+  try {
+    const { canvas, turn: applied, points } = await paint(lib, page, turn, null);
+    return { canvas, turn: applied, points };
+  } finally {
+    page.cleanup();
+  }
+}
+
 async function renderPage(lib: PdfJs, doc: PDFDocumentProxy, n: number, turn?: number): Promise<RenderedPage> {
   const page = await doc.getPage(n);
   try {
     const content = await page.getTextContent();
-    const applied = normalTurn(turn ?? uprightTurn(textPieces(lib, content, page.getViewport({ scale: 1 }))));
-    const rotation = (page.rotate + applied) % 360;
-    const base = page.getViewport({ scale: 1, rotation });
-    const viewport = page.getViewport({ scale: renderScale(base.width, base.height), rotation });
-    const canvas = document.createElement('canvas');
-    canvas.width = Math.ceil(viewport.width);
-    canvas.height = Math.ceil(viewport.height);
-    const ctx = canvas.getContext('2d');
-    if (!ctx) throw new Error('canvas unavailable');
-    // 透過部分は白（紙面の既定）
-    ctx.fillStyle = '#fff';
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-    await page.render({ canvas, canvasContext: ctx, viewport, annotationMode: lib.AnnotationMode.ENABLE })
-      .promise;
+    const { canvas, viewport, turn: applied, points } = await paint(lib, page, turn, content);
     const blob = await new Promise<Blob | null>((ok) => canvas.toBlob(ok, 'image/png'));
+    canvas.width = canvas.height = 0;
     if (!blob) throw new Error('page image unavailable');
     const png = new Uint8Array(await blob.arrayBuffer());
-    canvas.width = canvas.height = 0;
-    return { png, lines: usableLines(buildLines(textPieces(lib, content, viewport))), turn: applied, points: [base.width, base.height] };
+    return { png, lines: usableLines(buildLines(textPieces(lib, content, viewport))), turn: applied, points };
   } finally {
     page.cleanup();
   }
