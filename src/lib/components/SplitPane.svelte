@@ -33,6 +33,7 @@
 
   let box = $state<HTMLDivElement>();
   let handle = $state<HTMLDivElement>();
+  // 重みは 100 倍の整数：最小幅に到達した側の除外後も残りの側が全幅を充填（合計 1fr 未満の場合は余白が発生）
   /** ドラッグ中の比率（終了時に `onchange`）。 */
   let live = $state<number | null>(null);
   let pointerId: number | null = null;
@@ -76,8 +77,8 @@
   class="split"
   class:resizing={live !== null}
   bind:this={box}
-  style:--split-start="minmax({minStart}rem, {shown}fr)"
-  style:--split-end="minmax({minEnd}rem, {1 - shown}fr)"
+  style:--split-start="minmax({minStart}rem, {Math.round(shown * 100)}fr)"
+  style:--split-end="minmax({minEnd}rem, {100 - Math.round(shown * 100)}fr)"
 >
   {@render start()}
   <!-- 操作可能な分割境界（WAI-ARIA の Window Splitter）：フォーカス・操作の対象 -->

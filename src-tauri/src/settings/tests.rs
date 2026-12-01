@@ -171,3 +171,19 @@ fn file_split_defaults_match_default_toml() {
         crate::settings::schema::FileSplit::default()
     );
 }
+
+#[test]
+fn layout_only_change_ignores_only_the_file_split() {
+    use crate::settings::layout_only_change;
+    use crate::settings::schema::FileSplitKind;
+    let a: Settings = toml::from_str(DEFAULT_TOML).unwrap();
+    let mut b = a.clone();
+    b.appearance.file_split.set(FileSplitKind::Image, 0.3);
+    assert!(layout_only_change(&a, &b));
+    assert!(layout_only_change(&a, &a));
+    b.appearance.accent = "#000000".into();
+    assert!(!layout_only_change(&a, &b));
+    let mut c = a.clone();
+    c.hotkeys.open_history = "Ctrl+H".into();
+    assert!(!layout_only_change(&a, &c));
+}

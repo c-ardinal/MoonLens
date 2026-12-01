@@ -110,6 +110,14 @@ await dragTo(pg, 0.95); await wait(pg, 600);
 const right = await pg.locator('section.cues').boundingBox();
 const rem = await pg.evaluate(() => parseFloat(getComputedStyle(document.documentElement).fontSize));
 expect(right.width >= 16 * rem - 1, `動画：右側の最小幅を確保（${right.width.toFixed(0)} px）`);
+// 右側が最小幅の状態：左側が残りの幅を充填（右端の余白なし）
+await handle(pg).focus(); await pg.keyboard.press('End'); await wait(pg, 600);
+const fill = await pg.evaluate(() => {
+  const box = document.querySelector('.split').getBoundingClientRect();
+  const end = document.querySelector('section.cues').getBoundingClientRect();
+  return box.right - end.right;
+});
+expect(Math.abs(fill) < 1, `動画：右側の最小幅の状態で余白なし（右端の差 ${fill.toFixed(1)} px）`);
 expect((await saved(pg)).at(-1)?.[0] === 'video', `動画：video として保存（${JSON.stringify((await saved(pg)).at(-1))}）`);
 if (out) await pg.screenshot({ path: `${out}/video-max-1280x800.png` });
 await pg.close();
