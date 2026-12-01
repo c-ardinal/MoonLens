@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 import {
   cmakeGenerator,
@@ -112,5 +112,5 @@ test('CARGO_TARGET_DIR selects the scanned target dir', () => {
   let scanned;
   const { deps: d } = deps({ staleDirs: (dir) => ((scanned = dir), []) });
   prepareWindowsEnv({ Path: 'C:/Windows', CARGO_TARGET_DIR: '/mlt' }, d);
-  assert.equal(scanned, '/mlt');
+  assert.equal(scanned, resolve('/mlt'));
 });
