@@ -1,1 +1,2 @@
-- ホーム：魔法陣の項目名と番号を外周のルーン環上の銘板へ統合
+- Home: each item's number and name now sit together on a plate set into
+  the circle's outer rune ring.

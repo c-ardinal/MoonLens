@@ -1,1 +1,4 @@
-- ホーム：ウィンドウの縦横比・寸法によらず、魔法陣と情報欄の比率を維持したまま拡縮。高さ 700px 以下で魔法陣の下端が欠ける問題、縦長・横長で情報欄が魔法陣から離れる問題を修正
+- Home: the magic circle and the info panel now keep the default layout's
+  proportions at any window size or aspect ratio. Fixes the circle being cut
+  off at heights of 700 px or less, and the info panel drifting away from the
+  circle in tall or wide windows.
