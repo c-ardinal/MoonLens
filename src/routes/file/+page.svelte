@@ -188,6 +188,8 @@
 
   /** 翻訳済み PDF の出力の進行（null：出力なし）。 */
   let pdfProgress = $state<{ done: number; total: number } | null>(null);
+  /** 翻訳済み PDF の出力の中止の要求。 */
+  let pdfCancel = false;
 
   /**
    * 翻訳済み PDF の出力：全項目を 1 ページずつ（翻訳済みは訳文の重ね描き、未翻訳は原画像）。
@@ -200,6 +202,7 @@
     const fontFamily =
       getComputedStyle(document.documentElement).getPropertyValue('--ml-font-plain').trim() || 'sans-serif';
     pdfProgress = { done: 0, total: list.length };
+    pdfCancel = false;
     // JPEG 変換の待機中（変換は描画と別処理）は次項目の描画を並行実行。待機は常に 1 件まで（メモリ抑制）
     let pending: Promise<void> | null = null;
     try {
@@ -212,7 +215,7 @@
         } finally {
           canvas.width = canvas.height = 0;
         }
-        if (sheets === list) pdfProgress = { done: pages.length, total: list.length };
+        if (sheets === list && !pdfCancel) pdfProgress = { done: pages.length, total: list.length };
       };
       for (const item of list) {
         const key = sheetKey(item.path, item.page);
@@ -237,7 +240,7 @@
         const [width, height] = points ?? pointsOfPixels(canvas.width, canvas.height);
         await pending;
         pending = null;
-        if (sheets !== list) {
+        if (sheets !== list || pdfCancel) {
           canvas.width = canvas.height = 0;
           return;
         }
@@ -245,10 +248,11 @@
       }
       await pending;
       pending = null;
-      if (sheets !== list) return;
+      if (sheets !== list || pdfCancel) return;
       const first = list[0]?.path ?? '';
       const name = translatedPdfName(first, target);
       const pdf = await buildPdf(pages, name.replace(/\.pdf$/, ''));
+      if (pdfCancel) return;
       const path = await exportDocumentPdf(name, first || null, pdf);
       if (path) notify(t('common:exported_file', { file: baseName(path) }));
     } catch (e) {
@@ -560,82 +564,11 @@
     onpick={pick}
     onrotate={rotate}
     onstep={sheets.length > 1 ? (dir) => stepSheet(dir) : undefined}
+    ratio={sheets.length > 1 ? batch.finished / Math.max(1, batch.total) : undefined}
+    status={sheets.length > 1 ? batchStatus : undefined}
+    pager={sheets.length > 1 ? sheetPager : undefined}
+    {actions}
   >
-    {#snippet extra()}
-      {#if sheets.length > 1}
-        <!-- 複数の画像・ページ：前後の項目へ切替、番号の入力で移動 -->
-        {@const pdf = sheet?.page != null}
-        <span class="inline-flex items-center gap-1" data-part="image-pager">
-          <button
-            class="sbtn icon neutral"
-            title={pdf ? t('file:previous_page') : t('file:previous_image')}
-            aria-label={pdf ? t('file:previous_page') : t('file:previous_image')}
-            disabled={sheetAt === 0}
-            onclick={() => stepSheet(-1)}
-          >
-            <ChevronLeft class="h-3.5 w-3.5" />
-          </button>
-          <input
-            class="pager-at rounded-ml-sm border border-border bg-surface px-1 py-0.5 text-right text-sm tabular-nums"
-            type="number"
-            min="1"
-            max={sheets.length}
-            value={sheetAt + 1}
-            aria-label={t('file:go_to_number')}
-            onchange={(e) => {
-              const el = e.currentTarget as HTMLInputElement;
-              jumpTo(el.valueAsNumber).then(() => (el.value = String(sheetAt + 1)));
-            }}
-          />
-          <span class="text-sm tabular-nums text-ink-muted">/ {sheets.length}</span>
-          <button
-            class="sbtn icon neutral"
-            title={pdf ? t('file:next_page') : t('file:next_image')}
-            aria-label={pdf ? t('file:next_page') : t('file:next_image')}
-            disabled={sheetAt >= sheets.length - 1}
-            onclick={() => stepSheet(1)}
-          >
-            <ChevronRight class="h-3.5 w-3.5" />
-          </button>
-        </span>
-      {/if}
-      {#if sheets.length > 1}
-        <!-- 一括翻訳：進捗・中止・再開・テキスト出力 -->
-        <span class="inline-flex items-center gap-1" data-part="batch">
-          <span class="text-sm tabular-nums text-ink-muted" role="status">
-            {t('file:batch_progress', { done: batch.finished, total: batch.total })}{#if batch.failed > 0}<span class="text-red-500">・{t('file:batch_failed', { n: batch.failed })}</span>{/if}
-          </span>
-          {#if batch.running && !batch.stopped}
-            <button class="sbtn icon neutral" title={t('file:stop_batch')} aria-label={t('file:stop_batch')} onclick={() => batch.stop()}>
-              <Square class="h-3.5 w-3.5" />
-            </button>
-          {:else if !batch.running && batch.finished < batch.total}
-            <button class="sbtn icon neutral" title={t('file:resume_batch')} aria-label={t('file:resume_batch')} onclick={() => batch.resume()}>
-              <Play class="h-3.5 w-3.5" />
-            </button>
-          {/if}
-          {#if pdfProgress}
-            <span class="text-sm tabular-nums text-ink-muted" role="status">{t('file:exporting_pdf', pdfProgress)}</span>
-          {/if}
-          <MenuButton
-            icon={FileDown}
-            title={t('common:export')}
-            items={[
-              { id: 'translated', label: t('file:text_translated'), enabled: batch.finished > 0, run: () => exportText('translated') },
-              { id: 'original', label: t('file:text_source'), enabled: batch.finished > 0, run: () => exportText('original') },
-              { id: 'both', label: t('file:text_both'), enabled: batch.finished > 0, run: () => exportText('both') },
-              { id: 'pdf', separator: true, label: t('file:translated_pdf'), enabled: batch.finished > 0 && !pdfProgress, run: exportPdf }
-            ]}
-          />
-        </span>
-      {/if}
-      {#if job}
-        <!-- 字幕生成のジョブへの復帰（画像の表示中も本体側で継続） -->
-        <button class="sbtn" data-action="show-subtitle-job" onclick={() => ((error = null), (view = 'media'))}>
-          <Captions class="h-3.5 w-3.5" />{t('file:subtitle_job_state', { state: t(PHASE_LABELS[job.phase]) })}
-        </button>
-      {/if}
-    {/snippet}
   </ImageTranslate>
 {:else if view === 'media' && job}
   <FileSubtitle status={job} {cues} {media} notice={error} {dragging} onpick={pick} onstop={stop} />
@@ -696,6 +629,84 @@
   </main>
 {/if}
 
+{#snippet sheetPager()}
+  <!-- 複数の画像・ページ：前後の項目へ切替、番号の入力で移動 -->
+  {@const pdf = sheet?.page != null}
+  <span class="inline-flex items-center gap-1" data-part="image-pager">
+    <button
+      class="sbtn icon neutral"
+      title={pdf ? t('file:previous_page') : t('file:previous_image')}
+      aria-label={pdf ? t('file:previous_page') : t('file:previous_image')}
+      disabled={sheetAt === 0}
+      onclick={() => stepSheet(-1)}
+    >
+      <ChevronLeft class="h-3.5 w-3.5" />
+    </button>
+    <input
+      class="pager-at rounded-ml-sm border border-border bg-surface px-1 py-0.5 text-right text-xs tabular-nums"
+      type="number"
+      min="1"
+      max={sheets.length}
+      value={sheetAt + 1}
+      aria-label={t('file:go_to_number')}
+      onchange={(e) => {
+        const el = e.currentTarget as HTMLInputElement;
+        jumpTo(el.valueAsNumber).then(() => (el.value = String(sheetAt + 1)));
+      }}
+    />
+    <span class="text-xs tabular-nums text-ink-muted">/ {sheets.length}</span>
+    <button
+      class="sbtn icon neutral"
+      title={pdf ? t('file:next_page') : t('file:next_image')}
+      aria-label={pdf ? t('file:next_page') : t('file:next_image')}
+      disabled={sheetAt >= sheets.length - 1}
+      onclick={() => stepSheet(1)}
+    >
+      <ChevronRight class="h-3.5 w-3.5" />
+    </button>
+  </span>
+{/snippet}
+
+{#snippet batchStatus()}
+  {t('file:batch_progress', { done: batch.finished, total: batch.total })}{#if batch.failed > 0}<span class="text-red-500">・{t('file:batch_failed', { n: batch.failed })}</span>{/if}
+{/snippet}
+
+{#snippet actions()}
+  <!-- 一括翻訳（複数の画像・ページ）：中止・再開 -->
+  {#if sheets.length > 1 && batch.running && !batch.stopped}
+    <button class="sbtn" onclick={() => batch.stop()}><Square class="h-3.5 w-3.5" />{t('common:cancel')}</button>
+  {:else if sheets.length > 1 && !batch.running && batch.finished < batch.total}
+    <button class="sbtn" onclick={() => batch.resume()}><Play class="h-3.5 w-3.5" />{t('subtitle:resume')}</button>
+  {/if}
+  <!-- 翻訳済み PDF の出力：進行・中止（字幕合成と同形式） -->
+  {#if pdfProgress}
+    <button class="sbtn" onclick={() => (pdfCancel = true)}>
+      <Square class="h-3.5 w-3.5" />{t('file:export_pdf_cancel', { n: Math.floor((pdfProgress.done / Math.max(1, pdfProgress.total)) * 100) })}
+    </button>
+  {/if}
+  {#if sheets.length > 0}
+    <!-- 出力：ファイルの画像・PDF（ペースト画像は対象外） -->
+    <MenuButton
+      icon={FileDown}
+      title={t('common:export')}
+      label={t('common:export')}
+      buttonClass="sbtn"
+      items={[
+        { id: 'translated', label: t('file:text_translated'), enabled: batch.finished > 0, run: () => exportText('translated') },
+        { id: 'original', label: t('file:text_source'), enabled: batch.finished > 0, run: () => exportText('original') },
+        { id: 'both', label: t('file:text_both'), enabled: batch.finished > 0, run: () => exportText('both') },
+        { id: 'pdf', separator: true, label: t('file:translated_pdf'), enabled: batch.finished > 0 && !pdfProgress, run: exportPdf }
+      ]}
+    />
+  {/if}
+  {#if job}
+    <!-- 字幕生成のジョブへの復帰（画像の表示中も本体側で継続） -->
+    <button class="sbtn" data-action="show-subtitle-job" onclick={() => ((error = null), (view = 'media'))}>
+      <Captions class="h-3.5 w-3.5" />{t('file:subtitle_job_state', { state: t(PHASE_LABELS[job.phase]) })}
+    </button>
+  {/if}
+{/snippet}
+
 <style>
   .kinds {
     display: grid;
@@ -706,7 +717,7 @@
   }
   /* 番号の入力：4 桁分、増減ボタンなし */
   .pager-at {
-    width: calc(4ch + var(--ml-sp-3));
+    width: calc(4ch + var(--ml-sp-2));
     appearance: textfield;
     -moz-appearance: textfield;
   }
