@@ -1,0 +1,1 @@
+- File translation: exporting text or a translated PDF now translates every remaining page first (including pages left after stopping translate-all), so the export no longer contains untranslated pages.
