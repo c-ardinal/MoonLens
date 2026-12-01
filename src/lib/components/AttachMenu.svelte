@@ -1,5 +1,6 @@
 <script lang="ts">
   import { t } from '$lib/i18n';
+  import { tooltip } from '$lib/tooltip';
   import { onMount } from 'svelte';
   import { Cast, Check, Magnet, RefreshCw, Unlink } from 'lucide-svelte';
   import { attachWindow, detachWindow, listAttachTargets } from '$lib/ipc';
@@ -82,8 +83,8 @@
   {#if attachment.target}
     <div class="cur">
       <Magnet class="h-4 w-4" />
-      <span class="nm" title={attachment.target.title}>{targetName(attachment.target)}</span>
-      <button class="ib" onclick={detach} title={t('attach-menu:detach_stays_at_the_current_position')}>
+      <span class="nm" use:tooltip={attachment.target.title}>{targetName(attachment.target)}</span>
+      <button class="ib" onclick={detach} use:tooltip={t('attach-menu:detach_stays_at_the_current_position')}>
         <Unlink class="h-4 w-4" />
       </button>
     </div>
@@ -93,7 +94,7 @@
           role="radio"
           aria-checked={attachment.dock === d.value}
           onclick={() => setDock(d.value)}
-          title={t(d.title)}>{t(d.label)}</button
+          use:tooltip={t(d.title)}>{t(d.label)}</button
         >
       {/each}
     </div>
@@ -103,15 +104,15 @@
         role="switch"
         aria-checked={stream.active}
         onclick={toggleStream}
-        title={t('attach-menu:creates_a_capture_only_window_that')}
+        use:tooltip={t('attach-menu:creates_a_capture_only_window_that')}
       >
         <Cast class="h-4 w-4" />
         <span class="nm">{t('attach-menu:streaming_window')}</span>
         <span class="st">{stream.active ? t('attach-menu:running') : t('common:stopped')}</span>
       </button>
       {#if stream.active && stream.title}
-        <p class="note nm" title={stream.title}>{t('attach-menu:capture_target_title', { title: stream.title })}</p>
-        <p class="note nm" title={t('attach-menu:in_obs_window_capture_set_capture_method')}>
+        <p class="note nm" use:tooltip={stream.title}>{t('attach-menu:capture_target_title', { title: stream.title })}</p>
+        <p class="note nm" use:tooltip={t('attach-menu:in_obs_window_capture_set_capture_method')}>
           {t('attach-menu:obs_method_windows_10_1903_and_up')}
         </p>
       {/if}
@@ -120,7 +121,7 @@
 
   <div class="hd">
     <span>{t('attach-menu:target')}</span>
-    <button class="ib" onclick={load} disabled={loading} title={t('attach-menu:refresh_list')}>
+    <button class="ib" onclick={load} disabled={loading} use:tooltip={t('attach-menu:refresh_list')}>
       <RefreshCw class="h-4 w-4 {loading ? 'animate-spin' : ''}" />
     </button>
   </div>
@@ -129,7 +130,7 @@
     {#each candidates as c, i (c.id)}
       {@const lines = targetLines(c)}
       {@const current = attachment.target?.id === c.id}
-      <button class="row" aria-current={current} onclick={() => attach(c)} title={c.title || c.app}>
+      <button class="row" aria-current={current} onclick={() => attach(c)} use:tooltip={c.title || c.app}>
         <span class="l1">
           <span class="nm">{lines.name}</span>
           {#if current}

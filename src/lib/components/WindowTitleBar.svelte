@@ -1,5 +1,6 @@
 <script lang="ts">
   import { t } from '$lib/i18n';
+  import { tooltip } from '$lib/tooltip';
   import { onMount, type Snippet } from 'svelte';
   import { ChevronDown, EllipsisVertical } from 'lucide-svelte';
   import { planBar, type BarPlan } from '$lib/title-bar';
@@ -141,7 +142,7 @@
 <svelte:window onpointerdown={outside} onblur={() => (menuOpen = false)} />
 
 {#snippet select(s: BarSelect, inMenu: boolean)}
-  <label class={inMenu ? 'mi sel-row' : 'tb sel-row'} title={s.label}>
+  <label class={inMenu ? 'mi sel-row' : 'tb sel-row'} use:tooltip={s.label}>
     {#if inMenu}<s.icon class="h-4 w-4" /><span class="lb">{s.label}</span>{:else if s.prefix}<s.prefix
         class="h-3 w-3 flex-none opacity-70"
         aria-hidden="true"
@@ -175,7 +176,7 @@
       aria-expanded={menuOpen}
       aria-pressed={menuOpen}
       onclick={() => (menuOpen = !menuOpen)}
-      title={t('lens-actions:more_actions')}
+      use:tooltip={t('lens-actions:more_actions')}
     >
       <EllipsisVertical class="h-4 w-4" />
     </button>
@@ -192,7 +193,7 @@
       aria-label={it.label}
       disabled={it.disabled}
       onclick={() => run(it, false)}
-      title={it.title}
+      use:tooltip={it.title}
     >
       <it.icon class="h-4 w-4 flex-none {it.spin ? 'animate-spin' : ''}" />
       {#if it.text}<span class="tx">{it.text}</span>{/if}
@@ -242,7 +243,7 @@
             aria-checked={it.popup ? undefined : it.pressed}
             disabled={it.disabled}
             onclick={() => run(it, true)}
-            title={it.title}
+            use:tooltip={it.title}
           >
             <it.icon class="h-4 w-4 {it.spin ? 'animate-spin' : ''}" /><span class="lb">{it.text ?? it.label}</span>
             {#if it.toggle}<Switch on={!!it.pressed} />{/if}
