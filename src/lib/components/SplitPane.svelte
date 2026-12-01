@@ -83,10 +83,12 @@
   style:--split-end="minmax({minEnd}rem, {100 - Math.round(shown * 100)}fr)"
 >
   {@render start()}
-  <!-- 操作可能な分割境界（WAI-ARIA の Window Splitter）：フォーカス・操作の対象 -->
+  <!-- 操作可能な分割境界（WAI-ARIA の Window Splitter）：フォーカス・操作の対象。
+       格子監査の対象外：境界自体が欄の間隔（両欄と密着）、境界線・つまみは中央配置 -->
   <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
   <div
     class="handle"
+    data-grid-exempt
     bind:this={handle}
     role="separator"
     aria-orientation="vertical"
