@@ -1,5 +1,6 @@
 <script lang="ts">
   import { t, textEm } from '$lib/i18n';
+  import { tooltip } from '$lib/tooltip';
   import { ChevronDown, RotateCw, X } from 'lucide-svelte';
   import MarkdownText from './MarkdownText.svelte';
   import AlignedText from './AlignedText.svelte';
@@ -34,7 +35,7 @@
 <div class="lt">
   <header class="head" class:drag data-tauri-drag-region={drag ? '' : undefined}>
     <span class="name" data-tauri-drag-region={drag ? '' : undefined}>{t('common:text')}</span>
-    <label class="place" title={t('lens-text:position')}>
+    <label class="place" use:tooltip={t('lens-text:position')}>
       <select
         aria-label={t('lens-text:position')}
         style="width: calc({textEm(placementLabel)}em + 6px)"
@@ -47,7 +48,7 @@
       </select>
       <ChevronDown class="h-3 w-3 opacity-70" />
     </label>
-    <button class="close" onclick={onclose} title={t('common:close')}><X class="h-3.5 w-3.5" /></button>
+    <button class="close" onclick={onclose} use:tooltip={t('common:close')}><X class="h-3.5 w-3.5" /></button>
   </header>
   <div class="content">
     {#if view.mode === 'paused'}

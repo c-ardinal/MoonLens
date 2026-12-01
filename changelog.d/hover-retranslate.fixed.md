@@ -1,0 +1,1 @@
+- Window translation no longer reads and re-translates the region when the pointer hovers over a button of its title bar or overflow menu: tooltips of the translation windows are drawn inside the window, which screen captures leave out.

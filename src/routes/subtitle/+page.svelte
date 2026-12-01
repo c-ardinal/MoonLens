@@ -1,5 +1,6 @@
 <script lang="ts">
   import { t } from '$lib/i18n';
+  import { tooltip } from '$lib/tooltip';
   import { markTransparentWindow } from '$lib/transparent-window';
   import { onDestroy, onMount, tick } from 'svelte';
   import { type UnlistenFn } from '@tauri-apps/api/event';
@@ -659,12 +660,12 @@
   {/if}
   {#if candidate}
     <aside class="cand" aria-label={t('subtitle:block_suggestion')}>
-      <span class="cand-label" title={t('subtitle:the_same_sentence_keeps_repeating_choose')}>{t('subtitle:repetition_detected')}</span>
-      <span class="cand-text" title={candidate}>{candidate}</span>
-      <button class="cand-btn primary" title={t('subtitle:exclude_from_subtitles_from_now_on_undo')} onclick={() => block(candidate)}>
+      <span class="cand-label" use:tooltip={t('subtitle:the_same_sentence_keeps_repeating_choose')}>{t('subtitle:repetition_detected')}</span>
+      <span class="cand-text" use:tooltip={candidate}>{candidate}</span>
+      <button class="cand-btn primary" use:tooltip={t('subtitle:exclude_from_subtitles_from_now_on_undo')} onclick={() => block(candidate)}>
         {t('subtitle:block')}
       </button>
-      <button class="cand-btn" title={t('subtitle:not_suggested_again_during_this_session')} onclick={() => (view = settle(view, candidate, false))}>
+      <button class="cand-btn" use:tooltip={t('subtitle:not_suggested_again_during_this_session')} onclick={() => (view = settle(view, candidate, false))}>
         {t('subtitle:ignore')}
       </button>
     </aside>
@@ -700,7 +701,7 @@
             {#if option.detail}<span class="option-detail">{option.detail}</span>{/if}
           </span>
           {#if option.playing !== null}
-            <span class="bars" class:playing={option.playing} title={option.playing ? t('subtitle:playing') : t('subtitle:silent')} aria-label={option.playing ? t('subtitle:playing') : t('subtitle:silent')}>
+            <span class="bars" class:playing={option.playing} use:tooltip={option.playing ? t('subtitle:playing') : t('subtitle:silent')} aria-label={option.playing ? t('subtitle:playing') : t('subtitle:silent')}>
               <i></i><i></i><i></i>
             </span>
           {/if}
@@ -735,7 +736,7 @@
     </div>
   {/if}
   {#if !maximized && !pinned}
-    <div class="grip" role="presentation" title={t('common:resize')} onpointerdown={startResize}></div>
+    <div class="grip" role="presentation" use:tooltip={t('common:resize')} onpointerdown={startResize}></div>
   {/if}
 </main>
 

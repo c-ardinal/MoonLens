@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { Settings } from '$lib/ipc';
   import { t } from '$lib/i18n';
+  import { tooltip } from '$lib/tooltip';
   import { markTransparentWindow } from '$lib/transparent-window';
   import { onDestroy, onMount, tick, untrack } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
@@ -995,7 +996,7 @@
     {/key}
     <!-- Resize grip (also clickable while the body lets the mouse through). -->
     {#if !maximized && !pinned}
-      <div class="grip" role="presentation" title={t('common:resize')} onpointerdown={startResize}></div>
+      <div class="grip" role="presentation" use:tooltip={t('common:resize')} onpointerdown={startResize}></div>
     {/if}
   </section>
 </main>

@@ -123,3 +123,35 @@ html[data-window='transparent'] body {
   animation-iteration-count: 1 !important;
   transition-duration: 0.01ms !important;
 }
+
+/* ウィンドウ内描画のツールチップ（$lib/tooltip、title 属性の代替）。翻訳ウィンドウのタイトルバー・
+   縦メニューと同一の配色。幅の上限はウィンドウ幅内、本文は改行・折返し対応。 */
+.ml-tip {
+  position: fixed;
+  z-index: 2147483647;
+  box-sizing: border-box;
+  max-width: min(320px, calc(100vw - 8px));
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: rgb(24, 24, 28);
+  color: #f4f4f5;
+  /* 縦メニューと同色のため、境界線で区別 */
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
+  font-family: var(--ml-font-ui);
+  font-size: 12px;
+  line-height: 1.5;
+  pointer-events: none;
+  overflow-wrap: anywhere;
+}
+.ml-tip[hidden] {
+  display: none;
+}
+.ml-tip-head {
+  font-weight: 600;
+}
+.ml-tip-body {
+  margin-top: 2px;
+  white-space: pre-line;
+  opacity: 0.8;
+}

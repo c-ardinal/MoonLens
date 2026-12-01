@@ -1,5 +1,6 @@
 <script lang="ts">
   import { t } from '$lib/i18n';
+  import { tooltip } from '$lib/tooltip';
   import { onDestroy, onMount } from 'svelte';
   import { emitTo, type UnlistenFn } from '@tauri-apps/api/event';
   import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
@@ -67,7 +68,7 @@
     onexplain={() => send({ kind: 'explain' })}
     onclose={() => send({ kind: 'close' })}
   />
-  <div class="grip" role="presentation" title={t('common:resize')} onpointerdown={startResize}></div>
+  <div class="grip" role="presentation" use:tooltip={t('common:resize')} onpointerdown={startResize}></div>
 </main>
 
 <style>
