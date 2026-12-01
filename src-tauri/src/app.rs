@@ -52,6 +52,7 @@ macro_rules! all_commands {
             ipc::list_llm_models,
             ipc::install_llm_model,
             ipc::accept_license,
+            ipc::set_file_split,
             ipc::cancel_llm_download,
             ipc::delete_llm_model,
             ipc::select_llm_model,

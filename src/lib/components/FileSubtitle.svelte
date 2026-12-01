@@ -27,6 +27,9 @@
   import { notify, notifyError } from '$lib/toast.svelte';
   import BurnButton from '$lib/components/BurnButton.svelte';
   import { fileBurn } from '$lib/file-burn.svelte';
+  import SplitPane from '$lib/components/SplitPane.svelte';
+  import { fileSplit } from '$lib/file-split.svelte';
+  import { FILE_SPLIT_DEFAULTS, mediaSplitKind } from '$lib/split';
 
   let {
     status,
@@ -58,6 +61,14 @@
   let playing = false;
 
   const running = $derived(status.phase === 'running');
+  /** 再生対象の映像の有無（読込前は null）。 */
+  let hasVideo = $state<boolean | null>(null);
+  $effect(() => {
+    void media;
+    hasVideo = null;
+  });
+  /** 左右の比率の保存単位（動画・音声）。 */
+  const kind = $derived(mediaSplitKind(status.name, hasVideo));
   const ratio = $derived(progressRatio(status));
   const batch = $derived(isBatch(status));
   // 推論中は演出を停止（翻訳性能を優先）
@@ -173,12 +184,27 @@
     {/if}
   </FileBar>
 
-  <div class="body" class:with-player={media}>
-    {#if media}
-      {#key media}
-        <MediaPlayer bind:this={player} url={media} {cues} {status} {content} {onactive} />
-      {/key}
-    {/if}
+  {#if media}
+    <SplitPane
+      ratio={fileSplit.ratios[kind]}
+      defaultRatio={FILE_SPLIT_DEFAULTS[kind]}
+      onchange={(r) => fileSplit.set(kind, r)}
+      label={t('file:display_width')}
+      minEnd={16}
+    >
+      {#snippet start()}
+        {#key media}
+          <MediaPlayer bind:this={player} url={media!} {cues} {status} {content} {onactive} onmedia={(v) => (hasVideo = v)} />
+        {/key}
+      {/snippet}
+      {#snippet end()}{@render cueList()}{/snippet}
+    </SplitPane>
+  {:else}
+    <div class="body">{@render cueList()}</div>
+  {/if}
+</main>
+
+{#snippet cueList()}
     <section class="cues rounded-ml border border-border bg-surface-elevated" aria-label={t('file-subtitle:subtitles')}>
       <h2 class="border-b border-border px-4 py-2 text-sm text-ink-muted">{t('file-subtitle:subtitles')}</h2>
       {#if cues.length === 0}
@@ -208,8 +234,7 @@
         </ol>
       {/if}
     </section>
-  </div>
-</main>
+{/snippet}
 
   {#snippet jobState()}
     {t(PHASE_LABELS[status.phase])}・{positionLabel(status)}・{t('file-subtitle:cues_n', { n: status.cues })}
@@ -269,9 +294,6 @@
     grid-template-columns: minmax(0, 1fr);
     gap: var(--ml-sp-4);
     min-height: 0;
-  }
-  .body.with-player {
-    grid-template-columns: minmax(0, 1fr) minmax(16rem, 34%);
   }
   .cues {
     display: flex;

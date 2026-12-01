@@ -146,3 +146,28 @@ fn accepted_licenses_round_trip_and_old_configs_still_load() {
     let again: Settings = toml::from_str(&toml::to_string(&new).unwrap()).unwrap();
     assert_eq!(again.onboarding.accepted_licenses, ["plamo-community"]);
 }
+
+#[test]
+fn file_split_set_clamps_rounds_and_reports_change() {
+    use crate::settings::schema::{FileSplit, FileSplitKind};
+    let mut f = FileSplit::default();
+    assert!(f.set(FileSplitKind::Pdf, 0.4567));
+    assert_eq!(f.pdf, 0.46);
+    assert_eq!(f.image, 0.6, "other kinds keep their value");
+    assert!(!f.set(FileSplitKind::Pdf, 0.46), "same value is no change");
+    assert!(f.set(FileSplitKind::Video, 5.0));
+    assert_eq!(f.video, FileSplit::MAX);
+    assert!(f.set(FileSplitKind::Audio, -1.0));
+    assert_eq!(f.audio, FileSplit::MIN);
+    assert!(!f.set(FileSplitKind::Image, f32::NAN));
+    assert_eq!(f.image, 0.6);
+}
+
+#[test]
+fn file_split_defaults_match_default_toml() {
+    let s: Settings = toml::from_str(DEFAULT_TOML).unwrap();
+    assert_eq!(
+        s.appearance.file_split,
+        crate::settings::schema::FileSplit::default()
+    );
+}

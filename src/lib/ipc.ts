@@ -265,6 +265,9 @@ export const listLlmModels = () =>
 export const installLlmModel = (id: string) => safeInvoke<string>('install_llm_model', { id });
 /** Record acceptance of a model licence (idempotent). */
 export const acceptLicense = (id: string) => safeInvoke<void>('accept_license', { id });
+/** ファイル翻訳の左側の比率（種類別）を保存。 */
+export const setFileSplit = (kind: 'image' | 'pdf' | 'video' | 'audio', ratio: number) =>
+  safeInvoke<void>('set_file_split', { kind, ratio });
 export const cancelLlmDownload = (id: string) => safeInvoke<boolean>('cancel_llm_download', { id });
 export const deleteLlmModel = (id: string) => safeInvoke<void>('delete_llm_model', { id });
 export const selectLlmModel = (id: string, role: LlmRole = 'translate') =>

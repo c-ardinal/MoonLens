@@ -287,6 +287,7 @@
   "file:click_to_choose": "Click to choose a file. Images can also be pasted with Ctrl+V.",
   "file:could_not_read_the_pdf": "Could not read the PDF",
   "file:could_not_read_the_pdf_page": "Could not read the PDF page",
+  "file:display_width": "Panel width",
   "file:drop_a_file": "Drop image, PDF, video or audio files",
   "file:export_pdf_cancel": "Exporting PDF {n}% · Cancel",
   "file:go_to_number": "Number to show",
