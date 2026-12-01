@@ -37,7 +37,7 @@ const RECORD = `(() => {
 /** 左側の比率（境界を除く幅に対する左側の幅）。 */
 const share = (pg) => pg.evaluate(() => {
   const box = document.querySelector('.split');
-  const [a, h, b] = [...box.children].filter((e) => e.getBoundingClientRect().width > 0 && getComputedStyle(e).position !== 'absolute');
+  const [a, , b] = [...box.children].filter((e) => e.getBoundingClientRect().width > 0 && getComputedStyle(e).position !== 'absolute');
   const w = (e) => e.getBoundingClientRect().width;
   return w(a) / (w(a) + w(b));
 });
