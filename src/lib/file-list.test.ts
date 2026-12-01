@@ -77,6 +77,17 @@ describe('fileEntries', () => {
     ]);
   });
 
+  it('shows why a media file could not open', () => {
+    const status: FileSubtitleStatus = {
+      ...IDLE,
+      phase: 'done',
+      name: 'a.mp4',
+      file: 1,
+      finished: [ended(1, 'a.mp4'), ended(null, 'bad.mp4', 'failed')]
+    };
+    expect(fileEntries([], status).map(entryLabel)).toEqual(['a.mp4・完了・字幕 4 件', 'bad.mp4・no audio']);
+  });
+
   it('shows media states with their subtitle counts', () => {
     const status: FileSubtitleStatus = {
       ...IDLE,

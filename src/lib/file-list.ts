@@ -74,7 +74,8 @@ export function fileEntries(sheets: SheetFile[], status: FileSubtitleStatus): Fi
       id: f.file != null ? mediaEntryId(f.file) : `media:refused:${i}`,
       kind: 'media',
       name: f.name,
-      state: f.file != null ? `${t(PHASE_LABELS[f.phase])}・${cues}` : t(PHASE_LABELS[f.phase]),
+      // 開始不可：理由（音声トラックなし等）を表示
+      state: f.file != null ? `${t(PHASE_LABELS[f.phase])}・${cues}` : (f.error ?? t(PHASE_LABELS[f.phase])),
       file: f.file,
       selectable: f.file != null
     });

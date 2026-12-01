@@ -150,6 +150,9 @@
   }
   .menu .detail {
     flex-shrink: 0;
+    max-width: 60%;
+    overflow: hidden;
+    text-overflow: ellipsis;
     margin-left: auto;
     color: var(--ml-ink-muted);
   }
