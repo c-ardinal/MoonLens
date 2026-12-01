@@ -209,8 +209,8 @@
 
   /** 翻訳済み PDF の出力の進行（null：出力なし）。 */
   let pdfProgress = $state<{ done: number; total: number } | null>(null);
-  /** 出力の処理中（出力前の翻訳・PDF の作成）。 */
-  const exporting = $derived(exportWaiting || pdfProgress !== null);
+  /** 出力の不可（出力前の翻訳・PDF の作成中、訳文言語の未確定）。 */
+  const exporting = $derived(exportWaiting || pdfProgress !== null || batch.target == null);
 
   /**
    * 翻訳済み PDF の出力：出力前に全項目を翻訳し、1 ページずつ訳文を重ね描き（翻訳不可の項目は原画像）。

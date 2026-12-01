@@ -41,7 +41,7 @@ export class SheetBatch<R> {
   stopped = $state(false);
 
   #deps: BatchDeps<R>;
-  #target: string | null = null;
+  #target = $state<string | null>(null);
   #generation = 0;
   #requests: Request<R>[] = [];
   #current: Request<R> | null = null;
@@ -135,9 +135,11 @@ export class SheetBatch<R> {
 
   /**
    * 全項目の翻訳の完了待機（出力前の翻訳）：中止中・失敗済みの項目を含めて再開し、処理の終了まで待機。
-   * 返却：完了（true）、中止・一覧の入替（false）。失敗の残存は `failed` で判定。
+   * 返却：完了（true）、中止・一覧の入替・訳文言語の未確定（false）。失敗の残存は `failed` で判定。
    */
   drain(): Promise<boolean> {
+    // 訳文言語の未確定（表示の最初の要求の前）：翻訳対象なし、完了扱い不可
+    if (this.#target == null) return Promise.resolve(false);
     this.resume();
     if (!this.running) return Promise.resolve(true);
     return new Promise<boolean>((ok) => this.#drains.push(ok));

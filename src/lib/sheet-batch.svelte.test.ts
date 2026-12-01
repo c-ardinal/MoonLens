@@ -217,4 +217,11 @@ describe('SheetBatch', () => {
     expect(batch.finished).toBe(2);
     expect(await batch.drain()).toBe(true);
   });
+
+  it('does not complete a drain before the first request sets the language', async () => {
+    const { batch, calls } = fake(3);
+    expect(batch.target).toBeNull();
+    expect(await batch.drain()).toBe(false);
+    expect(calls).toEqual([]);
+  });
 });
