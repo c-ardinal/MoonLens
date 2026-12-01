@@ -242,9 +242,9 @@
 
   /**
    * 出力前の翻訳：未翻訳の項目（中止中・失敗済みを含む）を一括翻訳し、完了まで待機。
-   * 中止・一覧の入替時は出力を取消（false）。翻訳不可の項目の残存は件数を通知（原文で出力）。
+   * 中止・一覧の入替時は出力を取消（false）。出力対象の翻訳不可の項目の残存は件数を通知（原文で出力）。
    */
-  async function translateAllForExport(): Promise<boolean> {
+  async function translateAllForExport(from: number, to: number): Promise<boolean> {
     if (exportWaiting || pdfProgress) return false;
     const list = sheets;
     exportWaiting = true;
@@ -253,20 +253,24 @@
     } finally {
       exportWaiting = false;
     }
-    if (batch.failed > 0) notify(t('file:untranslated_exported_as_source', { n: batch.failed }));
+    let failed = 0;
+    for (let i = from; i < to; i++) if (batch.failedAt(i)) failed++;
+    if (failed > 0) notify(t('file:untranslated_exported_as_source', { n: failed }));
     return true;
   }
 
-  /** 一括翻訳の書出し（出力前に全項目を翻訳）。 */
+  /** 表示中のファイルの書出し（出力前に未翻訳の項目を翻訳）。 */
   async function exportText(content: DocumentTextContent) {
-    if (!(await translateAllForExport())) return;
+    const { start, end } = range;
+    if (!(await translateAllForExport(start, end))) return;
+    const list = sheets.slice(start, end);
     const target = batch.target ?? 'ja';
     const text = documentText(
-      sheets.map((item) => ({ title: sheetName(item), blocks: resultOf(item, target)?.blocks ?? [] })),
+      list.map((item) => ({ title: sheetName(item), blocks: resultOf(item, target)?.blocks ?? [] })),
       content
     );
     try {
-      const first = sheets[0]?.path ?? null;
+      const first = list[0]?.path ?? null;
       const path = await exportDocumentText(documentTextName(first ?? '', target, content), first, text);
       if (path) notify(t('common:exported_file', { file: baseName(path) }));
     } catch (e) {
@@ -283,11 +287,13 @@
 
   /**
    * 翻訳済み PDF の出力：出力前に全項目を翻訳し、1 ページずつ訳文を重ね描き（翻訳不可の項目は原画像）。
-   * PDF のページは原寸（ポイント）、画像は 96 dpi 換算。一覧の入替時は中断。
+   * 対象は表示中のファイル。PDF のページは原寸（ポイント）、画像は 96 dpi 換算。一覧の入替時は中断。
    */
   async function exportPdf() {
-    if (!(await translateAllForExport())) return;
-    const list = sheets;
+    const { start, end } = range;
+    if (!(await translateAllForExport(start, end))) return;
+    const all = sheets;
+    const list = all.slice(start, end);
     const target = batch.target ?? 'ja';
     const fontFamily =
       getComputedStyle(document.documentElement).getPropertyValue('--ml-font-plain').trim() || 'sans-serif';
@@ -306,7 +312,7 @@
         } finally {
           canvas.width = canvas.height = 0;
         }
-        if (live && sheets === list && !pdfCancel) pdfProgress = { done: pages.length, total: list.length };
+        if (live && sheets === all && !pdfCancel) pdfProgress = { done: pages.length, total: list.length };
       };
       for (const item of list) {
         const key = sheetKey(item.path, item.page);
@@ -331,7 +337,7 @@
         const [width, height] = points ?? pointsOfPixels(canvas.width, canvas.height);
         await pending;
         pending = null;
-        if (sheets !== list || pdfCancel) {
+        if (sheets !== all || pdfCancel) {
           canvas.width = canvas.height = 0;
           return;
         }
@@ -339,7 +345,7 @@
       }
       await pending;
       pending = null;
-      if (sheets !== list || pdfCancel) return;
+      if (sheets !== all || pdfCancel) return;
       const first = list[0]?.path ?? '';
       const name = translatedPdfName(first, target);
       const pdf = await buildPdf(pages, name.replace(/\.pdf$/, ''));
@@ -467,6 +473,9 @@
 
   /** 表示中のファイルの範囲（PDF のページ送りの対象）。 */
   const range = $derived(fileRange(sheetAt));
+
+  /** 表示中の画像・PDF の集計（対象欄の状態表示：一覧全体でなく表示中のファイル単位）。 */
+  const sheetFile = $derived(pasted ? undefined : sheetFiles.find((f) => f.first === range.start));
 
   /**
    * 表示中のファイル内の前後のページへ移動（`from`：起点、-1 はファイルの先頭の前）。
@@ -792,8 +801,8 @@
     onpick={pick}
     onrotate={rotate}
     onstep={!pasted && range.end - range.start > 1 ? (dir) => stepSheet(dir) : undefined}
-    ratio={sheets.length > 1 ? batch.finished / Math.max(1, batch.total) : undefined}
-    status={sheets.length > 1 ? batchStatus : undefined}
+    ratio={sheetFile && sheetFile.pages > 1 ? sheetFile.translated / sheetFile.pages : undefined}
+    status={sheetFile && sheets.length > 1 ? batchStatus : undefined}
     pager={!pasted && range.end - range.start > 1 ? sheetPager : undefined}
     files={choice}
     {actions}
@@ -896,7 +905,14 @@
 {/snippet}
 
 {#snippet batchStatus()}
-  {t('file:batch_progress', { done: batch.finished, total: batch.total })}{#if batch.failed > 0}<span class="text-red-500">・{t('file:batch_failed', { n: batch.failed })}</span>{/if}
+  {#if sheetFile}
+    {#if sheetFile.pages > 1}
+      {t('file:batch_progress', { done: sheetFile.translated, total: sheetFile.pages })}
+    {:else}
+      {t(sheetFile.translated > 0 ? 'file:item_translated' : sheetFile.failed > 0 ? 'file-subtitle:phase_failed' : 'file:item_untranslated')}
+    {/if}
+    {#if sheetFile.pages > 1 && sheetFile.failed > 0}<span class="text-red-500">・{t('file:batch_failed', { n: sheetFile.failed })}</span>{/if}
+  {/if}
 {/snippet}
 
 {#snippet actions()}
