@@ -1,0 +1,1 @@
+- File translation: the export menu can save a translated PDF, with the translation drawn over each page the way it is shown on screen (pages not yet translated keep their original look). Works for PDFs and for sets of images.

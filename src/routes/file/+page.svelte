@@ -16,6 +16,7 @@
     pickInputFiles,
     readImageFile,
     exportDocumentText,
+    exportDocumentPdf,
     readPdfFile,
     startFileSubtitle,
     translateDocumentPage,
@@ -29,6 +30,8 @@
   import { notify, notifyError } from '$lib/toast.svelte';
   import { SheetBatch } from '$lib/sheet-batch.svelte';
   import { documentText, documentTextName, type DocumentTextContent } from '$lib/document-text';
+  import { buildPdf, pointsOfPixels, translatedPdfName, type PdfPageImage } from '$lib/pdf-export';
+  import { paintTranslatedPage } from '$lib/translated-page';
   import { fileDrop, takeDropped } from '$lib/file-drop.svelte';
   import { openPdf, type PdfDocument, type RenderedPage } from '$lib/pdf-document';
   import { contextTail, isComplete } from '$lib/pdf-lines';
@@ -180,6 +183,56 @@
       if (path) notify(t('common:exported_file', { file: baseName(path) }));
     } catch (e) {
       notifyError(t('common:export_failed_error', { error: errorText(e) }));
+    }
+  }
+
+  /** 翻訳済み PDF の出力の進行（null：出力なし）。 */
+  let pdfProgress = $state<{ done: number; total: number } | null>(null);
+
+  /**
+   * 翻訳済み PDF の出力：全項目を 1 ページずつ（翻訳済みは訳文の重ね描き、未翻訳は原画像）。
+   * PDF のページは原寸（ポイント）、画像は 96 dpi 換算。一覧の入替時は中断。
+   */
+  async function exportPdf() {
+    if (pdfProgress) return;
+    const list = sheets;
+    const target = batch.target ?? 'ja';
+    const fontFamily =
+      getComputedStyle(document.documentElement).getPropertyValue('--ml-font-plain').trim() || 'sans-serif';
+    pdfProgress = { done: 0, total: list.length };
+    try {
+      const pages: PdfPageImage[] = [];
+      for (const item of list) {
+        const key = sheetKey(item.path, item.page);
+        const doc = item.page == null ? null : docs.get(item.path);
+        let image: Uint8Array;
+        let points: [number, number] | null = null;
+        if (doc && item.page != null) {
+          const rendered = await doc.page(item.page, turns.get(key));
+          image = rendered.png;
+          points = rendered.points;
+        } else {
+          image = await rotateImage(new Uint8Array(await readImageFile(item.path)), turns.get(key) ?? 0);
+        }
+        if (sheets !== list) return;
+        const canvas = await paintTranslatedPage(image, resultOf(item, target), fontFamily);
+        const blob = await new Promise<Blob | null>((ok) => canvas.toBlob(ok, 'image/jpeg', 0.92));
+        const [width, height] = points ?? pointsOfPixels(canvas.width, canvas.height);
+        canvas.width = canvas.height = 0;
+        if (!blob) throw new Error('page image unavailable');
+        pages.push({ jpeg: new Uint8Array(await blob.arrayBuffer()), width, height });
+        if (sheets !== list) return;
+        pdfProgress = { done: pages.length, total: list.length };
+      }
+      const first = list[0]?.path ?? '';
+      const name = translatedPdfName(first, target);
+      const pdf = await buildPdf(pages, name.replace(/\.pdf$/, ''));
+      const path = await exportDocumentPdf(name, first || null, pdf);
+      if (path) notify(t('common:exported_file', { file: baseName(path) }));
+    } catch (e) {
+      notifyError(t('common:export_failed_error', { error: errorText(e) }));
+    } finally {
+      pdfProgress = null;
     }
   }
 
@@ -537,13 +590,17 @@
               <Play class="h-3.5 w-3.5" />
             </button>
           {/if}
+          {#if pdfProgress}
+            <span class="text-sm tabular-nums text-ink-muted" role="status">{t('file:exporting_pdf', pdfProgress)}</span>
+          {/if}
           <MenuButton
             icon={FileDown}
-            title={t('common:export_text')}
+            title={t('common:export')}
             items={[
-              { id: 'translated', label: t('common:translated_text'), enabled: batch.finished > 0, run: () => exportText('translated') },
-              { id: 'original', label: t('common:source'), enabled: batch.finished > 0, run: () => exportText('original') },
-              { id: 'both', label: t('common:both'), enabled: batch.finished > 0, run: () => exportText('both') }
+              { id: 'translated', label: t('file:text_translated'), enabled: batch.finished > 0, run: () => exportText('translated') },
+              { id: 'original', label: t('file:text_source'), enabled: batch.finished > 0, run: () => exportText('original') },
+              { id: 'both', label: t('file:text_both'), enabled: batch.finished > 0, run: () => exportText('both') },
+              { id: 'pdf', separator: true, label: t('file:translated_pdf'), enabled: batch.finished > 0 && !pdfProgress, run: exportPdf }
             ]}
           />
         </span>

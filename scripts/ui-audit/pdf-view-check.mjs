@@ -1,7 +1,8 @@
 // ファイル翻訳の画像・PDF の表示操作の検査：回転した文字のページの自動回転、手動回転、
 // ← → のページ移動、拡大縮小（ボタン・キー・Ctrl＋ホイール）、拡大時のドラッグ移動。
 // 違反時は終了コード 1。使用：node scripts/ui-audit/pdf-view-check.mjs build [--out .shots]
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { PDFDocument } from 'pdf-lib';
 import { args, serve, init, MOCK, launch, wait, label, openPdfFixture, pasteImage } from './harness.mjs';
 
 const l = label('ja');
@@ -29,6 +30,7 @@ const RECORD = `(() => {
     }
     if (cmd === 'translate_image') window.__images.push({ size: await size(body) });
     if (cmd === 'export_document_text') window.__exported = body;
+    if (cmd === 'export_document_pdf') window.__pdf = body;
     return invoke(cmd, body, opts);
   };
 })();`;
@@ -113,7 +115,7 @@ expect((await zoomText()) === '100%', `0 キーで全体表示（${await zoomTex
 // 4. ← → のページ移動（複数ページの PDF）
 await pg.evaluate((r) => {
   window.__mock.pick_input_files = ['C:\\docs\\report.pdf'];
-  window.__mock.translate_document_page = { ...r, image_size: [2000, 1556], blocks: [{ source: 'Hello', translation: 'こんにちは', bbox: [100, 100, 400, 40], line_height: 40, colors: null, same_language: false, align: 'left', lines: [[100, 100, 400, 40]] }] };
+  window.__mock.translate_document_page = { ...r, image_size: [2000, 1556], blocks: [{ source: 'Hello', translation: 'こんにちは', bbox: [100, 100, 400, 40], line_height: 40, colors: { background: [255, 0, 0], foreground: [0, 0, 0] }, same_language: false, align: 'left', lines: [[100, 100, 400, 40]] }] };
 }, RESULT);
 const pagesBefore = await pg.evaluate(() => window.__pages.length);
 await openPdfFixture(pg, l);
@@ -135,13 +137,44 @@ await wait(pg, 500);
 const translated = (await pg.evaluate(() => window.__pages.length)) - pagesBefore;
 expect(translated === 3, `全 3 ページを 1 回ずつ翻訳（翻訳要求 ${translated} 件）`);
 await pg.evaluate(() => { window.__mock.export_document_text = 'C:\\docs\\report.ja.txt'; });
-await pg.getByRole('button', { name: l('common:export_text') }).click();
-await pg.getByRole('menuitem', { name: l('common:both') }).click();
+await pg.getByRole('button', { name: l('common:export') }).click();
+await pg.getByRole('menuitem', { name: l('file:text_both') }).click();
 await pg.waitForFunction(() => window.__exported, null, { timeout: 3000 });
 const exported = await pg.evaluate(() => window.__exported);
 const heads = (exported.text.match(/^■ .*$/gm) ?? []).length;
 expect(exported.name === 'report.ja.txt' && heads === 3, `テキスト出力（${exported.name}、見出し ${heads} 件）`);
 if (out) await pg.screenshot({ path: `${out}/batch.png` });
+
+// 翻訳済み PDF：全ページ（原寸）、訳文の箱を重ね描き
+await pg.getByRole('button', { name: l('common:export') }).click();
+await pg.getByRole('menuitem', { name: l('file:translated_pdf') }).click();
+await pg.waitForFunction(() => window.__pdf, null, { timeout: 15000 });
+const pdf = await pg.evaluate(async () => {
+  const body = window.__pdf;
+  const n = new DataView(body.buffer, body.byteOffset).getUint32(0, true);
+  const meta = JSON.parse(new TextDecoder().decode(body.subarray(4, 4 + n)));
+  const bytes = body.subarray(4 + n);
+  let text = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) text += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  // 先頭ページの画像（JPEG）：訳文の箱（背景色の塗り）の確認
+  const start = bytes.indexOf(0xff, bytes.findIndex((b, i) => b === 0xff && bytes[i + 1] === 0xd8 && bytes[i + 2] === 0xff));
+  let end = start;
+  while (end < bytes.length - 1 && !(bytes[end] === 0xff && bytes[end + 1] === 0xd9)) end++;
+  const bmp = await createImageBitmap(new Blob([bytes.subarray(start, end + 2)], { type: 'image/jpeg' }));
+  const c = new OffscreenCanvas(bmp.width, bmp.height);
+  const g = c.getContext('2d');
+  g.drawImage(bmp, 0, 0);
+  const k = bmp.width / 2000;
+  const [r, gr, b] = g.getImageData(Math.round(490 * k), Math.round(135 * k), 1, 1).data;
+  return { name: meta.name, header: text.slice(0, 5), b64: btoa(text), red: r > 200 && gr < 80 && b < 80, size: [bmp.width, bmp.height] };
+});
+expect(pdf.header === '%PDF-' && pdf.name === 'report.ja.pdf', `PDF 出力（${pdf.name}）`);
+const doc = await PDFDocument.load(Buffer.from(pdf.b64, 'base64'));
+if (out) writeFileSync(`${out}/translated.pdf`, Buffer.from(pdf.b64, 'base64'));
+pdf.pages = doc.getPageCount();
+pdf.boxes = doc.getPages().map((p) => { const { width, height } = p.getSize(); return [Math.round(width), Math.round(height)]; });
+expect(pdf.pages === 3 && pdf.boxes.every(([w, h]) => w > 100 && w < 2000 && h > 100), `全 3 ページを原寸で配置（${pdf.pages} ページ、${pdf.boxes.map((x) => x.join('×')).join('・')}）`);
+expect(pdf.red, `訳文の箱を重ね描き（先頭ページ ${pdf.size.join('×')}）`);
 
 // 6. ペースト画像：回転で縦横を入替
 await pasteImage(pg);
