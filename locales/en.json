@@ -312,6 +312,8 @@
   "file:text_source": "Text (source)",
   "file:text_translated": "Text (translation)",
   "file:translated_pdf": "Translated PDF",
+  "file:untranslated_exported_as_source": "{n} untranslatable item(s) exported as source",
+  "file:waiting_to_export": "Translating before export",
   "glossary-editor:all_languages": "All languages",
   "glossary-editor:delete_term_n": "Delete term {n}",
   "glossary-editor:e_g_admin_console": "e.g. Admin console",

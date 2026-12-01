@@ -168,4 +168,60 @@ describe('SheetBatch', () => {
     await settle();
     expect(calls.filter((c) => c.endsWith(':en:0')).sort()).toEqual(['0:en:0', '1:en:0', '2:en:0']);
   });
+
+  it('drains every item left after a stop before an export', async () => {
+    const { batch, calls, hold, held } = fake(4);
+    hold.add(1);
+    await batch.request(0, 'ja', 1);
+    await settle();
+    batch.stop();
+    held.get(1)!();
+    await settle();
+    expect(batch.running).toBe(false);
+    expect(batch.finished).toBe(2);
+    expect(await batch.drain()).toBe(true);
+    expect(calls).toEqual(['0:ja:1', '1:ja:0', '2:ja:0', '3:ja:0']);
+    expect(batch.finished).toBe(4);
+  });
+
+  it('retries failed items once when draining and reports the ones still failing', async () => {
+    const { batch, calls } = fake(3, [1]);
+    await batch.request(0, 'ja', 1);
+    await settle();
+    expect(batch.failed).toBe(1);
+    expect(await batch.drain()).toBe(true);
+    expect(calls.filter((c) => c === '1:ja:0')).toHaveLength(2);
+    expect(batch.failed).toBe(1);
+  });
+
+  it('ends a drain as incomplete on a stop or a new list', async () => {
+    const { batch, hold, held } = fake(3);
+    hold.add(1);
+    await batch.request(0, 'ja', 1);
+    await settle();
+    const stopped = batch.drain();
+    batch.stop();
+    held.get(1)!();
+    expect(await stopped).toBe(false);
+    hold.add(2);
+    const replaced = batch.drain();
+    await settle();
+    batch.reset(5);
+    expect(await replaced).toBe(false);
+  });
+
+  it('resolves a drain at once when every item is done', async () => {
+    const { batch } = fake(2);
+    await batch.request(0, 'ja', 1);
+    await settle();
+    expect(batch.finished).toBe(2);
+    expect(await batch.drain()).toBe(true);
+  });
+
+  it('does not complete a drain before the first request sets the language', async () => {
+    const { batch, calls } = fake(3);
+    expect(batch.target).toBeNull();
+    expect(await batch.drain()).toBe(false);
+    expect(calls).toEqual([]);
+  });
 });

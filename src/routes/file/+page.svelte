@@ -170,8 +170,29 @@
     view = 'image';
   }
 
-  /** 一括翻訳の書出し（翻訳済みの項目のみ）。 */
+  /** 出力前の全項目の翻訳の待機中。 */
+  let exportWaiting = $state(false);
+
+  /**
+   * 出力前の翻訳：未翻訳の項目（中止中・失敗済みを含む）を一括翻訳し、完了まで待機。
+   * 中止・一覧の入替時は出力を取消（false）。翻訳不可の項目の残存は件数を通知（原文で出力）。
+   */
+  async function translateAllForExport(): Promise<boolean> {
+    if (exportWaiting || pdfProgress) return false;
+    const list = sheets;
+    exportWaiting = true;
+    try {
+      if (!(await batch.drain()) || sheets !== list) return false;
+    } finally {
+      exportWaiting = false;
+    }
+    if (batch.failed > 0) notify(t('file:untranslated_exported_as_source', { n: batch.failed }));
+    return true;
+  }
+
+  /** 一括翻訳の書出し（出力前に全項目を翻訳）。 */
   async function exportText(content: DocumentTextContent) {
+    if (!(await translateAllForExport())) return;
     const target = batch.target ?? 'ja';
     const text = documentText(
       sheets.map((item) => ({ title: sheetName(item), blocks: resultOf(item, target)?.blocks ?? [] })),
@@ -190,13 +211,15 @@
   let pdfProgress = $state<{ done: number; total: number } | null>(null);
   /** 翻訳済み PDF の出力の中止の要求。 */
   let pdfCancel = false;
+  /** 出力の不可（出力前の翻訳・PDF の作成中、訳文言語の未確定）。 */
+  const exporting = $derived(exportWaiting || pdfProgress !== null || batch.target == null);
 
   /**
-   * 翻訳済み PDF の出力：全項目を 1 ページずつ（翻訳済みは訳文の重ね描き、未翻訳は原画像）。
+   * 翻訳済み PDF の出力：出力前に全項目を翻訳し、1 ページずつ訳文を重ね描き（翻訳不可の項目は原画像）。
    * PDF のページは原寸（ポイント）、画像は 96 dpi 換算。一覧の入替時は中断。
    */
   async function exportPdf() {
-    if (pdfProgress) return;
+    if (!(await translateAllForExport())) return;
     const list = sheets;
     const target = batch.target ?? 'ja';
     const fontFamily =
@@ -654,6 +677,9 @@
   {:else if sheets.length > 1 && !batch.running && batch.finished < batch.total}
     <button class="sbtn" onclick={() => batch.resume()}><Play class="h-3.5 w-3.5" />{t('subtitle:resume')}</button>
   {/if}
+  {#if exportWaiting}
+    <span class="text-sm text-ink-muted" role="status">{t('file:waiting_to_export')}</span>
+  {/if}
   <!-- 翻訳済み PDF の出力：進行・中止（字幕合成と同形式） -->
   {#if pdfProgress}
     <button class="sbtn" onclick={() => (pdfCancel = true)}>
@@ -668,10 +694,10 @@
       label={t('common:export')}
       buttonClass="sbtn"
       items={[
-        { id: 'translated', label: t('file:text_translated'), enabled: batch.finished > 0, run: () => exportText('translated') },
-        { id: 'original', label: t('file:text_source'), enabled: batch.finished > 0, run: () => exportText('original') },
-        { id: 'both', label: t('file:text_both'), enabled: batch.finished > 0, run: () => exportText('both') },
-        { id: 'pdf', separator: true, label: t('file:translated_pdf'), enabled: batch.finished > 0 && !pdfProgress, run: exportPdf }
+        { id: 'translated', label: t('file:text_translated'), enabled: !exporting, run: () => exportText('translated') },
+        { id: 'original', label: t('file:text_source'), enabled: !exporting, run: () => exportText('original') },
+        { id: 'both', label: t('file:text_both'), enabled: !exporting, run: () => exportText('both') },
+        { id: 'pdf', separator: true, label: t('file:translated_pdf'), enabled: !exporting, run: exportPdf }
       ]}
     />
   {/if}
