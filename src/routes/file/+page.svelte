@@ -696,7 +696,7 @@
   /** 一覧の消去：画像・PDF の全件と終了済みの音声・動画（処理中・待機中は維持）。 */
   async function clearList() {
     opens++;
-    shows++;
+    const seq = ++shows;
     closeDocs();
     sheets = [];
     sheetAt = 0;
@@ -707,6 +707,8 @@
     } catch (e) {
       error = parseError(e);
     }
+    // 消去の処理中の後発の表示要求（ペースト・取込・選択）を優先
+    if (seq !== shows) return;
     image = null;
     if (isJob(status)) await showMedia(null);
     else {
