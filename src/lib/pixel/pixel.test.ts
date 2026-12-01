@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { slantPolygon } from './slant';
-import { ROTORS, SELECTED_ANGLE, SIDE_WIDTH, dialGeometry, hitTest, labelPlacement, moonPart, moonRadius, rotorSize } from './dial';
+import { ROTORS, SELECTED_ANGLE, SIDE_WIDTH, dialGeometry, hitTest, homeFrame, moonPart, moonRadius, plateCenter, rotorSize } from './dial';
 import { homeDot, homeRegions, titleOffsets } from './home';
 import { inkBounds, slabCenterOrigin } from './pix';
 
@@ -44,12 +44,42 @@ describe('dialGeometry', () => {
     }
   });
 
-  it('魔法陣の外周は右側の情報欄と重複しない', () => {
-    // 論理 640×368（既定）・560×348（最小）、情報欄 324：外周の外縁（r + 20q）が情報欄の手前
-    for (const [w, h] of [[640, 368], [560, 348], [960, 456]]) {
-      const g = dialGeometry(w, h, 5, 0);
-      expect(g.cx + g.r + (20 * g.r) / 158).toBeLessThanOrEqual(w - SIDE_WIDTH);
-      expect(g.cx - g.r - (20 * g.r) / 158).toBeGreaterThanOrEqual(0);
+  it('魔法陣は外周まで表示領域内、情報欄は常に魔法陣の右隣', () => {
+    // 既定・横長・縦長・最小
+    for (const [w, h] of [[640, 368], [1100, 368], [640, 1080], [560, 318], [960, 456]]) {
+      const f = homeFrame(w, h);
+      const g = dialGeometry(w, h, 4, 0);
+      const outer = g.r + (20 * g.r) / 158;
+      expect(g.cx + outer).toBeLessThanOrEqual(f.side);
+      expect(g.cx - outer).toBeGreaterThanOrEqual(0);
+      expect(g.cy + outer).toBeLessThanOrEqual(h);
+      expect(g.cy - outer).toBeGreaterThanOrEqual(0);
+      expect(f.side + SIDE_WIDTH).toBeLessThanOrEqual(w);
+    }
+  });
+
+  it('構図の比率は縦横比によらず一定（余剰は余白）', () => {
+    const base = homeFrame(640, 368);
+    for (const [w, h] of [[1100, 368], [640, 1080], [900, 500]]) {
+      const f = homeFrame(w, h);
+      expect(f.r).toBe(base.r);
+      // 魔法陣の中心から情報欄までの距離も一定
+      expect(f.side - f.cx).toBe(base.side - base.cx);
+      // 1 組で中央配置
+      expect(Math.abs(f.cx - (base.cx / 640) * 640 - (w - 640) / 2)).toBeLessThanOrEqual(1);
+    }
+  });
+});
+
+describe('銘板', () => {
+  it('外周ルーン環上、ノードの延長線上', () => {
+    const g = dialGeometry(640, 368, 4, 0);
+    for (let i = 0; i < 4; i++) {
+      const c = plateCenter(g, i);
+      expect(Math.abs(Math.hypot(c.x - g.cx, c.y - g.cy) - g.r)).toBeLessThanOrEqual(1);
+      const n = g.nodes[i];
+      const cross = (n.x - g.cx) * (c.y - g.cy) - (n.y - g.cy) * (c.x - g.cx);
+      expect(Math.abs(cross) / (g.r * g.r)).toBeLessThan(0.02);
     }
   });
 });
@@ -65,43 +95,26 @@ describe('hitTest', () => {
   });
 });
 
-describe('labelPlacement', () => {
-  it('上部は上、下部は横、側面は下', () => {
-    expect(labelPlacement(-90)).toBe('above');
-    expect(labelPlacement(120)).toBe('left');
-    expect(labelPlacement(60)).toBe('right');
-    expect(labelPlacement(18)).toBe('below');
-    expect(labelPlacement(162)).toBe('below');
-  });
-});
-
 describe('homeDot', () => {
-  it('既定寸法は 2 倍表示、拡大率 125% は 2 端末画素', () => {
+  it('既定寸法は 2 倍表示（構図 640×368）', () => {
     expect(homeDot(1280, 736, 1)).toBe(2);
-    expect(homeDot(1280, 736, 1.25)).toBeCloseTo(1.6);
     expect(homeDot(1280, 736, 2)).toBe(2);
   });
-  it('最小寸法（1120×700）は 2 倍表示を維持', () => {
-    expect(homeDot(1120, 636, 1)).toBe(2);
+  it('既定の構図が収まる最大の倍率（小数可、比率維持）', () => {
+    // 1106×633（高さ 700px 未満）：高さ基準 633 / 368
+    expect(homeDot(1106, 633, 1)).toBeCloseTo(633 / 368);
+    // 横長 2212×633：高さ基準
+    expect(homeDot(2212, 633, 1)).toBeCloseTo(633 / 368);
+    // 縦長 1106×1811：幅基準
+    expect(homeDot(1106, 1811, 1)).toBeCloseTo(1106 / 640);
+    // 2354×1475：幅基準
+    expect(homeDot(2354, 1475, 1)).toBeCloseTo(2354 / 640);
+    // 拡大率 150%：CSS 寸法は端末画素の倍率で換算
+    expect(homeDot(1280, 608, 1.5)).toBeCloseTo(608 / 368);
   });
-  it('高さ不足は端末画素単位で縮小（見切れ防止）', () => {
-    // 1920×1080・150% の画面（作業領域 1280×672 相当）
-    expect(homeDot(1280, 608, 1.5)).toBeCloseTo(2 / 1.5);
-    expect(homeDot(1000, 560, 1)).toBe(1);
-  });
-  it('大きいウィンドウは配置全体を整数倍で拡大（比率維持）', () => {
-    // 2354×1539 のウィンドウ（ホーム領域 2354×1475）：4 倍表示、論理寸法は既定（640×368）と同等
-    expect(homeDot(2354, 1475, 1)).toBe(4);
-    // 2560×1440 の最大化：4 倍表示
-    expect(homeDot(2560, 1376, 1)).toBe(4);
-    // 1920×1200：3 倍表示
-    expect(homeDot(1920, 1136, 1)).toBe(3);
-    // 4K・150%（CSS 2560×1376）：6 端末画素へ拡大
-    expect(homeDot(2560, 1376, 1.5)).toBeCloseTo(6 / 1.5);
-  });
-  it('拡大は案内行を含む通常配置を維持できる場合のみ', () => {
-    // 1920×1080 の最大化（ホーム領域 1920×968）：3 倍では高さ 322 < 344、2 倍を維持
-    expect(homeDot(1920, 968, 1)).toBe(2);
+  it('下限は 1 端末画素', () => {
+    expect(homeDot(400, 300, 1)).toBe(1);
+    expect(homeDot(300, 200, 2)).toBe(0.5);
   });
 });
 

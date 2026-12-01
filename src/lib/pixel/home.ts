@@ -1,10 +1,10 @@
 /**
  * ホーム画面の描画（UI 第5案のモック準拠）。
  * 左：ルーン魔法陣、右：斜めの見出し帯・説明欄・エンジン欄・最近の翻訳。
- * 右側は画面右端基準、最近の翻訳と案内行は下端基準。縦の余白は高さに応じて圧縮。
+ * 魔法陣と情報欄は 1 組で中央配置（homeFrame）、情報欄は常に魔法陣の右隣。縦の余白は高さに応じて圧縮。
  */
 import { Pix, TITLE_FONT_FAMILY, TRI_H, TRI_W } from './pix';
-import { chip, drawDial, drawDialMotion, type DialItem } from './dial';
+import { chip, drawDial, drawDialMotion, homeFrame, SIDE_WIDTH, type DialItem } from './dial';
 import type { EngineState } from '../engine-status';
 import { t } from '../i18n';
 
@@ -14,8 +14,6 @@ const TRI_GAP = 4;
 /** 文字 s（描画原点 y）の字面の垂直中心へ三角を揃える描画位置。 */
 const triY = (p: Pix, s: string, y: number) => Math.round(y + p.inkMidY(s) - TRI_H / 2);
 
-/** 配置に必要な最小の論理寸法。これ未満はドットを縮小（homeDot）。 */
-export const HOME_MIN = { w: 560, h: 318 } as const;
 /** 案内行を表示する最小の高さ。未満は案内行を省略し、最近の翻訳を下端へ移動。 */
 const HINT_MIN_H = 344;
 /** 見出し帯の機能名の最大幅（論理画素）。右端の番号表示と非重複。 */
@@ -25,25 +23,18 @@ const TITLE_ROLL = 62;
 /** 右端の番号表示（分数）の占有幅（論理画素）。機能名の切抜き範囲から除外。 */
 const NUMBER_ROOM = 44;
 
-/**
- * 2 倍表示を超える拡大の条件（論理寸法の下限）。案内行を含む通常配置を維持できる寸法。
- * 大きいウィンドウでは配置全体（魔法陣・情報欄・文字）を整数倍で拡大し、比率を維持。
- */
-const HOME_FILL = { w: HOME_MIN.w, h: HINT_MIN_H } as const;
+/** 既定の構図の論理寸法（UI 第5案のモック）。 */
+const DESIGN = { w: 640, h: 368 } as const;
 
 /**
- * 表示領域（CSS px）に対するドット 1 個の CSS 寸法。端末画素の整数倍から最大値を選択。
- * - 2 倍表示以下：最小の論理寸法（HOME_MIN）を満たす最大値。例：125% 表示は 2 端末画素 = 1.6 CSS px、低い画面は 1 段階縮小。
- * - 2 倍表示超：通常配置の論理寸法（HOME_FILL）を満たす場合のみ拡大。例：2354×1475 は 4 端末画素（論理 588×368）。
+ * 表示領域（CSS px）に対するドット 1 個の CSS 寸法。
+ * 既定の構図（DESIGN）が収まる最大の倍率（小数可）：ウィンドウの縦横比・寸法によらず、
+ * 魔法陣・情報欄・文字の比率を維持したまま拡縮。余剰は構図の上下・左右の余白。
+ * 下限は 1 端末画素（未満は論理寸法を縮小し、情報欄の上端を圧縮）。
  */
 export function homeDot(cssW: number, cssH: number, dpr: number): number {
-  const W = cssW * dpr;
-  const H = cssH * dpr;
-  const fits = (d: number, m: { w: number; h: number }) => Math.floor(W / d) >= m.w && Math.floor(H / d) >= m.h;
-  const base = Math.max(1, Math.floor(2 * dpr + 1e-6));
-  for (let d = Math.floor(Math.min(W / HOME_FILL.w, H / HOME_FILL.h)); d > base; d--) if (fits(d, HOME_FILL)) return d / dpr;
-  for (let d = base; d > 1; d--) if (fits(d, HOME_MIN)) return d / dpr;
-  return 1 / dpr;
+  const u = Math.min((cssW * dpr) / DESIGN.w, (cssH * dpr) / DESIGN.h);
+  return Math.max(1, u) / dpr;
 }
 
 export interface HomeView {
@@ -89,24 +80,31 @@ const RIGHT_MARGIN = 14;
 const COL_X = 330;
 const COL_W = 296;
 
-/** 右側の情報欄の縦位置。高さ不足時は上端の余白を圧縮。 */
-function column(h: number) {
+/**
+ * 右側の情報欄の配置。左端は魔法陣の右隣（homeFrame の side）、上端は魔法陣の上端と一致。
+ * 高さ不足時は上端を圧縮。dx は旧来の右端基準（640 幅のモック）の原点、right は情報欄の右端。
+ */
+function column(w: number, h: number) {
+  const { cy, r, side } = homeFrame(w, h);
+  const right = side + SIDE_WIDTH;
+  const dx = right - 640;
+  const need = h >= HINT_MIN_H ? 337 : 311;
   // 偶数へ切捨て：各段の位置を表示 4px の格子へ整列
-  const top = Math.max(6, Math.min(32, h - (h >= HINT_MIN_H ? 337 : 311))) & ~1;
-  return { top, chips: top + 74, desc: top + 102, engines: top + 180 };
+  const top = Math.max(6, Math.min(cy - Math.round(r * (1 + 20 / 158)) + 2, h - need)) & ~1;
+  const recent = Math.min(top + 286, h - (h >= HINT_MIN_H ? 52 : 26));
+  return { dx, mx: dx - RIGHT_MARGIN, right, top, chips: top + 74, desc: top + 102, engines: top + 180, recent, hint: recent + 32 };
 }
 
 /** 右側の情報欄の各領域（論理座標）。 */
 export function homeRegions(w: number, h: number): Record<HomeRegion, Rect> {
-  const mx = w - 640 - RIGHT_MARGIN;
-  const c = column(h);
-  const dx = w - 640;
+  const c = column(w, h);
+  const { dx, mx } = c;
   return {
     // 見出し帯（番号表示の手前まで）：「▶ Enterで開始」と同一処理
-    title: { x: dx + 312, y: c.top, w: w - NUMBER_ROOM - (dx + 312), h: 62 },
+    title: { x: dx + 312, y: c.top, w: c.right - NUMBER_ROOM - (dx + 312), h: 62 },
     go: { x: mx + 480, y: c.desc + 43, w: 146, h: 22 },
     engines: { x: mx + COL_X, y: c.engines, w: COL_W, h: 94 },
-    recent: { x: mx + COL_X, y: h - (h >= HINT_MIN_H ? 52 : 26), w: COL_W, h: 20 }
+    recent: { x: mx + COL_X, y: c.recent, w: COL_W, h: 20 }
   };
 }
 
@@ -125,11 +123,11 @@ export function drawHomeMotion(p: Pix, v: Pick<HomeView, 'items' | 'selected' | 
 
 /** 静止層（文字・枠・ノード）。背景は透明、動作層の上へ重ねる。 */
 export function drawHome(p: Pix, v: HomeView) {
-  const { w, h } = p;
-  const dx = w - 640;
-  const mx = dx - RIGHT_MARGIN;
-  const c = column(h);
-  const R = homeRegions(w, h);
+  const { h } = p;
+  const c = column(p.w, h);
+  const { dx, mx } = c;
+  const w = c.right;
+  const R = homeRegions(p.w, h);
 
   drawDial(p, { items: v.items, selected: v.selected, hover: v.hover, turn: v.turn, anchor: { x: dx + 330, y: c.top + 48 } });
 
@@ -215,6 +213,6 @@ export function drawHome(p: Pix, v: HomeView) {
     p.text(p.fit(v.recent.text, timeR - timeW - 12 - (Rr.x + 54)), Rr.x + 54, Rr.y + 2, 6);
   } else p.text(t('home:no_history'), Rr.x + 54, Rr.y + 2, 3);
 
-  // 案内行：情報欄の右端（説明欄の右下角）へ揃える
-  if (h >= HINT_MIN_H) p.text(p.fit(v.hint, COL_W + 20), mx + COL_X + COL_W, h - 20, 3, { align: 'right' });
+  // 案内行：情報欄の右端（説明欄の右下角）へ揃え、最近の翻訳の直下
+  if (h >= HINT_MIN_H) p.text(p.fit(v.hint, COL_W + 20), mx + COL_X + COL_W, c.hint, 3, { align: 'right' });
 }

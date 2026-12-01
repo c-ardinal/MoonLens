@@ -34,15 +34,35 @@ export const SELECTED_ANGLE = -54;
 export const SIDE_WIDTH = 324;
 export const NODE_HIT_RADIUS = 26;
 
+/** 外周の外縁（光点の周回・点線環）の半径比。r + 20q（q = r / 158）。 */
+const OUTER = 1 + 20 / 158;
+/** 魔法陣の幅に対する外周ルーン環の半径比（左右の余白を含む区画幅 = r / RADIUS_RATIO）。 */
+const RADIUS_RATIO = 0.44;
+/** 既定の構図（論理 640×368）の半径。拡大は homeDot の倍率で行い、構図の比率を維持。 */
+const DESIGN_R = Math.floor((640 - SIDE_WIDTH) * RADIUS_RATIO);
+/** 魔法陣の上下の余白（論理画素）。 */
+const DIAL_PAD = 6;
+
 /**
- * 論理解像度 w×h の配置。魔法陣は下端へはみ出す前提の大きさ。
- * selected は小数も可（回転演出の途中経過）。外周は情報欄（右端から reserve）の手前で完結。
+ * ホームの骨格：魔法陣の中心・半径と、右側の情報欄の左端（side）。
+ * 魔法陣と情報欄（幅 reserve）を 1 組として中央へ配置し、情報欄は常に魔法陣の右側。
+ * 半径は既定の構図（DESIGN_R）が上限：拡大は homeDot の倍率で行い、構図の比率を維持。
+ * 論理寸法が既定未満の場合のみ、外周まで表示領域へ収まる寸法へ縮小。
+ */
+export function homeFrame(w: number, h: number, reserve = SIDE_WIDTH): { cx: number; cy: number; r: number; side: number } {
+  const free = Math.max(160, w - reserve);
+  const r = Math.max(40, Math.floor(Math.min(free * RADIUS_RATIO, (h - DIAL_PAD * 2) / (2 * OUTER), DESIGN_R)));
+  const slot = Math.min(free, Math.ceil(r / RADIUS_RATIO));
+  const left = Math.max(0, Math.floor((w - slot - reserve) / 2));
+  return { cx: left + Math.round(slot / 2), cy: Math.round(h / 2), r, side: left + slot };
+}
+
+/**
+ * 論理解像度 w×h の配置（homeFrame 準拠）。
+ * selected は小数も可（回転演出の途中経過）。外周は情報欄の手前で完結。
  */
 export function dialGeometry(w: number, h: number, count: number, selected: number, reserve = SIDE_WIDTH): DialGeometry {
-  const free = Math.max(160, w - reserve);
-  const r = Math.round(Math.min(h * 0.43, free * 0.44));
-  const cx = Math.round(free * 0.5);
-  const cy = Math.round(h * 0.6);
+  const { cx, cy, r } = homeFrame(w, h, reserve);
   const step = 360 / Math.max(1, count);
   const rn = r * 0.76;
   const nodes = Array.from({ length: count }, (_, i) => {
@@ -67,17 +87,42 @@ export function hitTest(geo: DialGeometry, x: number, y: number): number | null 
   return best;
 }
 
-/** 項目名の配置：上部ノードは上、下部ノードは横、他は下。 */
-export function labelPlacement(angle: number): 'above' | 'below' | 'left' | 'right' {
-  const t = (angle * Math.PI) / 180;
-  const s = Math.sin(t);
-  if (s < -0.5) return 'above';
-  if (s > 0.5) return Math.cos(t) >= 0 ? 'right' : 'left';
-  return 'below';
+/** 銘板の中心：外周ルーン環（半径 r）上、ノードの角度の延長線上。 */
+export function plateCenter(geo: DialGeometry, i: number): { x: number; y: number } {
+  const t = (geo.nodes[i].angle * Math.PI) / 180;
+  return { x: Math.round(geo.cx + geo.r * Math.cos(t)), y: Math.round(geo.cy + geo.r * Math.sin(t)) };
 }
 
-type Box = { x: number; y: number; w: number; h: number };
-const overlap = (a: Box, b: Box) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+/** 銘板の高さ（論理画素）。 */
+const PLATE_H = 20;
+
+/**
+ * 銘板：黒地・魔法陣と同色の枠線、両端へノードと同形の菱形。番号｜名称の 1 行。
+ * 中心 (x, y) 基準、右端は limit まで。下層のルーン環を黒地で遮蔽し、環へ埋め込む形。
+ */
+function plate(p: Pix, x: number, y: number, num: string, label: string, hov: boolean, lock: boolean, limit: number) {
+  const nw = p.textW(num);
+  const w = nw + p.textW(label) + 22 + (lock ? 16 : 0);
+  // 表示領域・情報欄の手前へ収める（回転演出中の左右端の位置を含む）
+  const px = Math.max(4, Math.min(limit - w, Math.round(x - w / 2))),
+    py = Math.max(4, Math.min(p.h - PLATE_H - 4, Math.round(y - PLATE_H / 2)));
+  const fc = hov ? 9 : lock ? 3 : 5;
+  p.rect(px - 2, py - 2, w + 4, PLATE_H + 4, 0);
+  p.hl(px, py, w, fc);
+  p.hl(px, py + PLATE_H - 1, w, fc);
+  p.vl(px, py, PLATE_H, fc);
+  p.vl(px + w - 1, py, PLATE_H, fc);
+  p.diamond(px, py + PLATE_H / 2, 3, fc, 0);
+  p.diamond(px + w - 1, py + PLATE_H / 2, 3, fc, 0);
+  p.text(num, px + 6, py + 2, hov ? 9 : lock ? 3 : 4);
+  p.vl(px + 10 + nw, py + 4, PLATE_H - 8, 3);
+  p.text(label, px + 15 + nw, py + 2, hov ? 9 : lock ? 3 : 6);
+  if (lock) {
+    const ex = px + w - 18;
+    p.line(ex, py + 6, ex + 8, py + 14, 7);
+    p.line(ex + 8, py + 6, ex, py + 14, 7);
+  }
+}
 
 function runeRing(p: Pix, cx: number, cy: number, r: number, n: number, set: readonly (readonly string[])[], c: Color) {
   const w = set[0][0].length,
@@ -283,13 +328,7 @@ export function drawDial(p: Pix, s: DialState, reserve = SIDE_WIDTH) {
     p.line(cx + 40 * Math.cos(a), cy + 40 * Math.sin(a), sel.x - 34 * Math.cos(a), sel.y - 34 * Math.sin(a), 5, [3, 2]);
   }
 
-  // ノード（本体を先に全描画、名札は重複回避の配置探索後に描画）
-  const boxes: Box[] = N.map((n, i) => {
-    const r = i === s.selected ? 31 : 22;
-    return { x: n.x - r, y: n.y - r, w: r * 2, h: r * 2 };
-  });
-  boxes.push({ x: cx - ri, y: cy - ri, w: ri * 2, h: ri * 2 }); // 内周・中心核
-  N.forEach((n, i) => i !== s.selected && boxes.push({ x: n.x + 13, y: n.y - 30, w: 10, h: 16 })); // 番号
+  // ノード
   s.items.forEach((item, i) => {
     const { x, y } = N[i];
     const on = i === s.selected,
@@ -304,31 +343,12 @@ export function drawDial(p: Pix, s: DialState, reserve = SIDE_WIDTH) {
     }
     p.icon(ICONS[item.icon], x - 8, y - 8, on ? 0 : lock ? 3 : hov ? 9 : 5, 2);
   });
-  const limit = p.w - reserve + 6; // 情報欄へ食込まない右端
+  // 銘板：番号と名称を外周ルーン環の上、各ノードの延長線上へ配置（選択項目は見出し帯が兼務）
+  const side = homeFrame(p.w, p.h, reserve).side + 6; // 情報欄へ食込まない右端
   s.items.forEach((item, i) => {
     if (i === s.selected) return;
-    const { x, y, angle } = N[i];
-    const hov = s.hover === i,
-      lock = !!item.locked;
-    p.text(String(i + 1), x + 13, y - 30, hov ? 6 : 3);
-    const w = p.textW(item.label) + 16 + (lock ? 16 : 0);
-    const at = (place: string): Box => {
-      const lx = place === 'left' ? x - 24 - w : place === 'right' ? x + 24 : Math.round(x - w / 2);
-      const ly = place === 'above' ? y - 46 : place === 'below' ? y + 26 : y - CHIP_H / 2;
-      return { x: Math.max(2, Math.min(limit - w, lx)), y: Math.max(2, Math.min(p.h - CHIP_H - 2, ly)), w, h: CHIP_H };
-    };
-    // 既定の配置→下→上→左→右の順に、ノード・既存の名札と重ならない位置を採用
-    const order = [labelPlacement(angle), 'below', 'above', 'left', 'right'];
-    const hit = (b: Box) => boxes.some((o) => overlap(b, o));
-    const box = order.map(at).find((b) => !hit(b)) ?? at(order[0]);
-    boxes.push(box);
-    chip(p, box.x, box.y, item.label, lock ? 3 : hov ? 0 : 5, hov ? 9 : 1);
-    if (lock) {
-      const ex = box.x + w - 12;
-      p.rect(ex - 2, box.y + 4, 13, 13, 0);
-      p.line(ex, box.y + 6, ex + 8, box.y + 14, 7);
-      p.line(ex + 8, box.y + 6, ex, box.y + 14, 7);
-    }
+    const { x, y } = plateCenter(geo, i);
+    plate(p, x, y, String(i + 1), item.label, s.hover === i, !!item.locked, side);
   });
   return geo;
 }
