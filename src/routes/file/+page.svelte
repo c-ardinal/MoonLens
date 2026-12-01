@@ -604,9 +604,9 @@
       sheets = [...sheets, ...built.sheets];
       batch.extend(sheets.length);
       error = null;
-      // 追加分の先頭（全件が既存の場合は最初のファイル）を表示
+      // 追加分の先頭（全件が既存の場合は最初のファイル）を表示。読込不可の項目は後続のファイルへ移行
       const at = built.sheets.length > 0 ? first : sheets.findIndex((x) => x.path === sheetPaths[0]);
-      if (at >= 0) await stepSheet(1, at - 1, fileRange(at));
+      if (at >= 0) await stepSheet(1, at - 1, { start: at, end: sheets.length });
       // 字幕生成側・PDF の読込の失敗を表示後も通知
       error ??= skipped ?? failure;
     }
@@ -627,6 +627,9 @@
    * 音声・動画の表示（`file`：ファイルの通番、null は処理対象へ追従）。字幕・再生対象を入替。
    */
   async function showMedia(file: number | null) {
+    // 表示要求中の画像・PDF の項目を破棄（後発の選択を優先）
+    shows++;
+    pendingAt = null;
     mediaFile = file != null && status.phase === 'running' && file === status.file ? null : file;
     error = null;
     view = 'media';
