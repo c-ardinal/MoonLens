@@ -312,6 +312,8 @@
   "file:text_source": "テキスト（原文）",
   "file:text_translated": "テキスト（訳文）",
   "file:translated_pdf": "翻訳版 PDF",
+  "file:untranslated_exported_as_source": "翻訳不可の {n} 件は原文で出力",
+  "file:waiting_to_export": "出力前の翻訳中",
   "glossary-editor:all_languages": "全言語",
   "glossary-editor:delete_term_n": "用語 {n} を削除",
   "glossary-editor:e_g_admin_console": "例：管理画面",

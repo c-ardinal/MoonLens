@@ -41,10 +41,12 @@ export class SheetBatch<R> {
   stopped = $state(false);
 
   #deps: BatchDeps<R>;
-  #target: string | null = null;
+  #target = $state<string | null>(null);
   #generation = 0;
   #requests: Request<R>[] = [];
   #current: Request<R> | null = null;
+  /** 完了待機（`drain`）の通知先：処理の終了時に完了の可否を通知。 */
+  #drains: ((complete: boolean) => void)[] = [];
   // eslint-disable-next-line svelte/prefer-svelte-reactivity -- 再描画の対象外（件数は failed へ反映）
   #failures = new Set<number>();
 
@@ -64,6 +66,7 @@ export class SheetBatch<R> {
     this.#requests = [];
     if (this.#current) this.#current.waiters.forEach((w) => w.fail(new BatchReset()));
     this.#current = null;
+    this.#settleDrains(false);
     this.#failures.clear();
     this.#target = null;
     this.total = total;
@@ -130,6 +133,24 @@ export class SheetBatch<R> {
     this.#kick();
   }
 
+  /**
+   * 全項目の翻訳の完了待機（出力前の翻訳）：中止中・失敗済みの項目を含めて再開し、処理の終了まで待機。
+   * 返却：完了（true）、中止・一覧の入替・訳文言語の未確定（false）。失敗の残存は `failed` で判定。
+   */
+  drain(): Promise<boolean> {
+    // 訳文言語の未確定（表示の最初の要求の前）：翻訳対象なし、完了扱い不可
+    if (this.#target == null) return Promise.resolve(false);
+    this.resume();
+    if (!this.running) return Promise.resolve(true);
+    return new Promise<boolean>((ok) => this.#drains.push(ok));
+  }
+
+  #settleDrains(complete: boolean) {
+    const drains = this.#drains;
+    this.#drains = [];
+    drains.forEach((ok) => ok(complete));
+  }
+
   /** 翻訳済みの項目数の再集計（回転・訳文言語の変更時）。 */
   recount() {
     this.#count();
@@ -191,7 +212,10 @@ export class SheetBatch<R> {
         this.#count();
       }
     } finally {
-      if (generation === this.#generation) this.running = false;
+      if (generation === this.#generation) {
+        this.running = false;
+        this.#settleDrains(!this.stopped);
+      }
     }
   }
 }
