@@ -112,5 +112,5 @@ test('CARGO_TARGET_DIR selects the scanned target dir', () => {
   let scanned;
   const { deps: d } = deps({ staleDirs: (dir) => ((scanned = dir), []) });
   prepareWindowsEnv({ Path: 'C:/Windows', CARGO_TARGET_DIR: '/mlt' }, d);
-  assert.equal(scanned, resolve('/mlt'));
+  assert.equal(scanned, resolve('C:/repo', 'src-tauri', '/mlt'));
 });
