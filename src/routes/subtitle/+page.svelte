@@ -337,7 +337,7 @@
    * 設定項目は最初から縦メニュー内へ名称付きで配置（ON/OFF は右端のスイッチ）。順：原文・読上 | 自動非表示。
    */
   const items = $derived<BarItem[]>([
-    addItem(t('subtitle:add_audio_translation_window'), addWindow),
+    addItem(t('subtitle:add_audio_translation_window'), t('subtitle:add_window_help'), addWindow),
     {
       kind: 'button',
       key: 'copy',
@@ -346,7 +346,8 @@
       keep: 3,
       icon: ClipboardCopy,
       label: t('common:copy'),
-      title: t('subtitle:copy_subtitles'),
+      title: t('common:copy'),
+      help: t('subtitle:copy_help'),
       disabled: view.lines.length === 0,
       run: copy
     },
@@ -358,7 +359,8 @@
       keep: 9,
       icon: Eraser,
       label: t('subtitle:clear_subtitles'),
-      title: t('subtitle:clear_subtitles_history_is_kept'),
+      title: t('subtitle:clear_subtitles'),
+      help: t('subtitle:clear_subtitles_history_is_kept'),
       disabled: view.lines.length === 0,
       run: () => (view = clear(view))
     },
@@ -373,9 +375,8 @@
       text: source,
       popup: true,
       pressed: menuOpen,
-      title:
-        t('subtitle:audio_source_source', { source }) +
-        (view.device ? `\n${t('subtitle:audio_source_device', { device: view.device })}` : ''),
+      title: t('subtitle:audio_source_source', { source }),
+      help: [t('subtitle:audio_source_help'), ...(view.device ? [t('subtitle:audio_source_device', { device: view.device })] : [])].join('\n'),
       run: toggleMenu
     },
     languageItem(
@@ -383,7 +384,12 @@
       conversation ? t('subtitle:your_language') : t('common:target_language'),
       targetLanguage,
       chooseTarget,
-      { side: 1, group: 2, keep: 6 }
+      {
+        side: 1,
+        group: 2,
+        keep: 6,
+        help: conversation ? t('subtitle:your_language_help') : t('subtitle:target_language_help')
+      }
     ),
     ...(conversation
       ? [
@@ -392,20 +398,21 @@
             t('subtitle:partner_language'),
             pair.partner,
             choosePartner,
-            { side: 1, group: 2, keep: 7 },
+            { side: 1, group: 2, keep: 7, help: t('subtitle:partner_language_help') },
             partnerOptions.map((o) => ({ value: o.code, label: t(o.label) })),
             ArrowLeftRight
           )
         ]
       : []),
-    originalItem(showOriginal, () => (showOriginal = !showOriginal), { side: 1, group: 3, menu: true }),
+    originalItem(showOriginal, () => (showOriginal = !showOriginal), {
+      side: 1,
+      group: 3,
+      menu: true,
+      help: t('subtitle:show_source_help')
+    }),
     speakItem(
       speakOn && speakable,
-      !speakable
-        ? t('speech:unavailable_for_whole_pc')
-        : speakOn
-          ? t('speech:read_aloud_on_subtitle')
-          : t('speech:read_aloud_off_subtitle'),
+      speakable ? t('speech:read_aloud_help_subtitle') : t('speech:unavailable_for_whole_pc'),
       toggleSpeak,
       { side: 1, group: 3, menu: true },
       !speakable
@@ -418,7 +425,7 @@
       toggleAttach,
       { side: 1, group: 4, keep: 10 }
     ),
-    ...windowItems(maximized, toggleMaximize, close, 4, { pinned, run: togglePin })
+    ...windowItems(maximized, toggleMaximize, close, 4, { pinned, run: togglePin }, t('subtitle:maximize_help'))
   ]);
 
   function close() {

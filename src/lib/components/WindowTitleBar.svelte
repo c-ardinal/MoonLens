@@ -142,7 +142,7 @@
 <svelte:window onpointerdown={outside} onblur={() => (menuOpen = false)} />
 
 {#snippet select(s: BarSelect, inMenu: boolean)}
-  <label class={inMenu ? 'mi sel-row' : 'tb sel-row'} use:tooltip={s.label}>
+  <label class={inMenu ? 'mi sel-row' : 'tb sel-row'} use:tooltip={{ head: s.label, body: s.help }}>
     {#if inMenu}<s.icon class="h-4 w-4" /><span class="lb">{s.label}</span>{:else if s.prefix}<s.prefix
         class="h-3 w-3 flex-none opacity-70"
         aria-hidden="true"
@@ -193,7 +193,7 @@
       aria-label={it.label}
       disabled={it.disabled}
       onclick={() => run(it, false)}
-      use:tooltip={it.title}
+      use:tooltip={{ head: it.title, body: it.help }}
     >
       <it.icon class="h-4 w-4 flex-none {it.spin ? 'animate-spin' : ''}" />
       {#if it.text}<span class="tx">{it.text}</span>{/if}
@@ -243,7 +243,7 @@
             aria-checked={it.popup ? undefined : it.pressed}
             disabled={it.disabled}
             onclick={() => run(it, true)}
-            use:tooltip={it.title}
+            use:tooltip={{ head: it.title, body: it.help }}
           >
             <it.icon class="h-4 w-4 {it.spin ? 'animate-spin' : ''}" /><span class="lb">{it.text ?? it.label}</span>
             {#if it.toggle}<Switch on={!!it.pressed} />{/if}

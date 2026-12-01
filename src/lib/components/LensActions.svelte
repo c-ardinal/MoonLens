@@ -132,13 +132,18 @@
   } = $props();
 
   const displayOptions = $derived(DISPLAY_MODES.map((m) => ({ value: m.value, label: t(m.label) })));
+  /** 表示形式の概要（選択肢の表示順に各 1 行）。 */
+  const displayHelp = $derived(DISPLAY_MODES.map((m) => t(m.help)).join('\n'));
   const readModeOptions = $derived([
     { value: 'ui', label: t('lens-actions:read_mode_option_ui') },
     { value: 'subtitle', label: t('lens-actions:read_mode_option_subtitle') }
   ]);
+  const readModeHelp = $derived(
+    [t('lens-actions:read_mode_option_ui_help'), t('lens-actions:read_mode_option_subtitle_help')].join('\n')
+  );
 
   const items = $derived<BarItem[]>([
-    addItem(t('lens-actions:add_window_same_size_placed_alongside'), onadd),
+    addItem(t('lens-actions:add_window'), t('lens-actions:add_window_help'), onadd),
     ...(FIT_TO_SUBTITLES_ENABLED
       ? [
           {
@@ -175,6 +180,7 @@
       icon: RefreshCw,
       label: t('lens-actions:recapture'),
       title: t('lens-actions:recapture'),
+      help: t('lens-actions:recapture_help'),
       disabled: busy,
       spin: busy,
       run: onrefresh
@@ -188,6 +194,7 @@
       icon: ClipboardCopy,
       label: t('common:copy'),
       title: t('lens-actions:copy_ctrl_c'),
+      help: t('lens-actions:copy_help'),
       disabled: !hasText,
       run: oncopy
     },
@@ -200,6 +207,7 @@
       icon: Languages,
       label: t('lens-actions:explain'),
       title: t('lens-actions:explain'),
+      help: t('lens-actions:explain_help'),
       disabled: !hasText,
       run: onexplain
     },
@@ -211,9 +219,8 @@
       menu: true,
       icon: Radio,
       label: t('common:continuous'),
-      title: continuous
-        ? t('lens-actions:continuous_on_retranslates_when_the_screen')
-        : t('lens-actions:continuous_off_click_to_follow_screen'),
+      title: t('common:continuous'),
+      help: t('lens-actions:continuous_help'),
       pressed: continuous,
       toggle: true,
       run: oncontinuous
@@ -226,12 +233,18 @@
       menu: true,
       icon: readMode === 'ui' ? AppWindow : Captions,
       label: t('lens-actions:read_mode'),
+      help: readModeHelp,
       value: readMode,
       options: readModeOptions,
       widthEm: textEm(readModeOptions.find((o) => o.value === readMode)?.label ?? ''),
       onchange: (v) => onreadmode?.(v as LensReadMode)
     },
-    languageItem('language', t('common:target_language'), targetLanguage, onlanguage, { side: 1, group: 2, keep: 6 }),
+    languageItem('language', t('common:target_language'), targetLanguage, onlanguage, {
+      side: 1,
+      group: 2,
+      keep: 6,
+      help: t('lens-actions:target_language_help')
+    }),
     {
       kind: 'select',
       key: 'display',
@@ -240,6 +253,7 @@
       menu: true,
       icon: Layers,
       label: t('lens-display:display_mode'),
+      help: displayHelp,
       value: display,
       options: displayOptions,
       widthEm: textEm(displayOptions.find((o) => o.value === display)?.label ?? ''),
@@ -254,21 +268,27 @@
       icon: TextSelect,
       label: t('lens-actions:show_text'),
       title: t('lens-actions:show_text'),
+      help: t('lens-actions:show_text_help'),
       pressed: showText,
       toggle: true,
       run: ontext
     },
-    originalItem(showOriginal, onoriginal, { side: 1, group: 3, keep: 8 }, !hasText),
+    originalItem(
+      showOriginal,
+      onoriginal,
+      { side: 1, group: 3, keep: 8, help: t('lens-actions:show_source_help') },
+      !hasText
+    ),
     speakItem(
       speak,
-      speak ? t('speech:read_aloud_on_window') : t('speech:read_aloud_off_window'),
+      t('speech:read_aloud_help_window'),
       () => onspeak?.(),
       { side: 1, group: 3, menu: true }
     ),
     operateItem(operate, operateKey, onoperate, { side: 1, group: 4, keep: 11 }),
     autoHideItem(autoHide, autoHideKey, onautohide, { side: 1, group: 4, menu: true }),
     attachItem(attachedTo, attachOpen, onattach, { side: 1, group: 4, keep: 10 }),
-    ...windowItems(maximized, onmaximize, onclose, 4, { pinned, run: onpin })
+    ...windowItems(maximized, onmaximize, onclose, 4, { pinned, run: onpin }, t('lens-actions:maximize_help'))
   ]);
 </script>
 
