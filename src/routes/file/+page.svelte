@@ -230,6 +230,7 @@
       const first = list[0]?.path ?? '';
       const name = translatedPdfName(first, target);
       const pdf = await buildPdf(pages, name.replace(/\.pdf$/, ''));
+      if (pdfCancel) return;
       const path = await exportDocumentPdf(name, first || null, pdf);
       if (path) notify(t('common:exported_file', { file: baseName(path) }));
     } catch (e) {
