@@ -162,6 +162,7 @@ async function paintBlock(ctx: CanvasRenderingContext2D, l: BlockLayout, fontFam
     if (layout.vertical) {
       // 縦書き：列の中央へ 1 字ずつ（上→下）
       ctx.textAlign = 'center';
+      ctx.fillStyle = paint.color;
       let y = line.top + size / 2;
       for (const ch of line.text) {
         drawText(ctx, ch, line.left + line.width / 2, y, paint.outline, size);
