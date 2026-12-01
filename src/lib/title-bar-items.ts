@@ -41,6 +41,8 @@ interface Placement {
   keep?: number;
   /** 設定項目（ON/OFF・選択）：最初から縦メニュー内へ名称付きで配置。 */
   menu?: boolean;
+  /** ツールチップの本文（機能の概要、改行可）。見出しはボタン：`title`、選択欄：`label`。 */
+  help?: string;
 }
 
 /** ボタン。`text` 付きは名称を併記（音源選択など）。 */
@@ -49,6 +51,7 @@ export interface BarButton extends Placement {
   icon: Icon;
   /** 縦メニューでの名称。 */
   label: string;
+  /** ツールチップの見出し（機能名・ショートカット・吸着先等）。 */
   title: string;
   /** タイトルバー上の併記文字（省略時はアイコンのみ）。 */
   text?: string;
@@ -84,7 +87,7 @@ export interface BarMore extends Placement {
 export type BarItem = BarButton | BarSelect | BarMore;
 
 /** ウィンドウ追加（左端）。 */
-export const addItem = (title: string, run: () => void): BarButton => ({
+export const addItem = (title: string, help: string, run: () => void): BarButton => ({
   kind: 'button',
   key: 'add',
   side: 0,
@@ -92,10 +95,11 @@ export const addItem = (title: string, run: () => void): BarButton => ({
   icon: Plus,
   label: title,
   title,
+  help,
   run
 });
 
-/** 原文表示の切替。 */
+/** 原文表示の切替。`place.help`：ウィンドウ種別の概要。 */
 export const originalItem = (
   on: boolean,
   run: () => void,
@@ -107,17 +111,17 @@ export const originalItem = (
   ...place,
   icon: on ? Eye : EyeOff,
   label: t('common:show_source'),
-  title: t('lens-actions:toggle_source_translation'),
+  title: t('common:show_source'),
   pressed: on,
   toggle: true,
   disabled,
   run
 });
 
-/** 読上の切替。`title` はウィンドウ種別の説明。 */
+/** 読上の切替。`help` はウィンドウ種別の概要（読上不可時はその理由）。 */
 export const speakItem = (
   on: boolean,
-  title: string,
+  help: string,
   run: () => void,
   place: Omit<Placement, 'key'>,
   disabled = false
@@ -127,7 +131,8 @@ export const speakItem = (
   ...place,
   icon: on ? Volume2 : VolumeX,
   label: t('speech:read_aloud'),
-  title,
+  title: t('speech:read_aloud'),
+  help,
   pressed: on,
   toggle: true,
   disabled,
@@ -141,10 +146,8 @@ export const operateItem = (on: boolean, key: string, run: () => void, place: Om
   ...place,
   icon: on ? MousePointerClick : MousePointerBan,
   label: t('lens-actions:interact_mode'),
-  title:
-    (on
-      ? t('lens-actions:interact_mode_select_and_copy_translations')
-      : t('lens-actions:click_through_mode_clicks_pass_to_what')) + (key ? ` (${key})` : ''),
+  title: t('lens-actions:interact_mode') + (key ? ` (${key})` : ''),
+  help: t('lens-actions:interact_mode_help'),
   pressed: on,
   toggle: true,
   run
@@ -163,6 +166,7 @@ export const autoHideItem = (
   icon: on ? PanelTopDashed : PanelTop,
   label: t('settings:auto_hide_title_bar'),
   title: t('settings:auto_hide_title_bar') + (key ? ` (${key})` : ''),
+  help: t('settings:auto_hide_title_bar_help'),
   pressed: on,
   toggle: true,
   run
@@ -180,9 +184,8 @@ export const attachItem = (
   ...place,
   icon: Magnet,
   label: t('common:attach'),
-  title: attachedTo
-    ? t('lens-actions:attached_name_follows_moves_and_resizes', { name: attachedTo })
-    : t('lens-actions:attach_follow_another_apps_window'),
+  title: attachedTo ? t('common:attached_name', { name: attachedTo }) : t('common:attach'),
+  help: t('lens-actions:attach_help'),
   pressed: !!attachedTo || open,
   run
 });
@@ -199,7 +202,8 @@ export const pinItem = (
   ...place,
   icon: pinned ? Pin : PinOff,
   label: pinned ? t('lens-actions:unpin') : t('lens-actions:pin'),
-  title: pinned ? t('lens-actions:unpin') : t('lens-actions:pin_at_the_current_position'),
+  title: pinned ? t('lens-actions:unpin') : t('lens-actions:pin'),
+  help: t('lens-actions:pin_help'),
   pressed: pinned,
   disabled,
   run
@@ -207,14 +211,15 @@ export const pinItem = (
 
 /**
  * 縦メニュー・位置固定・最大化・閉じる（右端、常時表示）。`group`：設定群の最終分類。
- * 位置固定中は最大化、最大化中は位置固定が不可。
+ * 位置固定中は最大化、最大化中は位置固定が不可。`maximizeHelp`：最大化の概要（ウィンドウ種別）。
  */
 export const windowItems = (
   maximized: boolean,
   onmaximize: () => void,
   onclose: () => void,
   group: number,
-  pin: { pinned: boolean; run: () => void }
+  pin: { pinned: boolean; run: () => void },
+  maximizeHelp: string
 ): BarItem[] => [
   { kind: 'more', key: 'more', side: 1, group },
   pinItem(pin.pinned, pin.run, { side: 1, group: group + 1 }, maximized),
@@ -226,6 +231,7 @@ export const windowItems = (
     icon: maximized ? Minimize2 : Maximize2,
     label: maximized ? t('lens-actions:restore_size') : t('common:maximize'),
     title: maximized ? t('lens-actions:restore_size') : t('common:maximize'),
+    help: maximized ? t('lens-actions:restore_size_help') : maximizeHelp,
     disabled: pin.pinned,
     run: onmaximize
   },
