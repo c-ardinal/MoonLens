@@ -31,7 +31,7 @@
   import { SheetBatch } from '$lib/sheet-batch.svelte';
   import { documentText, documentTextName, type DocumentTextContent } from '$lib/document-text';
   import { buildPdf, pointsOfPixels, translatedPdfName, type PdfPageImage } from '$lib/pdf-export';
-  import { paintTranslatedPage } from '$lib/translated-page';
+  import { paintTranslatedPage, paintTranslation } from '$lib/translated-page';
   import { fileDrop, takeDropped } from '$lib/file-drop.svelte';
   import { openPdf, type PdfDocument, type RenderedPage } from '$lib/pdf-document';
   import { contextTail, isComplete } from '$lib/pdf-lines';
@@ -200,36 +200,60 @@
     const fontFamily =
       getComputedStyle(document.documentElement).getPropertyValue('--ml-font-plain').trim() || 'sans-serif';
     pdfProgress = { done: 0, total: list.length };
+    // JPEG 変換の待機中（変換は描画と別処理）は次項目の描画を並行実行。待機は常に 1 件まで（メモリ抑制）
+    let pending: Promise<void> | null = null;
     try {
       const pages: PdfPageImage[] = [];
+      const encode = async (canvas: HTMLCanvasElement, width: number, height: number) => {
+        try {
+          const blob = await new Promise<Blob | null>((ok) => canvas.toBlob(ok, 'image/jpeg', 0.92));
+          if (!blob) throw new Error('page image unavailable');
+          pages.push({ jpeg: new Uint8Array(await blob.arrayBuffer()), width, height });
+        } finally {
+          canvas.width = canvas.height = 0;
+        }
+        if (sheets === list) pdfProgress = { done: pages.length, total: list.length };
+      };
       for (const item of list) {
         const key = sheetKey(item.path, item.page);
         const doc = item.page == null ? null : docs.get(item.path);
-        let image: Uint8Array;
+        let canvas: HTMLCanvasElement;
         let points: [number, number] | null = null;
         if (doc && item.page != null) {
-          const rendered = await doc.page(item.page, turns.get(key));
-          image = rendered.png;
-          points = rendered.points;
+          // 描画結果へ直接重ね描き（PNG の変換・再読込とテキスト層の取得を省略）
+          const drawn = await doc.draw(item.page, turns.get(key));
+          canvas = drawn.canvas;
+          points = drawn.points;
+          try {
+            await paintTranslation(canvas, resultOf(item, target), fontFamily);
+          } catch (e) {
+            canvas.width = canvas.height = 0;
+            throw e;
+          }
         } else {
-          image = await rotateImage(new Uint8Array(await readImageFile(item.path)), turns.get(key) ?? 0);
+          const image = await rotateImage(new Uint8Array(await readImageFile(item.path)), turns.get(key) ?? 0);
+          canvas = await paintTranslatedPage(image, resultOf(item, target), fontFamily);
         }
-        if (sheets !== list) return;
-        const canvas = await paintTranslatedPage(image, resultOf(item, target), fontFamily);
-        const blob = await new Promise<Blob | null>((ok) => canvas.toBlob(ok, 'image/jpeg', 0.92));
         const [width, height] = points ?? pointsOfPixels(canvas.width, canvas.height);
-        canvas.width = canvas.height = 0;
-        if (!blob) throw new Error('page image unavailable');
-        pages.push({ jpeg: new Uint8Array(await blob.arrayBuffer()), width, height });
-        if (sheets !== list) return;
-        pdfProgress = { done: pages.length, total: list.length };
+        await pending;
+        pending = null;
+        if (sheets !== list) {
+          canvas.width = canvas.height = 0;
+          return;
+        }
+        pending = encode(canvas, width, height);
       }
+      await pending;
+      pending = null;
+      if (sheets !== list) return;
       const first = list[0]?.path ?? '';
       const name = translatedPdfName(first, target);
       const pdf = await buildPdf(pages, name.replace(/\.pdf$/, ''));
       const path = await exportDocumentPdf(name, first || null, pdf);
       if (path) notify(t('common:exported_file', { file: baseName(path) }));
     } catch (e) {
+      // 変換中の項目の失敗は破棄（未処理の例外を回避）
+      pending?.catch(() => {});
       notifyError(t('common:export_failed_error', { error: errorText(e) }));
     } finally {
       pdfProgress = null;

@@ -200,7 +200,19 @@ export async function paintTranslatedPage(
   ctx.fillRect(0, 0, canvas.width, canvas.height);
   ctx.drawImage(bitmap, 0, 0);
   bitmap.close();
-  if (!result?.image_size) return canvas;
+  await paintTranslation(canvas, result, fontFamily);
+  return canvas;
+}
+
+/** 原画像の描画済みの canvas へ訳文を重ね描き。`result` が null の場合は変更なし。 */
+export async function paintTranslation(
+  canvas: HTMLCanvasElement,
+  result: CaptureFlowResult | null,
+  fontFamily: string
+): Promise<void> {
+  if (!result?.image_size) return;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('canvas unavailable');
   const scale = result.image_size[0] / canvas.width;
   const probe = document.createElement('canvas').getContext('2d');
   if (!probe) throw new Error('canvas unavailable');
@@ -212,5 +224,4 @@ export async function paintTranslatedPage(
     };
   };
   for (const l of pageLayout(result, scale, measureFor)) await paintBlock(ctx, l, fontFamily);
-  return canvas;
 }
