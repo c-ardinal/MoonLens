@@ -672,8 +672,11 @@
       if (entry.selectable) await showMedia(entry.file);
       return;
     }
-    const at = lastPage.get(entry.file.path) ?? entry.file.first;
-    await showSheetAt(sheets[at]?.path === entry.file.path ? at : entry.file.first);
+    const { first, pages, path } = entry.file;
+    const kept = lastPage.get(path);
+    const at = kept != null && sheets[kept]?.path === path ? kept : first;
+    // 読込不可のページは当該ファイル内の後続のページへ移行
+    await stepSheet(1, at - 1, { start: first, end: first + pages });
   }
 
   /** 一覧の消去：画像・PDF の全件と終了済みの音声・動画（処理中・待機中は維持）。 */
