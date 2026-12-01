@@ -2,7 +2,7 @@
   import type { Settings } from '$lib/ipc';
   import { t } from '$lib/i18n';
   import { page } from '$app/state';
-  import { Minus, X } from 'lucide-svelte';
+  import { Maximize2, Minimize2, Minus, X } from 'lucide-svelte';
   import PixelLogo from './PixelLogo.svelte';
   import { getCurrentWindow } from '@tauri-apps/api/window';
   import { onDestroy, onMount } from 'svelte';
@@ -11,11 +11,22 @@
   import { setupGate } from '$lib/setup-gate.svelte';
 
   // The main window is frameless: this bar is its title bar (drag to
-  // move, double-click to maximize) and carries minimize / close. Close
-  // hides to the tray; quitting is in the tray menu and the palette.
+  // move, double-click to maximize) and carries minimize / maximize /
+  // close. Close hides to the tray; quitting is in the tray menu and the
+  // palette.
   async function minimize() {
     try {
       await getCurrentWindow().minimize();
+    } catch {
+      /* pure frontend dev */
+    }
+  }
+
+  /** 最大化状態：翻訳ウィンドウと同一方式（サイズ変更の都度に取得）で追従。 */
+  let maximized = $state(false);
+  function toggleMaximize() {
+    try {
+      getCurrentWindow().toggleMaximize().catch(() => {});
     } catch {
       /* pure frontend dev */
     }
@@ -36,6 +47,7 @@
     targetCode = s?.subtitle?.target_language ?? '';
   };
   let unlisten: (() => void) | undefined;
+  let unlistenResize: (() => void) | undefined;
   onMount(async () => {
     getSettings().then(apply).catch(() => {});
     try {
@@ -43,8 +55,23 @@
     } catch {
       /* pure frontend dev */
     }
+    try {
+      const win = getCurrentWindow();
+      const sync = () =>
+        win
+          .isMaximized()
+          .then((m) => (maximized = m))
+          .catch(() => {});
+      sync();
+      unlistenResize = await win.onResized(sync);
+    } catch {
+      /* pure frontend dev */
+    }
   });
-  onDestroy(() => unlisten?.());
+  onDestroy(() => {
+    unlisten?.();
+    unlistenResize?.();
+  });
 
   /** 翻訳・画像翻訳はホーム配下の機能画面：ホームを選択状態で表示。 */
   const HOME_PATHS = ['/', '/translate/', '/file/'];
@@ -81,6 +108,18 @@
     <div class="ctls" data-tauri-drag-region>
       <button class="ctl" title={t('app-nav:minimize')} aria-label={t('app-nav:minimize')} onclick={minimize}>
         <Minus class="h-6 w-6" />
+      </button>
+      <button
+        class="ctl"
+        title={maximized ? t('lens-actions:restore_size') : t('common:maximize')}
+        aria-label={maximized ? t('lens-actions:restore_size') : t('common:maximize')}
+        onclick={toggleMaximize}
+      >
+        {#if maximized}
+          <Minimize2 class="h-6 w-6" />
+        {:else}
+          <Maximize2 class="h-6 w-6" />
+        {/if}
       </button>
       <button class="ctl close" title={t('app-nav:hide_keeps_running_in_the_tray')} aria-label={t('app-nav:hide_keeps_running_in_the_tray')} onclick={() => hideMain().catch(() => {})}>
         <X class="h-6 w-6" />
