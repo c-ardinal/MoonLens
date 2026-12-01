@@ -5,6 +5,8 @@
 export interface ContextItem {
   id: string;
   label: string;
+  /** 補足（状態等、右側へ淡色で表示。図標ボタンのメニューのみ）。 */
+  detail?: string;
   /** 子項目付き（`children`）の項目は省略可（子メニューを展開）。 */
   run?: () => unknown;
   enabled?: boolean;

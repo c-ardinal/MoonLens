@@ -5,6 +5,9 @@
    */
   import type { Snippet } from 'svelte';
   import { t } from '$lib/i18n';
+  import { ChevronDown } from 'lucide-svelte';
+  import MenuButton from '$lib/components/MenuButton.svelte';
+  import type { FileChoice } from '$lib/file-list';
 
   let {
     name,
@@ -12,9 +15,12 @@
     ratio,
     status,
     actions,
+    files,
     children
   }: {
     name: string;
+    /** ファイル一覧（未指定・1 件のみ：ファイル名の表示のみ）。 */
+    files?: FileChoice;
     dragging?: boolean;
     /** 進行率（0〜1）。null：不明、undefined：進捗なし。 */
     ratio?: number | null;
@@ -33,7 +39,25 @@
   data-part="file-bar"
 >
   <div class="flex flex-wrap items-center gap-x-4 gap-y-2">
-    <p class="name truncate text-base font-medium" title={name}>{name}</p>
+    {#if files && (files.count > 1 || (files.at == null && files.count > 0))}
+      <div class="name flex items-center gap-2" data-part="file-choice">
+        <MenuButton
+          icon={ChevronDown}
+          title={t('file:switch_file')}
+          label={name}
+          items={files.items}
+          current={files.current}
+          align="left"
+          fill
+          buttonClass="choice inline-flex max-w-full items-center gap-1 text-base font-medium"
+        />
+        {#if files.at != null}
+          <span class="shrink-0 text-sm tabular-nums text-ink-muted">{t('file:file_position', { at: files.at, count: files.count })}</span>
+        {/if}
+      </div>
+    {:else}
+      <p class="name truncate text-base font-medium" title={name}>{name}</p>
+    {/if}
     {#if status}
       <p class="text-sm tabular-nums text-ink-muted" role="status">{@render status()}</p>
     {/if}
@@ -62,6 +86,14 @@
     flex: 0 1 auto;
     min-width: 0;
     margin: 0;
+  }
+  .name :global(.choice) {
+    padding: 0;
+    border-radius: var(--ml-radius-sm);
+  }
+  .name :global(.choice:hover),
+  .name :global(.choice:focus-visible) {
+    color: var(--ml-accent);
   }
   .bar {
     height: var(--ml-sp-2);

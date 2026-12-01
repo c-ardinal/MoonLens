@@ -501,10 +501,44 @@ pub struct Status {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Finished {
     pub name: String,
+    /// The file's number ([`Status::file`]): its subtitles stay for the
+    /// page to show and export again. `None` for a file that never
+    /// opened.
+    pub file: Option<u64>,
     /// `Done`, `Cancelled` or `Failed`.
     pub phase: Phase,
     pub cues: usize,
     pub error: Option<String>,
+    pub duration_ms: Option<u64>,
+    pub done_ms: u64,
+}
+
+impl Finished {
+    /// A file that could not be opened.
+    fn refused(path: &Path, e: OpenError) -> Self {
+        Self {
+            name: file_name(path),
+            file: None,
+            phase: Phase::Failed,
+            cues: 0,
+            error: Some(open_message(e)),
+            duration_ms: None,
+            done_ms: 0,
+        }
+    }
+
+    /// The job's file as it ends.
+    fn of(status: &Status) -> Self {
+        Self {
+            name: status.name.clone(),
+            file: Some(status.file),
+            phase: status.phase,
+            cues: status.cues,
+            error: status.error.clone(),
+            duration_ms: status.duration_ms,
+            done_ms: status.done_ms,
+        }
+    }
 }
 
 /// A change of the job: the new status and the subtitle that caused it,
@@ -522,8 +556,8 @@ pub type Notify = Arc<dyn Fn(Update) + Send + Sync>;
 
 /// The file subtitle job: one file at a time, the others of a batch
 /// waiting in turn, so memory stays that of one file. The subtitles of
-/// the last file stay for export until the next one starts; every file
-/// is also kept in history.
+/// every ended file stay (text only) for the page to show and export
+/// again until the list is cleared; every file is also kept in history.
 pub struct FileSubtitleService {
     settings: Arc<SettingsStore>,
     pipeline: Arc<Pipeline>,
@@ -542,15 +576,83 @@ struct Inner {
     lines: Vec<SubtitleLine>,
     /// Files waiting for their turn.
     queue: VecDeque<PathBuf>,
+    /// The ended files before the job's file, by number.
+    archive: Vec<Archived>,
     job: Option<JoinHandle<()>>,
     /// Counts the files: a stopped job that is still winding down must
     /// not write into the next one.
     run: u64,
 }
 
+/// The subtitles of an ended file.
+struct Archived {
+    file: u64,
+    path: PathBuf,
+    target_language: String,
+    lines: Vec<SubtitleLine>,
+}
+
+/// A file's subtitles as [`FileSubtitleService`] hands them out.
+struct Entry<'a> {
+    path: &'a Path,
+    target_language: &'a str,
+    lines: &'a [SubtitleLine],
+}
+
 impl Inner {
     fn sync_queue(&mut self) {
         self.status.queued = self.queue.iter().map(|p| file_name(p)).collect();
+    }
+
+    /// Move the job's file to the archive before another one starts.
+    fn archive_current(&mut self) {
+        if self.status.phase == Phase::Idle || self.status.file == 0 {
+            return;
+        }
+        let file = self.status.file;
+        if self.archive.iter().any(|a| a.file == file) {
+            return;
+        }
+        self.archive.push(Archived {
+            file,
+            path: std::mem::take(&mut self.path),
+            target_language: std::mem::take(&mut self.target_language),
+            lines: std::mem::take(&mut self.lines),
+        });
+    }
+
+    /// The subtitles of file `file` (`None`: the job's file). `None`
+    /// for a number the list no longer holds.
+    fn entry(&self, file: Option<u64>) -> Option<Entry<'_>> {
+        match file {
+            Some(n) if n != self.status.file => {
+                self.archive.iter().find(|a| a.file == n).map(|a| Entry {
+                    path: &a.path,
+                    target_language: &a.target_language,
+                    lines: &a.lines,
+                })
+            }
+            _ => (self.status.phase != Phase::Idle).then_some(Entry {
+                path: &self.path,
+                target_language: &self.target_language,
+                lines: &self.lines,
+            }),
+        }
+    }
+
+    /// Drop the ended files. A running job keeps its file and the files
+    /// waiting; otherwise the list empties.
+    fn clear(&mut self) {
+        self.archive.clear();
+        self.status.finished.clear();
+        if self.status.phase == Phase::Running {
+            return;
+        }
+        self.path = PathBuf::new();
+        self.target_language.clear();
+        self.lines.clear();
+        self.queue.clear();
+        self.status = Status::default();
     }
 }
 
@@ -589,15 +691,11 @@ fn begin_next(
         let (duration_ms, rx) = match open(&path) {
             Ok(opened) => opened,
             Err(e) => {
-                inner.status.finished.push(Finished {
-                    name,
-                    phase: Phase::Failed,
-                    cues: 0,
-                    error: Some(open_message(e)),
-                });
+                inner.status.finished.push(Finished::refused(&path, e));
                 continue;
             }
         };
+        inner.archive_current();
         let subtitle = store.snapshot().subtitle.clone();
         inner.run += 1;
         inner.path = path;
@@ -689,12 +787,7 @@ impl FileSubtitleService {
         for path in paths {
             match MediaAudio::open(path) {
                 Ok(_) => accepted.push(path.clone()),
-                Err(e) => refused.push(Finished {
-                    name: file_name(path),
-                    phase: Phase::Failed,
-                    cues: 0,
-                    error: Some(open_message(e)),
-                }),
+                Err(e) => refused.push(Finished::refused(path, e)),
             }
         }
         if accepted.is_empty() {
@@ -722,12 +815,15 @@ impl FileSubtitleService {
             });
             return Ok(status);
         }
+        // A new batch adds to the list: the ended files stay.
         inner.queue = accepted.into();
-        inner.status.finished = refused;
+        let before = inner.status.finished.len();
+        inner.status.finished.extend(refused);
         let Some(first) = begin_next(&mut inner, &self.settings, &self.storage) else {
-            // Every file failed between the check and here.
-            let finished = std::mem::take(&mut inner.status.finished);
-            return Err(finished
+            // Every file failed between the check and here: none joins
+            // the list, as when every file is refused up front.
+            let failed = inner.status.finished.split_off(before);
+            return Err(failed
                 .iter()
                 .map(|f| format!("{}: {}", f.name, f.error.as_deref().unwrap_or_default()))
                 .collect::<Vec<_>>()
@@ -800,12 +896,7 @@ impl FileSubtitleService {
                             inner.status.error = Some(e);
                         }
                     }
-                    let ended = Finished {
-                        name: inner.status.name.clone(),
-                        phase: inner.status.phase,
-                        cues: inner.status.cues,
-                        error: inner.status.error.clone(),
-                    };
+                    let ended = Finished::of(&inner.status);
                     inner.status.finished.push(ended);
                     let next = begin_next(&mut inner, &store, &storage);
                     if next.is_none() {
@@ -833,12 +924,7 @@ impl FileSubtitleService {
             // still under way must not move the stopped status.
             inner.run += 1;
             inner.status.phase = Phase::Cancelled;
-            let ended = Finished {
-                name: inner.status.name.clone(),
-                phase: Phase::Cancelled,
-                cues: inner.status.cues,
-                error: None,
-            };
+            let ended = Finished::of(&inner.status);
             inner.status.finished.push(ended);
             inner.queue.clear();
             inner.sync_queue();
@@ -846,77 +932,107 @@ impl FileSubtitleService {
         inner.status.clone()
     }
 
-    /// The subtitles so far, oldest first: the page's player shows the
-    /// one under the playback position.
-    pub fn cues(&self) -> Vec<Cue> {
-        self.inner
-            .lock()
-            .lines
-            .iter()
-            .map(|l| Cue {
-                start_ms: l.start_ms as u64,
-                end_ms: l.end_ms as u64,
-                original: l.original.clone(),
-                translated: l.translated.clone(),
-                model: None,
+    /// The subtitles of file `file` (`None`: the job's file) so far,
+    /// oldest first: the page's player shows the one under the playback
+    /// position.
+    pub fn cues(&self, file: Option<u64>) -> Vec<Cue> {
+        let inner = self.inner.lock();
+        inner
+            .entry(file)
+            .map(|e| {
+                e.lines
+                    .iter()
+                    .map(|l| Cue {
+                        start_ms: l.start_ms as u64,
+                        end_ms: l.end_ms as u64,
+                        original: l.original.clone(),
+                        translated: l.translated.clone(),
+                        model: None,
+                    })
+                    .collect()
             })
-            .collect()
+            .unwrap_or_default()
     }
 
-    /// The media file of the job, for the player. `None` before a file.
-    pub fn media(&self) -> Option<PathBuf> {
+    /// The media file of file `file` (`None`: the job's file), for the
+    /// player. `None` before a file or for a file no longer listed.
+    pub fn media(&self, file: Option<u64>) -> Option<PathBuf> {
         let inner = self.inner.lock();
-        (inner.status.phase != Phase::Idle).then(|| inner.path.clone())
+        inner.entry(file).map(|e| e.path.to_path_buf())
     }
 
-    /// The subtitles so far as a file: its text, the folder of the
-    /// media file and the name offered for it (`talk.ja.srt` for
-    /// `talk.mp4`, as players look for a subtitle file).
-    pub fn export(&self, format: ExportFormat, content: ExportContent) -> Export {
+    /// Drop the ended files from the list (see [`Inner::clear`]).
+    pub fn clear(&self) -> Status {
+        let mut inner = self.inner.lock();
+        inner.clear();
+        inner.status.clone()
+    }
+
+    /// The subtitles of file `file` (`None`: the job's file) so far as a
+    /// file: its text, the folder of the media file and the name offered
+    /// for it (`talk.ja.srt` for `talk.mp4`, as players look for a
+    /// subtitle file).
+    pub fn export(
+        &self,
+        file: Option<u64>,
+        format: ExportFormat,
+        content: ExportContent,
+    ) -> Export {
         let inner = self.inner.lock();
-        let text = match format {
-            ExportFormat::Srt => subtitle_record::render_srt(&inner.lines, content),
-            ExportFormat::Txt => subtitle_record::render_text(&inner.lines, content),
+        let empty = Entry {
+            path: Path::new(""),
+            target_language: "",
+            lines: &[],
         };
-        let stem = inner
+        let entry = inner.entry(file).unwrap_or(empty);
+        let text = match format {
+            ExportFormat::Srt => subtitle_record::render_srt(entry.lines, content),
+            ExportFormat::Txt => subtitle_record::render_text(entry.lines, content),
+        };
+        let stem = entry
             .path
             .file_stem()
             .map(|s| s.to_string_lossy().to_string())
             .unwrap_or_default();
         let language = match content {
             ExportContent::Original => String::new(),
-            _ => format!(".{}", inner.target_language),
+            _ => format!(".{}", entry.target_language),
         };
         Export {
             text,
-            folder: inner.path.parent().map(Path::to_path_buf),
+            folder: entry.path.parent().map(Path::to_path_buf),
             name: format!("{stem}{language}.{}", format.extension()),
         }
     }
 }
 
 impl FileSubtitleService {
-    /// Name offered for the burnt-in copy of the media file and its
-    /// folder (`talk.ja-subtitled.mp4` for `talk.mp4`).
-    pub fn burn_target(&self) -> (Option<PathBuf>, String) {
+    /// Name offered for the burnt-in copy of file `file` (`None`: the
+    /// job's file) and its folder (`talk.ja-subtitled.mp4` for
+    /// `talk.mp4`).
+    pub fn burn_target(&self, file: Option<u64>) -> (Option<PathBuf>, String) {
         let inner = self.inner.lock();
-        let stem = inner
+        let Some(entry) = inner.entry(file) else {
+            return (None, String::new());
+        };
+        let stem = entry
             .path
             .file_stem()
             .map(|s| s.to_string_lossy().to_string())
             .unwrap_or_default();
-        let ext = subtitle_burn::output_extension(&inner.path);
+        let ext = subtitle_burn::output_extension(entry.path);
         (
-            inner.path.parent().map(Path::to_path_buf),
-            format!("{stem}.{}-subtitled.{ext}", inner.target_language),
+            entry.path.parent().map(Path::to_path_buf),
+            format!("{stem}.{}-subtitled.{ext}", entry.target_language),
         )
     }
 
-    /// Burn the subtitles so far into a copy of the media file at
-    /// `output`, on a thread of its own. `notify` hears the progress and
-    /// the end.
+    /// Burn the subtitles of file `file` (`None`: the job's file) so far
+    /// into a copy of its media file at `output`, on a thread of its
+    /// own. `notify` hears the progress and the end.
     pub fn start_burn(
         &self,
+        file: Option<u64>,
         ffmpeg: PathBuf,
         output: PathBuf,
         content: ExportContent,
@@ -924,13 +1040,17 @@ impl FileSubtitleService {
     ) -> Result<(), String> {
         let (input, lines, language) = {
             let inner = self.inner.lock();
-            if inner.status.phase == Phase::Running {
+            let current = file.is_none_or(|n| n == inner.status.file);
+            if current && inner.status.phase == Phase::Running {
                 return Err(tr!("file-subtitle:already_running"));
             }
+            let Some(entry) = inner.entry(file) else {
+                return Err(tr!("file-subtitle:file_not_listed"));
+            };
             (
-                inner.path.clone(),
-                inner.lines.clone(),
-                inner.target_language.clone(),
+                entry.path.to_path_buf(),
+                entry.lines.to_vec(),
+                entry.target_language.to_string(),
             )
         };
         let cancel = Arc::new(AtomicBool::new(false));
@@ -1037,6 +1157,87 @@ pub struct Export {
 mod tests {
     use super::*;
     use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+
+    fn line(text: &str) -> SubtitleLine {
+        SubtitleLine {
+            seq: 0,
+            start_ms: 0,
+            end_ms: 1000,
+            original: text.into(),
+            translated: text.into(),
+        }
+    }
+
+    /// The job's file `file` at `path`, ended, with one subtitle.
+    fn ended(inner: &mut Inner, file: u64, path: &str, text: &str) {
+        inner.archive_current();
+        inner.path = PathBuf::from(path);
+        inner.target_language = "ja".into();
+        inner.lines = vec![line(text)];
+        inner.status = Status {
+            phase: Phase::Done,
+            name: file_name(Path::new(path)),
+            file,
+            cues: 1,
+            finished: std::mem::take(&mut inner.status.finished),
+            ..Default::default()
+        };
+        let done = Finished::of(&inner.status);
+        inner.status.finished.push(done);
+    }
+
+    #[test]
+    fn ended_files_keep_their_subtitles_by_number() {
+        let mut inner = Inner::default();
+        ended(&mut inner, 1, "/v/a.mp4", "first");
+        ended(&mut inner, 2, "/v/b.mp4", "second");
+        let first = inner.entry(Some(1)).unwrap();
+        assert_eq!(first.path, Path::new("/v/a.mp4"));
+        assert_eq!(first.lines[0].original, "first");
+        // The job's file: by its number or by none.
+        assert_eq!(inner.entry(Some(2)).unwrap().lines[0].original, "second");
+        assert_eq!(inner.entry(None).unwrap().path, Path::new("/v/b.mp4"));
+        assert!(inner.entry(Some(9)).is_none());
+        let numbers: Vec<_> = inner.status.finished.iter().map(|f| f.file).collect();
+        assert_eq!(numbers, vec![Some(1), Some(2)]);
+    }
+
+    #[test]
+    fn archiving_twice_keeps_one_copy() {
+        let mut inner = Inner::default();
+        ended(&mut inner, 1, "/v/a.mp4", "first");
+        inner.archive_current();
+        inner.archive_current();
+        assert_eq!(inner.archive.len(), 1);
+    }
+
+    #[test]
+    fn clearing_an_idle_list_empties_it() {
+        let mut inner = Inner::default();
+        ended(&mut inner, 1, "/v/a.mp4", "first");
+        ended(&mut inner, 2, "/v/b.mp4", "second");
+        inner.clear();
+        assert_eq!(inner.status, Status::default());
+        assert!(inner.entry(None).is_none());
+        assert!(inner.entry(Some(1)).is_none());
+    }
+
+    #[test]
+    fn clearing_while_running_keeps_the_job_and_the_queue() {
+        let mut inner = Inner::default();
+        ended(&mut inner, 1, "/v/a.mp4", "first");
+        inner.archive_current();
+        inner.status.phase = Phase::Running;
+        inner.status.file = 2;
+        inner.path = PathBuf::from("/v/b.mp4");
+        inner.queue.push_back(PathBuf::from("/v/c.mp4"));
+        inner.clear();
+        assert!(inner.status.finished.is_empty());
+        assert!(inner.entry(Some(1)).is_none());
+        assert_eq!(inner.entry(None).unwrap().path, Path::new("/v/b.mp4"));
+        assert_eq!(inner.queue.len(), 1);
+        assert_eq!(inner.status.phase, Phase::Running);
+    }
 
     /// Audible audio: the silence gate lets it through.
     fn tone(samples: usize) -> Vec<i16> {

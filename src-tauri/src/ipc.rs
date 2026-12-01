@@ -1533,22 +1533,33 @@ pub async fn file_subtitle_status(
     Ok(state.file_subtitle.status())
 }
 
-/// 生成済みの字幕の全件（再生画面の同期表示用）。
+/// 生成済みの字幕の全件（再生画面の同期表示用）。`file`：ファイルの通番（省略時は処理対象）。
 #[tauri::command]
 pub async fn file_subtitle_cues(
+    file: Option<u64>,
     state: State<'_, AppState>,
 ) -> Result<Vec<crate::file_subtitle::Cue>, String> {
-    Ok(state.file_subtitle.cues())
+    Ok(state.file_subtitle.cues(file))
+}
+
+/// 終了済みのファイルを一覧から消去（処理中・待機中は維持）。
+#[tauri::command]
+pub async fn clear_file_subtitle(
+    state: State<'_, AppState>,
+) -> Result<crate::file_subtitle::Status, String> {
+    Ok(state.file_subtitle.clear())
 }
 
 /// 字幕生成の対象ファイル（再生画面用）。当該ファイルのみ asset
-/// プロトコルでの読込を許可。ファイル未選択時は `None`。
+/// プロトコルでの読込を許可。`file`：ファイルの通番（省略時は処理対象）。
+/// ファイル未選択・一覧外は `None`。
 #[tauri::command]
 pub async fn file_subtitle_media(
+    file: Option<u64>,
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<Option<String>, String> {
-    let Some(path) = state.file_subtitle.media() else {
+    let Some(path) = state.file_subtitle.media(file) else {
         return Ok(None);
     };
     app.asset_protocol_scope()
@@ -1558,16 +1569,17 @@ pub async fn file_subtitle_media(
 }
 
 /// 生成済みの字幕を SRT・テキストで保存（中止・失敗時は途中まで）。
-/// 保存先ダイアログの取消は `None`。
+/// `file`：ファイルの通番（省略時は処理対象）。保存先ダイアログの取消は `None`。
 #[tauri::command]
 pub async fn export_file_subtitle(
+    file: Option<u64>,
     format: crate::subtitle_record::ExportFormat,
     content: crate::subtitle_record::ExportContent,
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<Option<String>, String> {
     use tauri_plugin_dialog::DialogExt;
-    let export = state.file_subtitle.export(format, content);
+    let export = state.file_subtitle.export(file, format, content);
     let label = match format {
         crate::subtitle_record::ExportFormat::Srt => crate::tr!("ipc:srt_subtitles"),
         crate::subtitle_record::ExportFormat::Txt => crate::tr!("common:text"),
@@ -1760,6 +1772,7 @@ pub async fn set_ffmpeg_path(path: String, state: State<'_, AppState>) -> Result
 /// 保存先ダイアログの取消は `None`。進行は `moonlens://file-burn` で通知。
 #[tauri::command]
 pub async fn burn_file_subtitle(
+    file: Option<u64>,
     content: crate::subtitle_record::ExportContent,
     app: AppHandle,
     state: State<'_, AppState>,
@@ -1776,7 +1789,7 @@ pub async fn burn_file_subtitle(
         }
         _ => return Err(crate::tr!("file-burn:no_ffmpeg")),
     };
-    let (folder, name) = state.file_subtitle.burn_target();
+    let (folder, name) = state.file_subtitle.burn_target(file);
     let ext = std::path::Path::new(&name)
         .extension()
         .map(|e| e.to_string_lossy().to_string())
@@ -1794,11 +1807,13 @@ pub async fn burn_file_subtitle(
     })
     .await
     .map_err(|e| e.to_string())?;
-    let Some(file) = chosen else { return Ok(None) };
-    let path = file.into_path().map_err(|e| e.to_string())?;
+    let Some(chosen) = chosen else {
+        return Ok(None);
+    };
+    let path = chosen.into_path().map_err(|e| e.to_string())?;
     state
         .file_subtitle
-        .start_burn(ffmpeg, path.clone(), content, move |update| {
+        .start_burn(file, ffmpeg, path.clone(), content, move |update| {
             let _ = app.emit(crate::file_subtitle::BURN_EVENT, update);
         })?;
     Ok(Some(path.to_string_lossy().to_string()))

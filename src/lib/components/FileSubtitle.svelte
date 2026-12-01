@@ -15,7 +15,6 @@
   } from '$lib/ipc';
   import {
     PHASE_LABELS,
-    isBatch,
     positionLabel,
     progressRatio,
     type FileSubtitleCue,
@@ -27,6 +26,7 @@
   import { notify, notifyError } from '$lib/toast.svelte';
   import BurnButton from '$lib/components/BurnButton.svelte';
   import { fileBurn } from '$lib/file-burn.svelte';
+  import type { FileChoice } from '$lib/file-list';
 
   let {
     status,
@@ -34,9 +34,11 @@
     media = null,
     notice = null,
     dragging = false,
+    files,
     onpick,
     onstop
   }: {
+    /** 表示対象のファイルの状態（処理中・終了済み）。 */
     status: FileSubtitleJob;
     /** 生成済みの字幕の全件（開始時刻の昇順）。 */
     cues: FileSubtitleCue[];
@@ -45,6 +47,8 @@
     /** ファイル選択側の通知（開始失敗等）。 */
     notice?: UiError | null;
     dragging?: boolean;
+    /** 対象欄のファイル一覧（複数ファイルの切替）。 */
+    files?: FileChoice;
     onpick: () => void;
     onstop: () => void;
   } = $props();
@@ -59,7 +63,6 @@
 
   const running = $derived(status.phase === 'running');
   const ratio = $derived(progressRatio(status));
-  const batch = $derived(isBatch(status));
   // 推論中は演出を停止（翻訳性能を優先）
   $effect(() => (running ? holdMotion() : undefined));
 
@@ -97,11 +100,11 @@
   fileBurn.listen();
   const burning = $derived(fileBurn.running);
   const burnPercent = $derived(fileBurn.percent);
-  const startBurn = () => fileBurn.start(content, status.duration_ms);
+  const startBurn = () => fileBurn.start(status.file, content, status.duration_ms);
 
   async function save(format: SubtitleExportFormat) {
     try {
-      const path = await exportFileSubtitle(format, content);
+      const path = await exportFileSubtitle(status.file, format, content);
       if (path) notify(t('common:exported_file', { file: path.split(/[\\/]/).pop() ?? '' }));
     } catch (e) {
       notifyError(t('common:export_failed_error', { error: errorText(e) }));
@@ -148,28 +151,9 @@
     </p>
   {/if}
 
-  <FileBar name={status.name} {dragging} ratio={running && ratio === null ? null : (ratio ?? 0)} status={jobState} actions={jobActions}>
+  <FileBar name={status.name} {dragging} {files} ratio={running && ratio === null ? null : (ratio ?? 0)} status={jobState} actions={jobActions}>
     {#if status.phase === 'failed' && status.error}
       <p class="mt-2 text-sm break-words text-red-500" role="alert">{status.error}</p>
-    {/if}
-    {#if batch}
-      <!-- 複数ファイル：待機中（処理順）、終了済み（新しい順）。処理中のファイルは上段 -->
-      <ul class="batch mt-3 border-t border-border pt-2 text-sm" aria-label={t('file-subtitle:files')}>
-        {#each status.queued as name, i (i)}
-          <li>
-            <span class="truncate text-ink-muted" title={name}>{name}</span>
-            <span class="text-ink-faint">{t('file-subtitle:queued')}</span>
-          </li>
-        {/each}
-        {#each [...status.finished].reverse() as f, i (i)}
-          <li>
-            <span class="truncate" title={f.name}>{f.name}</span>
-            <span class="tabular-nums {f.phase === 'failed' ? 'text-red-500' : 'text-ink-muted'}" title={f.error ?? undefined}>
-              {#if f.phase === 'failed' && f.error}{f.error}{:else}{t(PHASE_LABELS[f.phase])}・{t('file-subtitle:cues_n', { n: f.cues })}{/if}
-            </span>
-          </li>
-        {/each}
-      </ul>
     {/if}
   </FileBar>
 
@@ -241,23 +225,6 @@
   {/snippet}
 
 <style>
-  /* 複数ファイルの一覧：名称（残余の幅）と状態。長い一覧は欄内で送り */
-  .batch {
-    max-height: 7.5rem;
-    overflow-y: auto;
-  }
-  .batch li {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    gap: var(--ml-sp-3);
-    padding-block: var(--ml-sp-1);
-  }
-  .batch li > :last-child {
-    max-width: 24rem;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
   /* 1 画面収容：見出し行・進行状況の残余を字幕一覧へ配分 */
   main.fit {
     overflow-y: hidden;

@@ -12,7 +12,10 @@
     label,
     items,
     buttonClass = 'sbtn icon neutral',
-    iconClass = 'h-3.5 w-3.5'
+    iconClass = 'h-3.5 w-3.5',
+    align = 'right',
+    current,
+    fill = false
   }: {
     icon: typeof IconType;
     title: string;
@@ -21,6 +24,12 @@
     items: ContextItem[];
     buttonClass?: string;
     iconClass?: string;
+    /** メニューの揃え位置（ボタンの右端・左端）。 */
+    align?: 'left' | 'right';
+    /** 選択中の項目の ID（強調表示）。 */
+    current?: string;
+    /** 選択肢の切替用：文字列の後に図標、幅の不足時は文字列を省略表示。 */
+    fill?: boolean;
   } = $props();
 
   let open = $state(false);
@@ -69,29 +78,39 @@
 <svelte:window onpointerdowncapture={onPointerDown} onblur={() => close()} />
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
-<div class="relative shrink-0" bind:this={root} onkeydown={onKeyDown}>
+<div class="relative {fill ? 'min-w-0' : 'shrink-0'}" bind:this={root} onkeydown={onKeyDown}>
   <button
-    class={buttonClass}
+    class="{buttonClass} {fill ? 'fill' : ''}"
     aria-haspopup="menu"
     aria-expanded={open}
     {title}
     aria-label={title}
     onclick={toggle}
   >
-    <Icon class={iconClass} />{#if label}{label}{/if}
+    {#if fill}
+      <span class="truncate">{label}</span><Icon class="{iconClass} shrink-0" />
+    {:else}
+      <Icon class={iconClass} />{#if label}{label}{/if}
+    {/if}
   </button>
   {#if open}
-    <div class="menu text-sm" role="menu" aria-label={title} bind:this={list}>
+    <div class="menu text-sm" class:left={align === 'left'} role="menu" aria-label={title} bind:this={list}>
       {#each items as item (item.id)}
         {#if item.separator}<div class="sep" role="separator"></div>{/if}
         <button
           type="button"
           role="menuitem"
           class:danger={item.danger}
+          class:current={item.id === current}
+          aria-current={item.id === current ? 'true' : undefined}
           disabled={item.enabled === false}
           onclick={() => run(item)}
         >
-          {item.label}
+          {#if item.detail}
+            <span class="truncate">{item.label}</span><span class="detail">{item.detail}</span>
+          {:else}
+            {item.label}
+          {/if}
         </button>
       {/each}
     </div>
@@ -113,6 +132,33 @@
     border: var(--ml-border-width, 1px) solid var(--ml-border);
     border-radius: var(--ml-radius-sm);
     box-shadow: var(--ml-shadow);
+    max-height: 60vh;
+    overflow-y: auto;
+  }
+  .menu.left {
+    left: 0;
+    right: auto;
+    max-width: min(48rem, 90vw);
+  }
+  .menu button {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .menu button:has(.detail) {
+    display: flex;
+    gap: var(--ml-sp-3);
+  }
+  .menu .detail {
+    flex-shrink: 0;
+    margin-left: auto;
+    color: var(--ml-ink-muted);
+  }
+  .menu button.current {
+    color: var(--ml-accent);
+    box-shadow: inset 2px 0 0 var(--ml-accent);
+  }
+  .fill {
+    max-width: 100%;
   }
   button {
     padding: var(--ml-sp-1) var(--ml-sp-4);

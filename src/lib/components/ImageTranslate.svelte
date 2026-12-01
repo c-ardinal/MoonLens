@@ -14,6 +14,7 @@
   import PixelTitle from '$lib/components/PixelTitle.svelte';
   import InfoButton from '$lib/components/InfoButton.svelte';
   import FileBar from '$lib/components/FileBar.svelte';
+  import type { FileChoice } from '$lib/file-list';
   import { resultInfo } from '$lib/info-rows';
   import { onDestroy, onMount, tick, untrack, type Snippet } from 'svelte';
   import { goto } from '$app/navigation';
@@ -73,7 +74,8 @@
     ratio,
     status,
     actions,
-    pager
+    pager,
+    files
   }: {
     image: ImageInput;
     /** ファイル選択側の通知（読込失敗等）。 */
@@ -90,8 +92,10 @@
     status?: Snippet;
     /** 対象欄の操作（中止・出力・字幕生成の状況への復帰等）。 */
     actions?: Snippet;
-    /** 表示操作の前後移動（複数の画像・ページ）。 */
+    /** 表示操作の前後移動（PDF の複数ページ）。 */
     pager?: Snippet;
+    /** 対象欄のファイル一覧（複数ファイルの切替）。 */
+    files?: FileChoice;
   } = $props();
 
   const TARGET_KEY = 'moonlens.image.target';
@@ -494,7 +498,7 @@
     </div>
   </header>
 
-  <FileBar name={imageName} {dragging} {ratio} {status} {actions} />
+  <FileBar name={imageName} {dragging} {ratio} {status} {actions} {files} />
 
   {#if shownError}
     <p class="rounded-ml border border-red-500/50 bg-red-500/10 p-3 text-sm break-words text-red-500" role="alert">

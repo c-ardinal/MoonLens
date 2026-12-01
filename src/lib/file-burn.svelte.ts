@@ -32,11 +32,12 @@ export const fileBurn = {
   },
   /** 画面の表示時に呼出（購読の開始、2 回目以降は無処理）。 */
   listen,
-  async start(content: SubtitleExportContent, durationMs: number | null) {
+  /** 合成の開始（`file`：ファイルの通番、null は処理対象）。 */
+  async start(file: number | null, content: SubtitleExportContent, durationMs: number | null) {
     listen();
     total = durationMs;
     try {
-      await burnFileSubtitle(content);
+      await burnFileSubtitle(file, content);
     } catch (e) {
       notifyError(t('file-burn:failed', { e: errorText(e) }));
     }
