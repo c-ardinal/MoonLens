@@ -138,13 +138,38 @@ export function prepareWindowsEnv(env, deps) {
   }
   next = mergeEnv(next, { CMAKE_GENERATOR: 'Ninja' });
 
-  const targetDir = getEnv(next, 'CARGO_TARGET_DIR') || join(deps.root, 'src-tauri', 'target');
-  const stale = deps.staleDirs(resolve(deps.root, 'src-tauri', targetDir), 'Ninja');
+  const stale = deps.staleDirs(deps.targetDir(next), 'Ninja');
   for (const dir of stale) deps.remove(dir);
   if (stale.length > 0) {
     notes.push(`ジェネレーター切替のため CMake のビルド先 ${stale.length} 件を削除（初回のみ再ビルド）。`);
   }
   return { env: next, notes };
+}
+
+/** CARGO_TARGET_DIR、無指定時は既定の src-tauri/target（cargo metadata の失敗時の代替）。 */
+export function fallbackTargetDir(env, repoRoot) {
+  return resolve(repoRoot, 'src-tauri', getEnv(env, 'CARGO_TARGET_DIR') || 'target');
+}
+
+/**
+ * Cargo の実際のビルド先。`[build] target-dir`（.cargo/config.toml）等の設定も
+ * 反映するため cargo metadata で取得。
+ */
+function cargoTargetDir(env) {
+  try {
+    const out = execFileSync('cargo', ['metadata', '--format-version', '1', '--no-deps'], {
+      cwd: join(root, 'src-tauri'),
+      env,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+      maxBuffer: 64 * 1024 * 1024,
+    });
+    const dir = JSON.parse(out).target_directory;
+    if (typeof dir === 'string' && dir) return dir;
+  } catch {
+    // 代替へ移行
+  }
+  return fallbackTargetDir(env, root);
 }
 
 function findVcvars(env) {
@@ -191,6 +216,7 @@ export function windowsDeps() {
     findVcvars,
     loadVcvars,
     findNinja: (e) => findOnPath('ninja', e),
+    targetDir: cargoTargetDir,
     staleDirs: (dir, g) => staleCMakeBuildDirs(dir, g),
     remove: (dir) => rmSync(dir, { recursive: true, force: true }),
   };

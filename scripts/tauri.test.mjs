@@ -6,6 +6,7 @@ import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 import {
   cmakeGenerator,
+  fallbackTargetDir,
   findOnPath,
   mergeEnv,
   parseSetOutput,
@@ -65,6 +66,7 @@ function deps(over = {}) {
         return { VCINSTALLDIR: 'C:/VS/VC/', PATH: 'C:/VS/bin' };
       },
       findNinja: (env) => (env.PATH ?? env.Path ?? '').includes('C:/VS/bin'),
+      targetDir: () => 'C:/t',
       staleDirs: () => ['C:/t/debug/build/llama-cpp-sys-2-aaa/out/build'],
       remove: (dir) => calls.removed.push(dir),
       ...over,
@@ -108,9 +110,19 @@ test('no Visual Studio or no Ninja falls back to MSBuild with a hint', () => {
   }
 });
 
-test('CARGO_TARGET_DIR selects the scanned target dir', () => {
+test('the target dir from Cargo is scanned with the prepared env', () => {
+  let seenEnv;
   let scanned;
-  const { deps: d } = deps({ staleDirs: (dir) => ((scanned = dir), []) });
-  prepareWindowsEnv({ Path: 'C:/Windows', CARGO_TARGET_DIR: '/mlt' }, d);
-  assert.equal(scanned, resolve('C:/repo', 'src-tauri', '/mlt'));
+  const { deps: d } = deps({
+    targetDir: (env) => ((seenEnv = env), 'D:/configured'),
+    staleDirs: (dir) => ((scanned = dir), []),
+  });
+  prepareWindowsEnv({ Path: 'C:/Windows' }, d);
+  assert.equal(scanned, 'D:/configured');
+  assert.equal(seenEnv.CMAKE_GENERATOR, 'Ninja');
+});
+
+test('fallback target dir honours CARGO_TARGET_DIR', () => {
+  assert.equal(fallbackTargetDir({ CARGO_TARGET_DIR: '/mlt' }, 'C:/repo'), resolve('C:/repo', 'src-tauri', '/mlt'));
+  assert.equal(fallbackTargetDir({}, '/repo'), resolve('/repo', 'src-tauri', 'target'));
 });
