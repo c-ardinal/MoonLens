@@ -16,6 +16,24 @@ export function clampSplit(ratio: number, fallback = 0.5): number {
   return Math.round(Math.min(SPLIT_MAX, Math.max(SPLIT_MIN, ratio)) * 100) / 100;
 }
 
+/** 比率の可動範囲（左右の最小幅の確保を反映）。 */
+export type SplitRange = { lo: number; hi: number };
+export const FULL_RANGE: SplitRange = { lo: SPLIT_MIN, hi: SPLIT_MAX };
+
+/**
+ * 左右の最小幅（px）を確保する比率の範囲（2 桁、内側へ丸め）。`width`：分割領域の幅、`handle`：境界の幅。
+ * 最小幅の確保が不可能な狭い幅は比率の範囲のみ。
+ */
+export function splitRange(width: number, handle: number, minStart = 0, minEnd = 0): SplitRange {
+  const room = width - handle;
+  if (room <= 0) return FULL_RANGE;
+  const lo = Math.ceil(Math.max(SPLIT_MIN, minStart / room) * 100 - 1e-9) / 100;
+  const hi = Math.floor(Math.min(SPLIT_MAX, 1 - minEnd / room) * 100 + 1e-9) / 100;
+  return lo <= hi ? { lo, hi } : FULL_RANGE;
+}
+
+const within = (r: number, { lo, hi }: SplitRange) => Math.min(hi, Math.max(lo, r));
+
 /**
  * ポインター位置の比率。境界の中心をポインターへ合わせ、左右の最小幅（px）を確保。
  * `left`・`width`：分割領域の左端・幅、`handle`：境界の幅。
@@ -29,25 +47,24 @@ export function splitAt(
 ): number {
   const room = box.width - handle;
   if (room <= 0) return 0.5;
-  const lo = Math.max(SPLIT_MIN, minStart / room);
-  const hi = Math.min(SPLIT_MAX, 1 - minEnd / room);
-  const r = (x - box.left - handle / 2) / room;
-  // 最小幅の確保が不可能な狭い幅：比率の範囲のみ適用
-  return clampSplit(lo <= hi ? Math.min(hi, Math.max(lo, r)) : r);
+  return clampSplit(within((x - box.left - handle / 2) / room, splitRange(box.width, handle, minStart, minEnd)));
 }
 
-/** キー操作による比率の変更。対象外のキーは `null`。 */
-export function splitByKey(ratio: number, key: string, large = false): number | null {
+/**
+ * キー操作による比率の変更（表示上の比率＝範囲内へ補正した値が起点）。対象外のキーは `null`。
+ */
+export function splitByKey(ratio: number, key: string, large = false, range: SplitRange = FULL_RANGE): number | null {
   const step = large ? SPLIT_STEP_LARGE : SPLIT_STEP;
+  const from = within(ratio, range);
   switch (key) {
     case 'ArrowLeft':
-      return clampSplit(ratio - step);
+      return clampSplit(within(from - step, range));
     case 'ArrowRight':
-      return clampSplit(ratio + step);
+      return clampSplit(within(from + step, range));
     case 'Home':
-      return SPLIT_MIN;
+      return range.lo;
     case 'End':
-      return SPLIT_MAX;
+      return range.hi;
     default:
       return null;
   }

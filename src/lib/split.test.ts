@@ -7,7 +7,8 @@ import {
   mediaSplitKind,
   readFileSplit,
   splitAt,
-  splitByKey
+  splitByKey,
+  splitRange
 } from './split';
 
 describe('clampSplit', () => {
@@ -46,6 +47,28 @@ describe('splitByKey', () => {
     expect(splitByKey(0.6, 'End')).toBe(SPLIT_MAX);
     expect(splitByKey(0.79, 'ArrowRight')).toBe(SPLIT_MAX);
     expect(splitByKey(0.6, 'Enter')).toBeNull();
+  });
+});
+
+describe('splitRange', () => {
+  it('rounds inwards so both minimum widths stay', () => {
+    // 領域 1000 px（境界除く）、左 456 px・右 256 px
+    expect(splitRange(1016, 16, 456, 256)).toEqual({ lo: 0.46, hi: 0.74 });
+  });
+  it('falls back to the share range when the minimums cannot both fit', () => {
+    expect(splitRange(316, 16, 200, 200)).toEqual({ lo: SPLIT_MIN, hi: SPLIT_MAX });
+  });
+});
+
+describe('splitByKey within a range', () => {
+  const range = { lo: 0.5, hi: 0.7 };
+  it('starts from the shown position and keeps the range', () => {
+    // 保存値 0.2 でも表示は 0.5：→ で即時に 0.52
+    expect(splitByKey(0.2, 'ArrowRight', false, range)).toBe(0.52);
+    expect(splitByKey(0.2, 'ArrowLeft', false, range)).toBe(0.5);
+    expect(splitByKey(0.6, 'Home', false, range)).toBe(0.5);
+    expect(splitByKey(0.6, 'End', false, range)).toBe(0.7);
+    expect(splitByKey(0.69, 'ArrowRight', true, range)).toBe(0.7);
   });
 });
 

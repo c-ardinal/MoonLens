@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
   import { tooltip } from '$lib/tooltip';
-  import { clampSplit, splitAt, splitByKey } from '$lib/split';
+  import { clampSplit, splitAt, splitByKey, splitRange } from '$lib/split';
 
   /**
    * 左右分割：境界のドラッグ・キー操作で幅を変更、ダブルクリックで既定比率へ復帰。
@@ -41,12 +41,18 @@
 
   const rootRem = () => parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
 
-  /** ポインター位置の比率。全寸法を描画後の座標で計算（本文の CSS zoom を反映）。 */
-  function at(e: PointerEvent): number {
+  /** 描画後の寸法（本文の CSS zoom を反映）：分割領域・境界の幅、左右の最小幅（px）。 */
+  function measure() {
     const r = box!.getBoundingClientRect();
     const zoom = box!.offsetWidth > 0 ? r.width / box!.offsetWidth : 1;
     const px = rootRem() * zoom;
-    return splitAt(e.clientX, r, handle!.getBoundingClientRect().width, minStart * px, minEnd * px);
+    return { r, handle: handle!.getBoundingClientRect().width, minStart: minStart * px, minEnd: minEnd * px };
+  }
+
+  /** ポインター位置の比率。 */
+  function at(e: PointerEvent): number {
+    const m = measure();
+    return splitAt(e.clientX, m.r, m.handle, m.minStart, m.minEnd);
   }
 
   function down(e: PointerEvent) {
@@ -67,8 +73,11 @@
     live = null;
     if (r !== null && r !== clampSplit(ratio)) onchange(r);
   }
+  /** キー操作：表示上の位置（最小幅で補正済み）から変更、最小幅の範囲内。 */
   function key(e: KeyboardEvent) {
-    const r = splitByKey(shown, e.key, e.shiftKey);
+    if (!box || !handle) return;
+    const m = measure();
+    const r = splitByKey(shown, e.key, e.shiftKey, splitRange(m.r.width, m.handle, m.minStart, m.minEnd));
     if (r === null) return;
     e.preventDefault();
     if (r !== shown) onchange(r);

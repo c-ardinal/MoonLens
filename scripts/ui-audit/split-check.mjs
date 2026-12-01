@@ -142,6 +142,11 @@ const bar = await pg.evaluate(() => {
   return { over: c.scrollWidth - c.clientWidth, seek: document.querySelector('.seek').getBoundingClientRect().width };
 });
 expect(bar.over <= 0 && bar.seek >= 40, `動画：左端でも操作バーは収容（超過 ${bar.over} px、シークバー ${bar.seek.toFixed(0)} px）`);
+// 左端（Home）後の → は表示上の位置から即時に移動（最小幅で補正済みの比率が起点）
+const before = await share(pg);
+await pg.keyboard.press('ArrowRight'); await wait(pg, 300);
+const after = await share(pg);
+expect(after - before > 0.01, `動画：左端から → で即時に移動（${before.toFixed(3)} → ${after.toFixed(3)}）`);
 expect((await saved(pg)).at(-1)?.[0] === 'video', `動画：video として保存（${JSON.stringify((await saved(pg)).at(-1))}）`);
 if (out) await pg.screenshot({ path: `${out}/video-max-1280x800.png` });
 await pg.close();
