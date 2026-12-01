@@ -132,13 +132,16 @@ npm run tauri:build
 Visual Studio ジェネレーターではカスタムコマンドが並列実行され、exe の生成前に
 インストール手順が開始。発生はタイミング依存。パス長とは無関係。
 
-- 応急対応：同一コマンドを再実行。失敗した回でも exe は生成済みのため、次回は通過。
-- 恒久対応：CI（`windows.yml`）と同様に Ninja を使用。
-  1. `winget install Ninja-build.Ninja`
-  2. 「x64 Native Tools Command Prompt for VS 2022」を起動
-  3. `set CMAKE_GENERATOR=Ninja` の後に `npm run tauri:dev`
-  - ジェネレーター切替の直後のみ、事前に `cargo clean -p llama-cpp-sys-2`
-    （`src-tauri` で実行）
+- 対策：`npm run tauri` / `tauri:dev` / `tauri:dev:fast` / `tauri:build` の起動時に
+  `scripts/tauri.mjs` が CI（`windows.yml`）と同一の Ninja ビルドへ自動切替。
+  - 使用シェル（cmd・PowerShell・nushell 等）は任意。Visual Studio を vswhere で検出し、
+    `vcvars64.bat` の環境を自動読込（Native Tools のシェルは不要）。
+  - Ninja は `PATH` 上、または Visual Studio 同梱版（「C++ CMake ツール」）を使用。
+    未検出時は従来の MSBuild でビルドし、導入方法を表示（`winget install Ninja-build.Ninja`）。
+  - 既存のビルド先が MSBuild 構成の場合、該当の CMake ビルド先（`out/build`）を自動削除。
+    切替直後の 1 回のみ llama.cpp を再ビルド。
+  - `CMAKE_GENERATOR` の指定時は無変更（利用者の指定を優先）。
+- MSBuild での失敗時の応急対応：同一コマンドを再実行。失敗した回でも exe は生成済みのため、次回は通過。
 - `LNK1104`（パス長超過）の場合のみ、`CARGO_TARGET_DIR` に短いビルド先を指定。
 - エラー本文の確認：MSBuild の出力は通常非表示。`src-tauri` で `cargo build -vv`
   （`tauri dev` 表示の `--features` を付与）を実行し、`CMake Error` / `MSB` 行を確認。

@@ -22,10 +22,10 @@
     "lint": "eslint .",
     "lint:copy": "node scripts/copy-lint.mjs",
     "lint:i18n": "node scripts/i18n-lint.mjs",
-    "tauri": "tauri",
-    "tauri:dev": "tauri dev",
-    "tauri:dev:fast": "tauri dev -- --profile fast",
-    "tauri:build": "tauri build"
+    "tauri": "node scripts/tauri.mjs",
+    "tauri:dev": "node scripts/tauri.mjs dev",
+    "tauri:dev:fast": "node scripts/tauri.mjs dev -- --profile fast",
+    "tauri:build": "node scripts/tauri.mjs build"
   },
   "devDependencies": {
     "@eslint-community/eslint-plugin-eslint-comments": "^4.8.1",
