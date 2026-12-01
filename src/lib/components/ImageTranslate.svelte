@@ -13,6 +13,7 @@
   import { holdMotion } from '$lib/pixel/motion.svelte';
   import PixelTitle from '$lib/components/PixelTitle.svelte';
   import InfoButton from '$lib/components/InfoButton.svelte';
+  import FileBar from '$lib/components/FileBar.svelte';
   import { resultInfo } from '$lib/info-rows';
   import { onDestroy, onMount, tick, untrack, type Snippet } from 'svelte';
   import { goto } from '$app/navigation';
@@ -69,7 +70,10 @@
     onpick,
     onrotate,
     onstep,
-    extra
+    ratio,
+    status,
+    actions,
+    pager
   }: {
     image: ImageInput;
     /** ファイル選択側の通知（読込失敗等）。 */
@@ -80,8 +84,14 @@
     onrotate?: () => void;
     /** 前後の画像・ページへ移動（← →・PageUp・PageDown）。 */
     onstep?: (dir: 1 | -1) => void;
-    /** 見出し行の追加操作（字幕生成の状況への復帰等）。 */
-    extra?: Snippet;
+    /** 対象欄の進行率（`FileBar`）。 */
+    ratio?: number | null;
+    /** 対象欄の状態の表示（一括翻訳の進捗等）。 */
+    status?: Snippet;
+    /** 対象欄の操作（中止・出力・字幕生成の状況への復帰等）。 */
+    actions?: Snippet;
+    /** 表示操作の前後移動（複数の画像・ページ）。 */
+    pager?: Snippet;
   } = $props();
 
   const TARGET_KEY = 'moonlens.image.target';
@@ -447,10 +457,8 @@
     <div class="min-w-0">
       <div class="page-title"><PixelTitle text={t('common:file_translation')} tag="h1" height={40} fit /></div>
     </div>
-    <!-- 操作部：折返し時も右寄せ（他画面の見出し行と統一）。画像表示中は左端へファイル名（残余の幅、超過分は省略） -->
+    <!-- 表示の設定：折返し時も右寄せ（他画面の見出し行と統一） -->
     <div class="grow ml-auto flex min-w-0 flex-wrap items-center justify-end gap-2">
-      <p class="name truncate text-sm text-ink-muted" title={imageName}>{imageName}</p>
-      {@render extra?.()}
       <label class="flex items-center gap-1.5 text-sm text-ink-muted">
         {t('common:to')}
         <select
@@ -478,23 +486,6 @@
         </select>
       </label>
       <button
-        class="inline-flex items-center gap-1.5 rounded-ml-sm border border-border bg-surface px-3 py-1.5 text-sm transition hover:border-accent/60 disabled:opacity-50"
-        onclick={() => (showOriginal = !showOriginal)}
-        disabled={blocks.length === 0}
-        aria-pressed={showOriginal}
-      >
-        {#if showOriginal}<Eye class="h-4 w-4" />{t('common:show_translation')}{:else}<EyeOff class="h-4 w-4" />{t('common:show_source')}{/if}
-      </button>
-      <button
-        class="sbtn icon neutral"
-        title={t('image:copy_all_text')}
-        aria-label={t('image:copy_all_text')}
-        onclick={copyAll}
-        disabled={busy || (blocks.length === 0 && !plainText)}
-      >
-        <Copy class="h-4 w-4" />
-      </button>
-      <button
         class="inline-flex items-center gap-1.5 rounded-ml-sm border border-accent bg-accent px-3 py-1.5 text-sm font-medium text-white shadow-ml transition hover:opacity-90"
         onclick={onpick}
       >
@@ -502,6 +493,8 @@
       </button>
     </div>
   </header>
+
+  <FileBar name={imageName} {dragging} {ratio} {status} {actions} />
 
   {#if shownError}
     <p class="rounded-ml border border-red-500/50 bg-red-500/10 p-3 text-sm break-words text-red-500" role="alert">
@@ -619,6 +612,17 @@
       </div>
       <!-- 表示操作：回転・拡大縮小 -->
       <div class="view-tools" data-part="view-tools">
+        {#if pager}{@render pager()}<span class="tool-sep" aria-hidden="true"></span>{/if}
+        <button
+          class="sbtn icon neutral"
+          title={showOriginal ? t('common:show_translation') : t('common:show_source')}
+          aria-label={showOriginal ? t('common:show_translation') : t('common:show_source')}
+          onclick={() => (showOriginal = !showOriginal)}
+          disabled={blocks.length === 0}
+          aria-pressed={showOriginal}
+        >
+          {#if showOriginal}<Eye class="h-3.5 w-3.5" />{:else}<EyeOff class="h-3.5 w-3.5" />{/if}
+        </button>
         {#if onrotate}
           <button class="sbtn icon neutral" title={t('image:rotate')} aria-label={t('image:rotate')} onclick={onrotate}>
             <RotateCw class="h-3.5 w-3.5" />
@@ -668,6 +672,15 @@
       <div class="flex items-center gap-2 border-b border-border px-4 py-2.5 text-sm whitespace-nowrap">
         <span class="min-w-0 truncate font-medium">{t('image:recognized_text')}</span>
         <span class="ml-auto text-xs text-ink-faint">{t('image:length_blocks', { length: blocks.length })}</span>
+        <button
+          class="sbtn icon neutral"
+          title={t('image:copy_all_text')}
+          aria-label={t('image:copy_all_text')}
+          onclick={copyAll}
+          disabled={busy || (blocks.length === 0 && !plainText)}
+        >
+          <Copy class="h-3.5 w-3.5" />
+        </button>
         {#if result && !busy}<InfoButton rows={resultInfo(result.result.used_model, result.result.latency_ms)} />{/if}
       </div>
       <ol class="min-h-0 flex-1 divide-y divide-border overflow-y-auto">
@@ -707,15 +720,6 @@
     grid-template-rows: minmax(0, 1fr);
     gap: var(--ml-sp-4);
     min-height: 0;
-  }
-  header .grow {
-    flex: 1 1 0;
-  }
-  /* 下限 6 字分：未満の幅では操作部を折返し（判読不可の断片表示を回避） */
-  .name {
-    flex: 1 0 192px;
-    min-width: 0;
-    margin: 0;
   }
   .room {
     position: relative;
@@ -767,6 +771,15 @@
     border-radius: var(--ml-radius-sm);
     background: color-mix(in srgb, var(--ml-surface-elevated) 92%, transparent);
     box-shadow: var(--ml-shadow);
+  }
+  header .grow {
+    flex: 1 1 0;
+  }
+  .tool-sep {
+    width: 2px;
+    align-self: stretch;
+    margin-inline: var(--ml-sp-1);
+    background: var(--ml-border);
   }
   .zoom-at {
     min-width: 3.2em;
