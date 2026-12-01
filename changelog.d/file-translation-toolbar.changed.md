@@ -1,0 +1,1 @@
+- File translation: images, PDFs, audio and video now share one layout — display settings beside "Open file", a common file bar with status, progress, Cancel/Resume and an "Export" menu, and page navigation and the original-text toggle in the image's view toolbar. Single image files can be exported too, and translated PDF export shows its progress with a Cancel button.

@@ -9,12 +9,15 @@
   let {
     icon: Icon,
     title,
+    label,
     items,
     buttonClass = 'sbtn icon neutral',
     iconClass = 'h-3.5 w-3.5'
   }: {
     icon: typeof IconType;
     title: string;
+    /** ボタンの表示文字列（未指定：図標のみ）。 */
+    label?: string;
     items: ContextItem[];
     buttonClass?: string;
     iconClass?: string;
@@ -75,7 +78,7 @@
     aria-label={title}
     onclick={toggle}
   >
-    <Icon class={iconClass} />
+    <Icon class={iconClass} />{#if label}{label}{/if}
   </button>
   {#if open}
     <div class="menu text-sm" role="menu" aria-label={title} bind:this={list}>

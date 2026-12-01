@@ -4,7 +4,9 @@
   import PixelTitle from '$lib/components/PixelTitle.svelte';
   import MediaPlayer from '$lib/components/MediaPlayer.svelte';
   import { goto } from '$app/navigation';
-  import { Captions, FileText, FolderOpen, Square } from 'lucide-svelte';
+  import { FileDown, FolderOpen, Square } from 'lucide-svelte';
+  import FileBar from '$lib/components/FileBar.svelte';
+  import MenuButton from '$lib/components/MenuButton.svelte';
   import {
     cancelBurnFileSubtitle,
     exportFileSubtitle,
@@ -113,6 +115,19 @@
       <div class="page-title"><PixelTitle text={t('common:file_translation')} tag="h1" height={40} fit /></div>
     </div>
     <div class="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-2">
+      <label class="flex items-center gap-1.5 text-sm text-ink-muted">
+        {t('file-subtitle:shown_content')}
+        <select
+          class="rounded-ml-sm border border-border bg-surface px-2 py-1.5 text-sm text-ink"
+          title={t('file-subtitle:subtitle_content')}
+          aria-label={t('file-subtitle:subtitle_content')}
+          bind:value={content}
+        >
+          {#each CONTENT_LABELS as [value, label] (value)}
+            <option {value}>{t(label)}</option>
+          {/each}
+        </select>
+      </label>
       <button
         class="inline-flex items-center gap-1.5 rounded-ml-sm border border-accent bg-accent px-3 py-1.5 text-sm font-medium text-white shadow-ml transition hover:opacity-90 disabled:opacity-50"
         onclick={onpick}
@@ -133,55 +148,7 @@
     </p>
   {/if}
 
-  <section class="rounded-ml border bg-surface-elevated p-4 {dragging ? 'border-accent' : 'border-border'}" aria-label={t('file-subtitle:progress')}>
-    <div class="flex flex-wrap items-center gap-x-4 gap-y-2">
-      <p class="name truncate text-base font-medium" title={status.name}>{status.name}</p>
-      <p class="text-sm tabular-nums text-ink-muted" role="status">
-        {t(PHASE_LABELS[status.phase])}・{positionLabel(status)}・{t('file-subtitle:cues_n', { n: status.cues })}
-      </p>
-      <div class="ml-auto flex flex-wrap items-center gap-2">
-        <select
-          class="rounded-ml-sm border border-border bg-surface px-2 py-1.5 text-sm text-ink"
-          title={t('file-subtitle:subtitle_content')}
-          aria-label={t('file-subtitle:subtitle_content')}
-          bind:value={content}
-        >
-          {#each CONTENT_LABELS as [value, label] (value)}
-            <option {value}>{t(label)}</option>
-          {/each}
-        </select>
-        <!-- 合成は文字起こしと独立：別ファイルの処理中も中止可能 -->
-        {#if burning}
-          <button class="sbtn" onclick={() => cancelBurnFileSubtitle()}>
-            <Square class="h-3.5 w-3.5" />{t('file-burn:cancel', { n: burnPercent ?? 0 })}
-          </button>
-        {/if}
-        {#if running}
-          <button class="sbtn" onclick={onstop}><Square class="h-3.5 w-3.5" />{t('common:cancel')}</button>
-        {:else}
-          <button class="sbtn" onclick={() => save('srt')} disabled={status.cues === 0}>
-            <Captions class="h-3.5 w-3.5" />{t('common:export_srt')}
-          </button>
-          <button class="sbtn" onclick={() => save('txt')} disabled={status.cues === 0}>
-            <FileText class="h-3.5 w-3.5" />{t('common:export_text')}
-          </button>
-          {#if !burning}
-            <BurnButton disabled={status.cues === 0} onstart={startBurn} />
-          {/if}
-        {/if}
-      </div>
-    </div>
-    <div
-      class="bar border border-border bg-surface-muted"
-      class:unknown={running && ratio === null}
-      role="progressbar"
-      aria-label={t('file-subtitle:progress')}
-      aria-valuemin={0}
-      aria-valuemax={100}
-      aria-valuenow={ratio === null ? undefined : Math.round(ratio * 100)}
-    >
-      <div class="fill" style="width: {(ratio ?? 0) * 100}%"></div>
-    </div>
+  <FileBar name={status.name} {dragging} ratio={running && ratio === null ? null : (ratio ?? 0)} status={jobState} actions={jobActions}>
     {#if status.phase === 'failed' && status.error}
       <p class="mt-2 text-sm break-words text-red-500" role="alert">{status.error}</p>
     {/if}
@@ -204,7 +171,7 @@
         {/each}
       </ul>
     {/if}
-  </section>
+  </FileBar>
 
   <div class="body" class:with-player={media}>
     {#if media}
@@ -244,6 +211,35 @@
   </div>
 </main>
 
+  {#snippet jobState()}
+    {t(PHASE_LABELS[status.phase])}・{positionLabel(status)}・{t('file-subtitle:cues_n', { n: status.cues })}
+  {/snippet}
+  {#snippet jobActions()}
+    <!-- 合成は文字起こしと独立：別ファイルの処理中も中止可能 -->
+    {#if burning}
+      <button class="sbtn" onclick={() => cancelBurnFileSubtitle()}>
+        <Square class="h-3.5 w-3.5" />{t('file-burn:cancel', { n: burnPercent ?? 0 })}
+      </button>
+    {/if}
+    {#if running}
+      <button class="sbtn" onclick={onstop}><Square class="h-3.5 w-3.5" />{t('common:cancel')}</button>
+    {:else}
+      <MenuButton
+        icon={FileDown}
+        title={t('common:export')}
+        label={t('common:export')}
+        buttonClass="sbtn"
+        items={[
+          { id: 'srt', label: t('common:export_srt'), enabled: status.cues > 0, run: () => save('srt') },
+          { id: 'txt', label: t('common:export_text'), enabled: status.cues > 0, run: () => save('txt') }
+        ]}
+      />
+      {#if !burning}
+        <BurnButton disabled={status.cues === 0} onstart={startBurn} />
+      {/if}
+    {/if}
+  {/snippet}
+
 <style>
   /* 複数ファイルの一覧：名称（残余の幅）と状態。長い一覧は欄内で送り */
   .batch {
@@ -265,25 +261,6 @@
   /* 1 画面収容：見出し行・進行状況の残余を字幕一覧へ配分 */
   main.fit {
     overflow-y: hidden;
-  }
-  .name {
-    flex: 0 1 auto;
-    min-width: 0;
-    margin: 0;
-  }
-  .bar {
-    height: var(--ml-sp-2);
-    margin-top: var(--ml-sp-3);
-    overflow: hidden;
-  }
-  .fill {
-    height: 100%;
-    background: var(--ml-accent);
-  }
-  /* 再生時間不明：進行率の代替として全幅の縞模様（動作なし、推論性能を優先） */
-  .bar.unknown .fill {
-    width: 100% !important;
-    background: repeating-linear-gradient(90deg, var(--ml-accent) 0 8px, transparent 8px 16px);
   }
   /* 再生画面と字幕一覧：残余の高さを配分 */
   .body {
