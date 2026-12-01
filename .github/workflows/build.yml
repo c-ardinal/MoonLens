@@ -80,6 +80,11 @@ jobs:
           node scripts/check-release.mjs
           node --test scripts/portable-zip.test.mjs
 
+      # `npm run tauri*` launcher (scripts/tauri.mjs): on Windows it selects
+      # Ninja for llama.cpp's CMake build, as windows.yml does.
+      - name: Tauri launcher
+        run: node --test scripts/tauri.test.mjs
+
       # Copy style (CLAUDE.md): no native-Japanese words in UI text and
       # messages; banned terms are checked in comments too.
       - name: Copy lint
