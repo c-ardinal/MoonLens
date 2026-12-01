@@ -1465,7 +1465,7 @@ impl Pipeline {
         via_cloud: bool,
     ) {
         let s = self.settings.snapshot();
-        if !s.storage.keep_history {
+        if !s.storage.keep_history || kind == history_kind::UNRECORDED {
             return;
         }
         if let Err(e) = self.storage.append_with_model(
@@ -1508,6 +1508,12 @@ pub mod history_kind {
     pub const SUBTITLE: &str = "subtitle";
     /// Subtitles of a video / audio file (ファイル翻訳), with timed lines.
     pub const FILE_SUBTITLE: &str = "file_subtitle";
+    /// A document (PDF) of ファイル翻訳: one row per file and target
+    /// language, its paragraphs as record lines (`start_ms` = page).
+    pub const DOCUMENT: &str = "document";
+    /// Not recorded: the caller records the result itself (a document
+    /// page goes into its file's [`DOCUMENT`] row).
+    pub const UNRECORDED: &str = "";
 }
 
 /// One streamed piece of a translation (`moonlens://translate-chunk`).

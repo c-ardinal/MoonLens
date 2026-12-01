@@ -371,7 +371,12 @@ export async function translateImage(
  */
 export async function translateDocumentPage(
   png: Uint8Array,
-  meta: { lines: { text: string; bbox: [number, number, number, number] }[]; earlier: [string, string][] },
+  meta: {
+    lines: { text: string; bbox: [number, number, number, number] }[];
+    earlier: [string, string][];
+    /** 記録先の文書（ファイル単位の履歴）。 */
+    document?: { path: string; page: number };
+  },
   run: number,
   targetLanguage?: string
 ): Promise<CaptureFlowResult> {
@@ -740,7 +745,12 @@ export interface HistoryEntry {
   image_path: string | null;
   /** 翻訳モデルの表示名（記録前の履歴・QR 等は null）。 */
   model?: string | null;
+  /** 本文は先頭のみ（一覧）。全文は `getHistoryEntry`。 */
+  truncated?: boolean;
 }
+
+/** 履歴の 1 件（全文）。該当なしは null。 */
+export const getHistoryEntry = (id: number) => safeInvoke<HistoryEntry | null>('get_history_entry', { id }, null);
 
 export const listHistory = (args: { limit?: number; query?: string } = {}) =>
   safeInvoke<HistoryEntry[]>(
@@ -751,10 +761,10 @@ export const listHistory = (args: { limit?: number; query?: string } = {}) =>
 
 /** 個別削除。`record` は音声翻訳の記録（削除時点の全行）：取消時に復元へ引渡し。 */
 export const deleteHistoryEntry = (id: number) =>
-  safeInvoke<{ deleted: number; record: SubtitleRecord | null }>(
+  safeInvoke<{ deleted: number; entry: HistoryEntry | null; record: SubtitleRecord | null }>(
     'delete_history_entry',
     { id },
-    { deleted: 0, record: null }
+    { deleted: 0, entry: null, record: null }
   );
 
 /** 個別削除の取消：削除済みの履歴を元の id・日時で復元。音声翻訳は記録（行）も復元。 */
@@ -831,6 +841,10 @@ export async function fileSubtitleMediaUrl(): Promise<string | null> {
 /** 生成済みの字幕の書出し。戻り値は保存先、保存先の選択を取消した場合は null。 */
 export const exportFileSubtitle = (format: SubtitleExportFormat, content: SubtitleExportContent) =>
   safeInvoke<string | null>('export_file_subtitle', { format, content }, null);
+
+/** ファイル翻訳の一括翻訳のテキストを保存。戻り値は保存先、取消は null。 */
+export const exportDocumentText = (name: string, source: string | null, text: string) =>
+  safeInvoke<string | null>('export_document_text', { name, source, text }, null);
 
 /** 生成済みの字幕を動画へ合成。戻り値は保存先、取消は null。進行は `onFileBurn` で受信。 */
 export const burnFileSubtitle = (content: SubtitleExportContent) =>

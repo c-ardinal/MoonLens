@@ -5,7 +5,8 @@
   import FileSubtitle from '$lib/components/FileSubtitle.svelte';
   import { onDestroy, onMount, untrack } from 'svelte';
   import { goto } from '$app/navigation';
-  import { Captions, ChevronLeft, ChevronRight, Clapperboard, FileText, FolderOpen, ImageIcon } from 'lucide-svelte';
+  import { Captions, ChevronLeft, ChevronRight, Clapperboard, FileDown, FileText, FolderOpen, ImageIcon, Play, Square } from 'lucide-svelte';
+  import MenuButton from '$lib/components/MenuButton.svelte';
   import {
     cancelFileSubtitle,
     fileSubtitleCues,
@@ -14,15 +15,20 @@
     onFileSubtitle,
     pickInputFiles,
     readImageFile,
+    exportDocumentText,
     readPdfFile,
     startFileSubtitle,
     translateDocumentPage,
+    translateImage,
     type CaptureFlowResult
   } from '$lib/ipc';
   import { IDLE, PHASE_LABELS, applyUpdate, isJob, type FileSubtitleCue, type FileSubtitleStatus } from '$lib/file-subtitle';
   import { MAX_IMAGE_BYTES, baseName, firstImageFile } from '$lib/image-translate';
   import { fileKind, initialView, type FileView } from '$lib/file-open';
-  import { parseError, type UiError } from '$lib/errors';
+  import { errorText, parseError, type UiError } from '$lib/errors';
+  import { notify, notifyError } from '$lib/toast.svelte';
+  import { SheetBatch } from '$lib/sheet-batch.svelte';
+  import { documentText, documentTextName, type DocumentTextContent } from '$lib/document-text';
   import { fileDrop, takeDropped } from '$lib/file-drop.svelte';
   import { openPdf, type PdfDocument, type RenderedPage } from '$lib/pdf-document';
   import { contextTail, isComplete } from '$lib/pdf-lines';
@@ -50,10 +56,10 @@
   const sheet = $derived(sheets[sheetAt] ?? null);
   /** 開いた PDF 文書（ファイルの選択・ドロップで入替）。 */
   let docs = new Map<string, PdfDocument>();
-  /** PDF のページの翻訳結果（キー：パス・ページ・回転・訳文言語）。再表示時の再翻訳を回避。 */
+  /** 項目の翻訳結果（キー：訳文言語・回転・項目）。再表示時の再翻訳を回避、一括翻訳の書出しへ使用。 */
   // eslint-disable-next-line svelte/prefer-svelte-reactivity -- 再描画の対象外（内部管理用）
-  let pageResults = new Map<string, CaptureFlowResult>();
-  const pageKey = (path: string, page: number, turn: number, target: string) => `${target}|${turn}|${page}|${path}`;
+  let results = new Map<string, CaptureFlowResult>();
+  const resultKey = (target: string, turn: number, key: string) => `${target}|${turn}|${key}`;
   /** 項目単位の回転（時計回り、キー：`sheetKey`）。PDF の未指定のページは文字方向から自動判定。 */
   // eslint-disable-next-line svelte/prefer-svelte-reactivity -- 再描画の対象外（内部管理用）
   let turns = new Map<string, number>();
@@ -77,33 +83,104 @@
     return true;
   }
 
-  /** PDF のページを表示（描画・テキスト層の取得、翻訳は表示側）。 */
-  function showPdfPage(doc: PdfDocument, path: string, page: number, rendered: RenderedPage) {
-    const turn = rendered.turn;
-    const earlierTurn = turns.get(sheetKey(path, page - 1)) ?? 0;
-    const name = doc.pages > 1 ? t('file:pdf_page_name', { name: baseName(path), page }) : baseName(path);
+  /** 表示中の PDF のページの描画結果（一括翻訳での再描画を省略）。 */
+  let shownPage: { index: number; rendered: RenderedPage } | null = null;
+
+  /** 項目の名称（PDF：ファイル名＋ページ番号）。 */
+  function sheetName(item: Sheet): string {
+    return item.page != null && item.pages > 1
+      ? t('file:pdf_page_name', { name: baseName(item.path), page: item.page })
+      : baseName(item.path);
+  }
+
+  /** 項目の翻訳結果（現在の回転）。 */
+  function resultOf(item: Sheet, target: string): CaptureFlowResult | null {
+    const key = sheetKey(item.path, item.page);
+    return results.get(resultKey(target, turns.get(key) ?? 0, key)) ?? null;
+  }
+
+  /**
+   * 項目の翻訳（一括翻訳の実処理）：PDF は描画（表示中は描画済み）・前ページの訳文を文脈へ付与、
+   * 画像は回転後の画像。未翻訳のブロックが残る結果（途中の失敗）は保持せず、再表示時に再翻訳。
+   */
+  async function translateSheet(index: number, target: string, run: number, bytes?: Uint8Array) {
+    const item = sheets[index];
+    if (!item) throw new Error('sheet unavailable');
+    const key = sheetKey(item.path, item.page);
+    let turn = turns.get(key) ?? 0;
+    let result: CaptureFlowResult;
+    const doc = item.page == null ? null : docs.get(item.path);
+    if (doc && item.page != null) {
+      let rendered = shownPage?.index === index && shownPage.rendered.turn === turns.get(key) ? shownPage.rendered : null;
+      if (!rendered) {
+        rendered = await doc.page(item.page, turns.get(key));
+        turns.set(key, rendered.turn);
+      }
+      turn = rendered.turn;
+      const before = sheetKey(item.path, item.page - 1);
+      const earlier = results.get(resultKey(target, turns.get(before) ?? 0, before))?.blocks ?? [];
+      result = await translateDocumentPage(
+        rendered.png,
+        { lines: rendered.lines, earlier: contextTail(earlier), document: { path: item.path, page: item.page } },
+        run,
+        target
+      );
+    } else {
+      const image = bytes ?? (await rotateImage(new Uint8Array(await readImageFile(item.path)), turn));
+      result = await translateImage(image, run, target);
+    }
+    if (isComplete(result)) results.set(resultKey(target, turn, key), result);
+    return result;
+  }
+
+  /** 一括翻訳：一覧の全項目を先頭から順次翻訳（表示中の項目を優先）。 */
+  const batch = new SheetBatch<CaptureFlowResult>({
+    translate: translateSheet,
+    done: (index, target) => {
+      const item = sheets[index];
+      return !!item && resultOf(item, target) !== null;
+    },
+    variant: (index) => {
+      const item = sheets[index];
+      return item ? (turns.get(sheetKey(item.path, item.page)) ?? 0) : 0;
+    }
+  });
+
+  /** 一覧の項目を翻訳の対象として表示（翻訳は一括翻訳の経由、翻訳済みは保持の結果）。 */
+  function showSheet(index: number, bytes: Uint8Array) {
+    const item = sheets[index];
+    const key = sheetKey(item.path, item.page);
+    const turn = turns.get(key) ?? 0;
     image = {
       id: ++opened,
-      bytes: rendered.png,
-      name,
-      // 前ページの翻訳済みの末尾を文脈へ付与
-      translate: (bytes, run, target) =>
-        translateDocumentPage(
-          bytes,
-          {
-            lines: rendered.lines,
-            earlier: contextTail(pageResults.get(pageKey(path, page - 1, earlierTurn, target))?.blocks ?? [])
-          },
-          run,
-          target
-        ),
-      cached: (target) => pageResults.get(pageKey(path, page, turn, target)) ?? null,
-      // 未翻訳のブロックが残る結果（途中の失敗）は保持せず、再表示時に再翻訳
-      ondone: (result, target) => {
-        if (isComplete(result)) pageResults.set(pageKey(path, page, turn, target), result);
+      bytes,
+      name: sheetName(item),
+      translate: (shown, run, target) => batch.request(index, target, run, shown),
+      cached: (target) => {
+        const kept = results.get(resultKey(target, turn, key)) ?? null;
+        // 翻訳済みの表示も訳文言語の切替（出力・一括翻訳の言語を表示へ同期）。
+        // 未翻訳は直後の表示の要求で切替（表示の項目を優先、進行通知も表示側）
+        if (kept) batch.use(target);
+        return kept;
       }
     };
     view = 'image';
+  }
+
+  /** 一括翻訳の書出し（翻訳済みの項目のみ）。 */
+  async function exportText(content: DocumentTextContent) {
+    const target = batch.target ?? 'ja';
+    const text = documentText(
+      sheets.map((item) => ({ title: sheetName(item), blocks: resultOf(item, target)?.blocks ?? [] })),
+      content
+    );
+    try {
+      const first = sheets[0]?.path ?? null;
+      const path = await exportDocumentText(documentTextName(first ?? '', target, content), first, text);
+      if (path) notify(t('common:exported_file', { file: baseName(path) }));
+    } catch (e) {
+      notifyError(t('common:export_failed_error', { error: errorText(e) }));
+    }
   }
 
   /** 表示要求の世代：後発の要求（移動・ファイルの選択・ペースト）より前の要求の結果を破棄。 */
@@ -128,11 +205,18 @@
         const rendered = await doc.page(item.page, turns.get(key));
         if (seq !== shows) return null;
         turns.set(key, rendered.turn);
-        showPdfPage(doc, item.path, item.page, rendered);
+        shownPage = { index, rendered };
+        showSheet(index, rendered.png);
       } else {
         const bytes = await rotateImage(new Uint8Array(await readImageFile(item.path)), turns.get(key) ?? 0);
         if (seq !== shows) return null;
-        if (!showImage(bytes, baseName(item.path))) return false;
+        // 容量超過：表示せず理由を通知
+        if (bytes.byteLength > MAX_IMAGE_BYTES) {
+          showImage(bytes, sheetName(item));
+          return false;
+        }
+        shownPage = null;
+        showSheet(index, bytes);
       }
       sheetAt = index;
       return true;
@@ -180,6 +264,7 @@
     if (!item) return;
     const key = sheetKey(item.path, item.page);
     turns.set(key, normalTurn((turns.get(key) ?? 0) + 90));
+    batch.recount();
     await showSheetAt(sheetAt);
   }
 
@@ -202,9 +287,11 @@
   function closeDocs() {
     for (const doc of docs.values()) doc.close().catch(() => {});
     docs = new Map();
-    pageResults = new Map();
+    results = new Map();
     turns = new Map();
     pasted = null;
+    shownPage = null;
+    batch.reset(0);
   }
 
   /**
@@ -275,6 +362,7 @@
       docs = built.docs;
       const skipped = built.failure;
       sheets = built.sheets;
+      batch.reset(sheets.length);
       error = null;
       await stepSheet(1, -1);
       // 字幕生成側・PDF の読込の失敗を表示後も通知
@@ -432,6 +520,32 @@
           >
             <ChevronRight class="h-3.5 w-3.5" />
           </button>
+        </span>
+      {/if}
+      {#if sheets.length > 1}
+        <!-- 一括翻訳：進捗・中止・再開・テキスト出力 -->
+        <span class="inline-flex items-center gap-1" data-part="batch">
+          <span class="text-sm tabular-nums text-ink-muted" role="status">
+            {t('file:batch_progress', { done: batch.finished, total: batch.total })}{#if batch.failed > 0}<span class="text-red-500">・{t('file:batch_failed', { n: batch.failed })}</span>{/if}
+          </span>
+          {#if batch.running && !batch.stopped}
+            <button class="sbtn icon neutral" title={t('file:stop_batch')} aria-label={t('file:stop_batch')} onclick={() => batch.stop()}>
+              <Square class="h-3.5 w-3.5" />
+            </button>
+          {:else if !batch.running && batch.finished < batch.total}
+            <button class="sbtn icon neutral" title={t('file:resume_batch')} aria-label={t('file:resume_batch')} onclick={() => batch.resume()}>
+              <Play class="h-3.5 w-3.5" />
+            </button>
+          {/if}
+          <MenuButton
+            icon={FileDown}
+            title={t('common:export_text')}
+            items={[
+              { id: 'translated', label: t('common:translated_text'), enabled: batch.finished > 0, run: () => exportText('translated') },
+              { id: 'original', label: t('common:source'), enabled: batch.finished > 0, run: () => exportText('original') },
+              { id: 'both', label: t('common:both'), enabled: batch.finished > 0, run: () => exportText('both') }
+            ]}
+          />
         </span>
       {/if}
       {#if job}

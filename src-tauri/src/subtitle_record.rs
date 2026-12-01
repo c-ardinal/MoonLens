@@ -383,7 +383,7 @@ pub fn render_text(lines: &[SubtitleLine], content: ExportContent) -> String {
 
 /// The text of a line for `content`, as non-empty trimmed rows. The
 /// other text stands in for an empty one; `None` when neither has any.
-fn text_lines(line: &SubtitleLine, content: ExportContent) -> Option<Vec<String>> {
+pub(crate) fn text_lines(line: &SubtitleLine, content: ExportContent) -> Option<Vec<String>> {
     let rows = |text: &str| -> Vec<String> {
         text.lines()
             .map(str::trim)

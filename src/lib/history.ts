@@ -5,9 +5,8 @@
  * written before those existed use `translate` for every translation, so
  * they count as window translations. One-off (`capture`) and continuous
  * (`lens`, and `live` from before the two were merged) window
- * translations share one tab and one label. `image` rows (images and PDF
- * pages of ファイル翻訳) and `file_subtitle` (video / audio file subtitles) are the
- * file tab. `subtitle` (a timed record) and the older
+ * translations share one tab and one label. `image` rows (images of ファイル翻訳), `document` (a PDF, one row per file) and
+ * `file_subtitle` (video / audio file subtitles) are the file tab. `subtitle` (a timed record) and the older
  * `transcript` / `asr` rows share the audio tab.
  */
 import type { HistoryEntry } from './ipc';
@@ -32,6 +31,7 @@ const KIND_LABELS: Record<string, string> = {
   live: 'common:window_translation',
   image: 'common:file_translation',
   file_subtitle: 'common:file_translation',
+  document: 'common:file_translation',
   text: 'common:text_translation',
   qr: 'history:qr_code',
   ocr: 'common:text_recognition',
@@ -42,8 +42,11 @@ const KIND_LABELS: Record<string, string> = {
   asr: 'common:audio_translation'
 };
 
-/** 時刻付きの記録（音声翻訳・ファイル翻訳の字幕）を持つ種別。 */
-export const hasRecord = (kind: string): boolean => kind === 'subtitle' || kind === 'file_subtitle';
+/** 時刻付きの記録（音声翻訳・ファイル翻訳の字幕）を持つ種別。SRT 出力の対象。 */
+export const hasTimedRecord = (kind: string): boolean => kind === 'subtitle' || kind === 'file_subtitle';
+
+/** 行単位の記録（字幕・文書の段落）を持つ種別。 */
+export const hasRecord = (kind: string): boolean => hasTimedRecord(kind) || kind === 'document';
 
 /** Display label for a history row's kind (unknown kinds as is). */
 export function kindLabel(kind: string): string {
@@ -64,6 +67,7 @@ export function filterOf(kind: string): Exclude<HistoryFilter, 'all'> | null {
       return 'audio';
     case 'image':
     case 'file_subtitle':
+    case 'document':
       return 'file';
     case 'text':
     case 'qr':

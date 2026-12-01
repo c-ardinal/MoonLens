@@ -17,6 +17,7 @@ pub mod conversation;
 pub mod cpu;
 pub mod crash_guard;
 pub mod document_page;
+pub mod document_record;
 pub mod erase;
 pub mod file_subtitle;
 pub mod follow;

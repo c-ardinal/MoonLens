@@ -329,7 +329,15 @@ pub async fn translate_image(
         .analyze_capture(png)
         .await
         .map_err(|e| user_error::provider(&e, Capability::Ocr))?;
-    translate_streamed(&webview, &state, bundle, run, &target).await
+    translate_streamed(
+        &webview,
+        &state,
+        bundle,
+        run,
+        &target,
+        crate::pipeline::history_kind::IMAGE,
+    )
+    .await
 }
 
 /// ファイル翻訳の画像・文書ページの翻訳：配置済みの未翻訳ブロックの通知、
@@ -340,6 +348,7 @@ async fn translate_streamed(
     mut bundle: CaptureFlowResult,
     run: u32,
     target: &str,
+    kind: &str,
 ) -> Result<CaptureFlowResult, String> {
     if bundle.needs_translation() {
         let label = webview.label().to_string();
@@ -366,12 +375,7 @@ async fn translate_streamed(
         };
         state
             .pipeline
-            .translate_capture_as(
-                &mut bundle,
-                target,
-                Some(&progress),
-                crate::pipeline::history_kind::IMAGE,
-            )
+            .translate_capture_as(&mut bundle, target, Some(&progress), kind)
             .await
             .map_err(|e| user_error::provider(&e, Capability::Translate))?;
     }
@@ -429,7 +433,22 @@ pub async fn translate_document_page(
         state.pipeline.analyze_known_lines(&img, &lines)
     };
     bundle.earlier = meta.earlier;
-    translate_streamed(&webview, &state, bundle, run, &target).await
+    // 文書のページ：ファイル単位の履歴へ記録（ページ単位の画像の履歴は省略）
+    let kind = match meta.document {
+        Some(_) => crate::pipeline::history_kind::UNRECORDED,
+        None => crate::pipeline::history_kind::IMAGE,
+    };
+    let result = translate_streamed(&webview, &state, bundle, run, &target, kind).await?;
+    if let Some(doc) = meta.document {
+        state.documents.record(
+            &state.storage,
+            &state.settings.snapshot().storage,
+            &doc,
+            &target,
+            &result,
+        );
+    }
+    Ok(result)
 }
 
 /// ファイル翻訳の PDF ファイルの内容（画面側で解析・描画）。
@@ -1261,12 +1280,25 @@ pub async fn list_history(
     state: State<'_, AppState>,
 ) -> Result<Vec<crate::storage::HistoryEntry>, String> {
     let cap = limit.unwrap_or(200);
-    // Search the whole history, not just the newest `cap` rows.
+    // 一覧は各行の先頭のみ（長大な記録でも軽量）。全文は `get_history_entry`。
+    // 検索は全文・全履歴が対象（直近 `cap` 件に限定しない）。
     match query.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-        None => state.storage.recent(cap),
-        Some(q) => state.storage.search(q, cap),
+        None => state.storage.recent_previews(cap, HISTORY_PREVIEW_CHARS),
+        Some(q) => state.storage.search_previews(q, cap, HISTORY_PREVIEW_CHARS),
     }
     .map_err(|e| e.to_string())
+}
+
+/// 履歴一覧の各行の本文の上限（文字数）。一覧の表示（2 行）に十分な長さ。
+const HISTORY_PREVIEW_CHARS: usize = 400;
+
+/// 履歴の 1 行（全文）。該当なしは `None`。
+#[tauri::command]
+pub async fn get_history_entry(
+    id: i64,
+    state: State<'_, AppState>,
+) -> Result<Option<crate::storage::HistoryEntry>, String> {
+    state.storage.entry(id).map_err(|e| e.to_string())
 }
 
 /// 個別削除の結果。`record` は音声翻訳の記録（削除時点の全行）：取消時に
@@ -1275,6 +1307,8 @@ pub async fn list_history(
 pub struct DeletedHistoryEntry {
     /// 削除行数（0：該当 id なし）。
     pub deleted: usize,
+    /// 削除前の行（全文）。一覧の項目は先頭のみのため、取消時はこの行を復元。
+    pub entry: Option<crate::storage::HistoryEntry>,
     pub record: Option<crate::storage::SubtitleRecord>,
 }
 
@@ -1283,11 +1317,16 @@ pub async fn delete_history_entry(
     id: i64,
     state: State<'_, AppState>,
 ) -> Result<DeletedHistoryEntry, String> {
+    let entry = state.storage.entry(id).map_err(|e| e.to_string())?;
     let (deleted, record) = state
         .storage
         .delete_keeping_record(id)
         .map_err(|e| e.to_string())?;
-    Ok(DeletedHistoryEntry { deleted, record })
+    Ok(DeletedHistoryEntry {
+        deleted,
+        entry,
+        record,
+    })
 }
 
 /// 個別削除の取消：削除済みの行を元の id・日時で復元。
@@ -1343,7 +1382,16 @@ pub async fn export_history_entries(
             .storage
             .subtitle_record(id)
             .map_err(|e| e.to_string())?;
+        let document = entry.kind == crate::pipeline::history_kind::DOCUMENT;
         let (text, file) = match (&record, format) {
+            // 文書：ページ単位の見出し付きテキスト（時刻の無い記録のため SRT は対象外）
+            (Some(_), ExportFormat::Srt) if document => {
+                return Err(crate::tr!("ipc:subtitle_record_not_found"))
+            }
+            (Some(r), ExportFormat::Txt) if document => (
+                crate::document_record::render(r, content),
+                rec::entry_file_name(entry.created_at),
+            ),
             (Some(r), _) => (
                 rec::render(r, format, content),
                 rec::export_file_name(entry.created_at, format),
@@ -1540,6 +1588,52 @@ pub async fn export_file_subtitle(
     let Some(file) = chosen else { return Ok(None) };
     let path = file.into_path().map_err(|e| e.to_string())?;
     std::fs::write(&path, export.text).map_err(|e| e.to_string())?;
+    Ok(Some(path.to_string_lossy().to_string()))
+}
+
+/// ファイル翻訳の一括翻訳の訳文・原文をテキストで保存（内容は画面側で作成）。
+/// `source`：先頭の入力ファイル（保存先ダイアログの初期フォルダー）。取消は `None`。
+#[tauri::command]
+pub async fn export_document_text(
+    name: String,
+    source: Option<String>,
+    text: String,
+    app: AppHandle,
+) -> Result<Option<String>, String> {
+    use tauri_plugin_dialog::DialogExt;
+    let folder = source
+        .as_deref()
+        .and_then(|p| std::path::Path::new(p).parent())
+        .filter(|p| p.is_dir())
+        .map(std::path::Path::to_path_buf);
+    // 名称は画面側の提案：区切り文字を除外（保存先は利用者がダイアログで確定）
+    let name: String = name
+        .chars()
+        .map(|c| {
+            if matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') {
+                '_'
+            } else {
+                c
+            }
+        })
+        .collect();
+    let label = crate::tr!("common:text");
+    let dialog = app.dialog().clone();
+    let chosen = tokio::task::spawn_blocking(move || {
+        let mut dialog = dialog
+            .file()
+            .set_file_name(name)
+            .add_filter(label, &["txt"]);
+        if let Some(folder) = folder {
+            dialog = dialog.set_directory(folder);
+        }
+        dialog.blocking_save_file()
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    let Some(file) = chosen else { return Ok(None) };
+    let path = file.into_path().map_err(|e| e.to_string())?;
+    std::fs::write(&path, text).map_err(|e| e.to_string())?;
     Ok(Some(path.to_string_lossy().to_string()))
 }
 
