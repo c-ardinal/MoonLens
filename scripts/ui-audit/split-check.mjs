@@ -135,6 +135,13 @@ const narrow = await pg.evaluate(() => {
 });
 expect(Math.abs(narrow.right - narrow.min) < 2, `動画：900x640 で右側は最小幅まで（${narrow.right.toFixed(0)} px、最小 ${narrow.min.toFixed(0)} px）`);
 await pg.setViewportSize({ width: 1280, height: 800 }); await wait(pg, 300);
+// 左端（Home）：再生画面の操作バーは 1 行に収容、シークバーの幅を確保
+await handle(pg).focus(); await pg.keyboard.press('Home'); await wait(pg, 600);
+const bar = await pg.evaluate(() => {
+  const c = document.querySelector('.controls');
+  return { over: c.scrollWidth - c.clientWidth, seek: document.querySelector('.seek').getBoundingClientRect().width };
+});
+expect(bar.over <= 0 && bar.seek >= 40, `動画：左端でも操作バーは収容（超過 ${bar.over} px、シークバー ${bar.seek.toFixed(0)} px）`);
 expect((await saved(pg)).at(-1)?.[0] === 'video', `動画：video として保存（${JSON.stringify((await saved(pg)).at(-1))}）`);
 if (out) await pg.screenshot({ path: `${out}/video-max-1280x800.png` });
 await pg.close();

@@ -185,11 +185,13 @@
   </FileBar>
 
   {#if media}
+    <!-- 最小幅：左側＝再生画面の操作バー（3 時間超の時刻表示・シークバーを含む 1 行）、右側＝字幕一覧 -->
     <SplitPane
       ratio={fileSplit.ratios[kind]}
       defaultRatio={FILE_SPLIT_DEFAULTS[kind]}
       onchange={(r) => fileSplit.set(kind, r)}
       label={t('file:display_width')}
+      minStart={40}
       minEnd={16}
     >
       {#snippet start()}
