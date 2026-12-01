@@ -1,1 +1,0 @@
-- Exporting a translated PDF is about 2.4x faster: pages are drawn straight onto the export image, and image encoding overlaps the next page's drawing.

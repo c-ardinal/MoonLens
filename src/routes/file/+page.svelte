@@ -35,6 +35,7 @@
   import { fileDrop, takeDropped } from '$lib/file-drop.svelte';
   import { openPdf, type PdfDocument, type RenderedPage } from '$lib/pdf-document';
   import { contextTail, isComplete } from '$lib/pdf-lines';
+  import { SheetCache } from '$lib/sheet-cache';
   import { normalTurn, rotateImage } from '$lib/image-rotate';
 
   /** 表示中の画面。ファイルの種別で確定（画像：画像翻訳、動画・音声：字幕生成）。 */
@@ -86,8 +87,61 @@
     return true;
   }
 
-  /** 表示中の PDF のページの描画結果（一括翻訳での再描画を省略）。 */
-  let shownPage: { index: number; rendered: RenderedPage } | null = null;
+  /** 項目の表示画像（PDF：描画結果、画像：回転後の画像）。 */
+  type Loaded = { bytes: Uint8Array; rendered: RenderedPage | null };
+  /**
+   * 作成済みの表示画像（キー：回転・項目、PDF の自動判定は `auto`）。再表示・回転の復帰・
+   * 先読み・一括翻訳での再作成を回避。容量の上限超過時は最終使用の古い順に破棄。
+   */
+  const loaded = new SheetCache<Loaded>(64 * 1024 * 1024, (v) => v.bytes.byteLength);
+
+  /** 項目の表示画像（`turn`：回転、省略時は保持中の回転、PDF の未指定は自動判定）。 */
+  function loadSheet(item: Sheet, turn = turns.get(sheetKey(item.path, item.page))): Promise<Loaded> {
+    const key = sheetKey(item.path, item.page);
+    const doc = item.page == null ? null : docs.get(item.path);
+    const page = item.page;
+    if (doc && page != null) {
+      return loaded
+        .get(`${turn ?? 'auto'}|${key}`, async () => {
+          const rendered = await doc.page(page, turn);
+          return { bytes: rendered.png, rendered };
+        })
+        .then((v) => {
+          if (turn == null && v.rendered) loaded.alias(`${v.rendered.turn}|${key}`, v);
+          return v;
+        });
+    }
+    const t = turn ?? 0;
+    return loaded.get(`${t}|${key}`, async () => ({
+      bytes: await rotateImage(new Uint8Array(await readImageFile(item.path)), t),
+      rendered: null
+    }));
+  }
+
+  /** 先読みの世代：後発の表示で従前の先読みを中止。 */
+  let prefetches = 0;
+
+  /**
+   * 表示中の項目の周辺の先読み（次・前の項目、表示中の項目の次の回転）。表示の完了後に 1 件ずつ実行。
+   */
+  async function prefetchAround(index: number) {
+    const seq = ++prefetches;
+    const list = sheets;
+    await new Promise((ok) => setTimeout(ok, 0));
+    const turnOf = (item: Sheet | undefined) => (item ? turns.get(sheetKey(item.path, item.page)) : undefined);
+    const shown = list[index];
+    // 順序：次の項目、回転、前の項目（前方への移動時は前の項目が保持済み）
+    const near: [Sheet | undefined, number | undefined][] = [
+      [list[index + 1], turnOf(list[index + 1])],
+      [shown, normalTurn((turnOf(shown) ?? 0) + 90)],
+      [list[index - 1], turnOf(list[index - 1])]
+    ];
+    for (const [item, turn] of near) {
+      if (!item) continue;
+      if (seq !== prefetches || sheets !== list) return;
+      await loadSheet(item, turn).catch(() => {});
+    }
+  }
 
   /** 項目の名称（PDF：ファイル名＋ページ番号）。 */
   function sheetName(item: Sheet): string {
@@ -114,11 +168,9 @@
     let result: CaptureFlowResult;
     const doc = item.page == null ? null : docs.get(item.path);
     if (doc && item.page != null) {
-      let rendered = shownPage?.index === index && shownPage.rendered.turn === turns.get(key) ? shownPage.rendered : null;
-      if (!rendered) {
-        rendered = await doc.page(item.page, turns.get(key));
-        turns.set(key, rendered.turn);
-      }
+      const { rendered } = await loadSheet(item);
+      if (!rendered) throw new Error('page unavailable');
+      turns.set(key, rendered.turn);
       turn = rendered.turn;
       const before = sheetKey(item.path, item.page - 1);
       const earlier = results.get(resultKey(target, turns.get(before) ?? 0, before))?.blocks ?? [];
@@ -129,7 +181,7 @@
         target
       );
     } else {
-      const image = bytes ?? (await rotateImage(new Uint8Array(await readImageFile(item.path)), turn));
+      const image = bytes ?? (await loadSheet(item, turn)).bytes;
       result = await translateImage(image, run, target);
     }
     if (isComplete(result)) results.set(resultKey(target, turn, key), result);
@@ -205,6 +257,7 @@
     pdfCancel = false;
     // JPEG 変換の待機中（変換は描画と別処理）は次項目の描画を並行実行。待機は常に 1 件まで（メモリ抑制）
     let pending: Promise<void> | null = null;
+    let live = true;
     try {
       const pages: PdfPageImage[] = [];
       const encode = async (canvas: HTMLCanvasElement, width: number, height: number) => {
@@ -215,7 +268,7 @@
         } finally {
           canvas.width = canvas.height = 0;
         }
-        if (sheets === list && !pdfCancel) pdfProgress = { done: pages.length, total: list.length };
+        if (live && sheets === list && !pdfCancel) pdfProgress = { done: pages.length, total: list.length };
       };
       for (const item of list) {
         const key = sheetKey(item.path, item.page);
@@ -260,6 +313,7 @@
       pending?.catch(() => {});
       notifyError(t('common:export_failed_error', { error: errorText(e) }));
     } finally {
+      live = false;
       pdfProgress = null;
     }
   }
@@ -280,26 +334,22 @@
     pendingAt = index;
     error = null;
     try {
-      const doc = item.page == null ? null : docs.get(item.path);
       const key = sheetKey(item.path, item.page);
-      if (doc && item.page != null) {
-        const rendered = await doc.page(item.page, turns.get(key));
-        if (seq !== shows) return null;
+      const { bytes, rendered } = await loadSheet(item);
+      if (seq !== shows) return null;
+      if (rendered) {
         turns.set(key, rendered.turn);
-        shownPage = { index, rendered };
-        showSheet(index, rendered.png);
+        showSheet(index, bytes);
       } else {
-        const bytes = await rotateImage(new Uint8Array(await readImageFile(item.path)), turns.get(key) ?? 0);
-        if (seq !== shows) return null;
         // 容量超過：表示せず理由を通知
         if (bytes.byteLength > MAX_IMAGE_BYTES) {
           showImage(bytes, sheetName(item));
           return false;
         }
-        shownPage = null;
         showSheet(index, bytes);
       }
       sheetAt = index;
+      void prefetchAround(index);
       return true;
     } catch (e) {
       if (seq !== shows) return null;
@@ -370,8 +420,9 @@
     docs = new Map();
     results = new Map();
     turns = new Map();
+    loaded.clear();
+    prefetches++;
     pasted = null;
-    shownPage = null;
     batch.reset(0);
   }
 
