@@ -41,10 +41,12 @@
 
   const rootRem = () => parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
 
+  /** ポインター位置の比率。全寸法を描画後の座標で計算（本文の CSS zoom を反映）。 */
   function at(e: PointerEvent): number {
     const r = box!.getBoundingClientRect();
-    const px = rootRem();
-    return splitAt(e.clientX, r, handle!.offsetWidth, minStart * px, minEnd * px);
+    const zoom = box!.offsetWidth > 0 ? r.width / box!.offsetWidth : 1;
+    const px = rootRem() * zoom;
+    return splitAt(e.clientX, r, handle!.getBoundingClientRect().width, minStart * px, minEnd * px);
   }
 
   function down(e: PointerEvent) {
@@ -100,7 +102,7 @@
     onpointercancel={up}
     ondblclick={() => onchange(defaultRatio)}
     onkeydown={key}
-  ></div>
+  ><span class="grip" aria-hidden="true"></span></div>
   {@render end()}
 </div>
 
@@ -139,5 +141,30 @@
   .handle:focus-visible::after,
   .resizing .handle::after {
     background: var(--ml-accent);
+  }
+  /* つまみ：中央の 2 列 × 4 段のドット（ドラッグ可能の表示、1 ドット＝間隔の最小単位）。境界線の強調時はアクセント色 */
+  .grip {
+    --dot: var(--ml-ink-muted);
+    /* 1 ドット：描画後 2px（枠線と同幅、本文の zoom の逆数で補正） */
+    --u: calc(2px / var(--ml-z, 1));
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    z-index: 1;
+    width: calc(var(--u) * 3);
+    height: calc(var(--u) * 7);
+    transform: translate(-50%, -50%);
+    background: var(--dot);
+    mask-image:
+      linear-gradient(to right, #000 50%, transparent 50%),
+      linear-gradient(to bottom, #000 50%, transparent 50%);
+    mask-size: calc(var(--u) * 2) calc(var(--u) * 2);
+    mask-composite: intersect;
+    pointer-events: none;
+  }
+  .handle:hover .grip,
+  .handle:focus-visible .grip,
+  .resizing .grip {
+    --dot: var(--ml-accent);
   }
 </style>

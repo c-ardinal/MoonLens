@@ -108,8 +108,15 @@ await pg.locator('video').waitFor({ timeout: 3000 }); await wait(pg, 800);
 expect(near(await share(pg), 0.66), `動画：既定の比率 0.66（${(await share(pg)).toFixed(3)}）`);
 await dragTo(pg, 0.95); await wait(pg, 600);
 const right = await pg.locator('section.cues').boundingBox();
-const rem = await pg.evaluate(() => parseFloat(getComputedStyle(document.documentElement).fontSize));
-expect(right.width >= 16 * rem - 1, `動画：右側の最小幅を確保（${right.width.toFixed(0)} px）`);
+// 右端までのドラッグ：右側は最小幅（16rem、本文の CSS zoom を反映した描画後の寸法）と比率の下限 0.2 の大きい側
+const min = await pg.evaluate(() => {
+  const box = document.querySelector('.split');
+  const r = box.getBoundingClientRect();
+  const zoom = r.width / box.offsetWidth;
+  const handle = document.querySelector('.split [role=separator]').getBoundingClientRect().width;
+  return Math.max(16 * parseFloat(getComputedStyle(document.documentElement).fontSize) * zoom, (r.width - handle) * 0.2);
+});
+expect(Math.abs(right.width - min) < 2, `動画：右端までのドラッグで右側は下限の幅（${right.width.toFixed(0)} px、下限 ${min.toFixed(0)} px）`);
 // 右側が最小幅の状態：左側が残りの幅を充填（右端の余白なし）
 await handle(pg).focus(); await pg.keyboard.press('End'); await wait(pg, 600);
 const fill = await pg.evaluate(() => {
@@ -118,6 +125,16 @@ const fill = await pg.evaluate(() => {
   return box.right - end.right;
 });
 expect(Math.abs(fill) < 1, `動画：右側の最小幅の状態で余白なし（右端の差 ${fill.toFixed(1)} px）`);
+// 狭いウィンドウ（最小幅が比率の下限より大）：ドラッグは最小幅まで到達
+await pg.setViewportSize({ width: 900, height: 640 }); await wait(pg, 300);
+await dragTo(pg, 0.95); await wait(pg, 600);
+const narrow = await pg.evaluate(() => {
+  const box = document.querySelector('.split');
+  const zoom = box.getBoundingClientRect().width / box.offsetWidth;
+  return { right: document.querySelector('section.cues').getBoundingClientRect().width, min: 16 * parseFloat(getComputedStyle(document.documentElement).fontSize) * zoom };
+});
+expect(Math.abs(narrow.right - narrow.min) < 2, `動画：900x640 で右側は最小幅まで（${narrow.right.toFixed(0)} px、最小 ${narrow.min.toFixed(0)} px）`);
+await pg.setViewportSize({ width: 1280, height: 800 }); await wait(pg, 300);
 expect((await saved(pg)).at(-1)?.[0] === 'video', `動画：video として保存（${JSON.stringify((await saved(pg)).at(-1))}）`);
 if (out) await pg.screenshot({ path: `${out}/video-max-1280x800.png` });
 await pg.close();
