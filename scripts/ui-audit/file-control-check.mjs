@@ -84,8 +84,13 @@ await pg.getByRole('menuitem', { name: l('file:remove_from_list') }).click();
 await choice.filter({ hasText: 'beta.pdf' }).waitFor({ timeout: 3000 }).catch(() => {});
 const shownName = await pg.locator('[data-part="file-bar"] .name').first().innerText();
 expect(shownName.includes('beta.pdf'), `除外後は次のファイルを表示（${shownName}）`);
-expect(await choice.count() === 0, '1 件のみの一覧はファイル名の表示のみ');
+expect(await choice.count() === 1, '1 件のみの一覧もドロップダウン（除外の操作）');
 expect(await pg.locator('.pager-at').inputValue() === '1', '除外後のファイルは先頭ページから表示');
+// 最後のファイルの除外：ファイル選択の画面
+await openList();
+await pg.getByRole('menuitem', { name: l('file:remove_from_list') }).click();
+await pg.getByRole('button', { name: l('file:open_file') }).first().waitFor({ timeout: 3000 });
+expect(await bar.count() === 0, '最後のファイルの除外後はファイル選択の画面');
 
 // 4. 音声・動画：処理中・待機中・中止のファイル単位の操作、全ファイルの中止・再開
 const base = { phase: 'running', name: 'talk.mp4', duration_ms: 60_000, done_ms: 10_000, ready_ms: 10_000, cues: 0, error: null, file: 1, queued: [{ file: 2, name: 'next.mp4' }], finished: [] };
