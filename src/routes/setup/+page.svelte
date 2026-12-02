@@ -297,7 +297,9 @@
       return statusMark('running', t('setup:downloading_pct', { pct }), pct);
     }
     const [kind, key] = ({ wait: ['queued', 'setup:waiting'], done: ['done', 'setup:done'], error: ['failed', 'setup:failed'], cancel: ['cancelled', 'common:cancel'] } as const)[s];
-    return statusMark(kind, t(key));
+    // 失敗の原因：行の高さを変えないよう図標の説明（ホバー表示・読上げ）へ格納
+    const err = errors[keyOf(d)];
+    return statusMark(kind, err ? `${t(key)}: ${err}` : t(key));
   };
 </script>
 
@@ -456,10 +458,11 @@
               <span class="muted feats">{#each d.features as x (x)}<span>{t(FEATURE_TITLES[x])}</span>{/each}</span>
               <span class="size">{formatBytes(d.size)}</span>
               <span class="st"><StatusDetail detail={stateMark(d)} /></span>
+              <!-- 全体の行の操作列と同幅：割合の列を全体の行と縦に揃える -->
+              <span class="ctl-slot" aria-hidden="true"></span>
               {#if states[k] === 'run'}
                 <span class="pbar" aria-hidden="true"><span style="width: {((fractions[k] ?? 0) * 100).toFixed(1)}%"></span></span>
               {/if}
-              {#if errors[k]}<p class="err">{errors[k]}</p>{/if}
             </li>
           {/each}
         </ul>
@@ -469,9 +472,6 @@
       <div class="invite">
         <button class="link" onclick={() => (gameOpen = true)}>{t('setup:mini_game_invite')}<span class="px-tri" aria-hidden="true"></span></button>
       </div>
-      {#if !running && (finished || queue.length === 0)}
-        <p class="lead" role="status">{t('setup:all_set_every_feature_is_ready_with')}</p>
-      {/if}
     {/if}
   </main>
 
@@ -800,6 +800,15 @@
   .pct {
     min-width: 4ch;
     text-align: right;
+    font-variant-numeric: tabular-nums;
+  }
+  /* 割合の列（全体の行と各行で共通の幅、右揃え） */
+  .summary .pct,
+  .dl .st {
+    flex-shrink: 0;
+    width: var(--dl-st-w);
+  }
+  .pct {
     color: var(--ml-px-cream);
     font-variant-numeric: tabular-nums;
   }
@@ -818,19 +827,21 @@
     width: var(--ml-sp-6);
     height: var(--ml-sp-6);
   }
+  /* 列：モデル名、機能、容量、状態、操作列（全行で縦に揃える、全体の行と右側の 2 列を共有） */
   .dl {
-    display: flex;
-    flex-direction: column;
+    display: grid;
+    grid-template-columns: max-content minmax(0, 1fr) max-content var(--dl-st-w) 44px;
+    column-gap: var(--ml-sp-4);
     margin: 0;
     padding: 0;
     list-style: none;
   }
   .dl li {
     position: relative;
-    display: flex;
-    flex-wrap: wrap;
+    display: grid;
+    grid-column: 1 / -1;
+    grid-template-columns: subgrid;
     align-items: center;
-    gap: var(--ml-sp-1) var(--ml-sp-4);
     padding: var(--ml-sp-2) 0;
     border-bottom: 2px dotted var(--ml-px-dim);
   }
@@ -846,7 +857,7 @@
     column-gap: var(--ml-sp-3);
   }
   .dl .size {
-    margin-left: auto;
+    text-align: right;
     color: var(--ml-px-mid);
   }
   /* 全体の一時停止・再開：枠無しの図標（進捗の行へ溶け込む操作） */
@@ -866,7 +877,7 @@
   .summary {
     display: flex;
     align-items: center;
-    gap: var(--ml-sp-3);
+    gap: var(--ml-sp-4);
     min-height: var(--ml-sp-8);
     padding-bottom: 0;
     border-bottom: 2px solid var(--ml-px-dim);
@@ -874,6 +885,7 @@
   /* 行の操作列（右端）と分離：行の操作との誤認防止のため左寄せ */
   /* 一括取得：枠は内容の高さまで、超過時は一覧のみスクロール（誘導文言を常時表示） */
   .dlp {
+    --dl-st-w: 6em;
     display: flex;
     flex-direction: column;
     flex: 0 1 auto;
@@ -901,7 +913,8 @@
     color: var(--ml-px-cream);
   }
   .dl .st {
-    min-width: 4em;
+    display: flex;
+    justify-content: flex-end;
     text-align: right;
     color: var(--ml-px-mid);
     font-variant-numeric: tabular-nums;
