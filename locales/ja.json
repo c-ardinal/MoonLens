@@ -864,7 +864,7 @@
   "setup:licence": "許諾確認",
   "setup:lightweight_model_chosen_for_this_pcs_memory": "メモリ容量を基準に軽量版を選定",
   "setup:low_memory_model_chosen_for_this_pcs": "メモリ容量を基準に省メモリ版を選定",
-  "setup:mirror_puzzle": "鏡面反射",
+  "setup:mini_game": "ミニゲーム",
   "setup:names_the_download_starts_once_you_agree": "{names}：同意後に一括取得を開始",
   "setup:next": "次へ",
   "setup:not_enough_free_space": "。残容量不足",

@@ -7,7 +7,7 @@
   import PixelTitle from '$lib/components/PixelTitle.svelte';
   import LicenseConsent from '$lib/components/LicenseConsent.svelte';
   import MirrorPuzzle from '$lib/components/MirrorPuzzle.svelte';
-  import { Gamepad2, X } from 'lucide-svelte';
+  import { Download, Gamepad2, X } from 'lucide-svelte';
   import { LICENSES } from '$lib/licenses';
   import { slant } from '$lib/pixel/slant';
   import { replay, wheelStep, type Effect } from '$lib/pixel/transition';
@@ -437,12 +437,17 @@
         tabindex="-1"
         onkeydown={(e) => e.key === 'Escape' && (gameOpen = false)}
       >
-        <span class="px-win-title px-chip" data-tone="amber" id="mp-title" use:slant>{t('setup:mirror_puzzle')}</span>
-        <button class="close" title={t('common:close')} aria-label={t('common:close')} onclick={() => (gameOpen = false)}>
-          <X size={16} />
-        </button>
+        <span class="px-win-title px-chip" data-tone="amber" id="mp-title" use:slant>{t('setup:mini_game')}</span>
+        <!-- 上段：全体の取得進捗（割合の数値と棒）、右端に閉じる -->
+        <div class="float-head">
+          <Download class="dl-ico" aria-hidden="true" />
+          <span class="total" class:done={finished} aria-hidden="true"><span style="width: {(overall * 100).toFixed(1)}%"></span></span>
+          <span class="pct">{Math.floor(overall * 100)}%</span>
+          <button class="close" title={t('common:close')} aria-label={t('common:close')} onclick={() => (gameOpen = false)}>
+            <X />
+          </button>
+        </div>
         <MirrorPuzzle />
-        <span class="pbar total" class:done={finished} aria-hidden="true"><span style="width: {(overall * 100).toFixed(1)}%"></span></span>
       </div>
     </div>
   {/if}
@@ -467,7 +472,7 @@
       <p class="sum">{t('setup:names_the_download_starts_once_you_agree', { names: pending.map((id) => (LICENSES[id] ? t(LICENSES[id].title) : id)).join(t('common:list_separator')) })}</p>
     {:else if running}
       <p class="sum">{t('setup:downloading_label', { label: current?.label ?? '' })}</p>
-      <button class="px-btn ico" title={t('setup:mirror_puzzle')} aria-label={t('setup:mirror_puzzle')} onclick={() => (gameOpen = true)}>
+      <button class="px-btn ico" title={t('setup:mini_game')} aria-label={t('setup:mini_game')} onclick={() => (gameOpen = true)}>
         <Gamepad2 size={16} />
       </button>
       <button class="px-btn" disabled={current?.kind === 'ocr'} onclick={cancel}>{t('common:cancel')}</button>
@@ -718,13 +723,44 @@
     flex: 1;
     min-height: 0;
   }
-  /* 閉じる：見出し札と対称に上辺へ配置 */
+  .float-head {
+    display: flex;
+    align-items: center;
+    gap: var(--ml-sp-3);
+    padding-bottom: var(--ml-sp-3);
+    margin-bottom: var(--ml-sp-3);
+    border-bottom: 2px solid var(--ml-px-dim);
+    color: var(--ml-px-mid);
+  }
+  .float-head :global(.dl-ico) {
+    width: var(--ml-sp-6);
+    height: var(--ml-sp-6);
+    flex-shrink: 0;
+  }
+  /* 全体の取得進捗：一覧の進捗棒と同色 */
+  .total {
+    flex: 1;
+    height: var(--ml-sp-2);
+    background: var(--ml-px-dim);
+  }
+  .total > span {
+    display: block;
+    height: 100%;
+    background: var(--ml-px-cream);
+  }
+  .total.done > span {
+    background: var(--ml-px-amber);
+  }
+  .pct {
+    min-width: 4ch;
+    text-align: right;
+    color: var(--ml-px-cream);
+    font-variant-numeric: tabular-nums;
+  }
   .float .close {
-    position: absolute;
-    top: calc(-1 * var(--ml-sp-5));
-    right: var(--ml-sp-4);
     display: grid;
     place-items: center;
+    flex-shrink: 0;
     width: var(--ml-sp-10);
     height: var(--ml-sp-10);
     border: 2px solid var(--ml-px-dim);
@@ -732,7 +768,7 @@
     color: var(--ml-px-mid);
   }
   .float .close:hover {
-    border-color: var(--ml-px-amber);
+    border-color: var(--ml-px-faint);
     color: var(--ml-px-cream);
   }
   .float .close :global(svg),
@@ -745,12 +781,6 @@
     place-items: center;
     width: var(--ml-sp-12);
     padding: 0;
-  }
-  .pbar.total {
-    inset: auto 0 0 0;
-  }
-  .pbar.total.done > span {
-    background: var(--ml-px-amber);
   }
   .dl {
     display: flex;

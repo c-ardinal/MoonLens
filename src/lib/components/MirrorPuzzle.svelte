@@ -313,7 +313,7 @@
       style:width="{lw * dot}px"
       style:height="{lh * dot}px"
       tabindex="0"
-      aria-label={t('setup:mirror_puzzle')}
+      aria-label={t('setup:mini_game')}
       onpointermove={onmove}
       onpointerleave={() => {
         if (!keyboard && cursor) {
