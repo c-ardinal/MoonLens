@@ -854,7 +854,6 @@
   "setup:done": "Done",
   "setup:download": "Download",
   "setup:download_now": "Download now",
-  "setup:downloading_label": "Downloading: {label}",
   "setup:downloading_pct": "Downloading {pct}",
   "setup:failed": "Failed",
   "setup:fast_model_chosen_for_this_pcs_cpu": "Fast model, chosen for this PC's CPU",

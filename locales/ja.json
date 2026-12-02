@@ -854,7 +854,6 @@
   "setup:done": "完了",
   "setup:download": "一括取得",
   "setup:download_now": "今回取得",
-  "setup:downloading_label": "取得中：{label}",
   "setup:downloading_pct": "取得中 {pct}",
   "setup:failed": "失敗",
   "setup:fast_model_chosen_for_this_pcs_cpu": "CPU 性能を基準に高速版を選定",

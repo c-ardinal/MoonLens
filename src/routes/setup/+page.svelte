@@ -7,7 +7,7 @@
   import PixelTitle from '$lib/components/PixelTitle.svelte';
   import LicenseConsent from '$lib/components/LicenseConsent.svelte';
   import MirrorPuzzle from '$lib/components/MirrorPuzzle.svelte';
-  import { Download, Gamepad2, X } from 'lucide-svelte';
+  import { Download, X } from 'lucide-svelte';
   import { LICENSES } from '$lib/licenses';
   import { slant } from '$lib/pixel/slant';
   import { replay, wheelStep, type Effect } from '$lib/pixel/transition';
@@ -474,10 +474,7 @@
     {:else if step === 'consent'}
       <p class="sum">{t('setup:names_the_download_starts_once_you_agree', { names: pending.map((id) => (LICENSES[id] ? t(LICENSES[id].title) : id)).join(t('common:list_separator')) })}</p>
     {:else if running}
-      <p class="sum">{t('setup:downloading_label', { label: current?.label ?? '' })}</p>
-      <button class="px-btn ico" title={t('setup:mini_game')} aria-label={t('setup:mini_game')} onclick={() => (gameOpen = true)}>
-        <Gamepad2 size={16} />
-      </button>
+      <button class="px-btn" onclick={() => (gameOpen = true)}>{t('setup:mini_game')}</button>
       <button class="px-btn" disabled={current?.kind === 'ocr'} onclick={cancel}>{t('common:cancel')}</button>
     {:else}
       {#if failed}
@@ -774,16 +771,9 @@
     border-color: var(--ml-px-faint);
     color: var(--ml-px-cream);
   }
-  .float .close :global(svg),
-  .px-btn.ico :global(svg) {
+  .float .close :global(svg) {
     width: var(--ml-sp-6);
     height: var(--ml-sp-6);
-  }
-  .px-btn.ico {
-    display: grid;
-    place-items: center;
-    width: var(--ml-sp-12);
-    padding: 0;
   }
   .dl {
     display: flex;
