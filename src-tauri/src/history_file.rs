@@ -53,6 +53,23 @@ pub fn keep_page(
     }
 }
 
+/// 音声・動画の行：翻訳元のファイルの同一性の目安を保存（ページ 0、結果なし）。
+/// 再表示時の変更の検出用（字幕の時刻は元のファイルの時刻）。失敗は記録のみ。
+pub fn keep_identity(storage: &Storage, id: i64, path: &Path) {
+    let Some(stamp) = stamp(path) else {
+        return;
+    };
+    let page = HistoryPage {
+        page: 0,
+        turn: 0,
+        stamp,
+        result: String::new(),
+    };
+    if let Err(e) = storage.put_history_page(id, &page) {
+        tracing::warn!("history file identity failed: {e}");
+    }
+}
+
 /// 画像の行の原文・訳文（ブロック単位、空行区切り）。原文なしは `None`。
 pub fn image_texts(result: &CaptureFlowResult) -> Option<(String, String)> {
     let blocks: Vec<_> = result
@@ -132,6 +149,14 @@ pub fn reopen(storage: &Storage, id: i64) -> Result<Reopen, String> {
                 .map_err(|e| e.to_string())?
                 .filter(|r| !r.lines.is_empty())
                 .ok_or_else(unavailable)?;
+            // 同一性の目安の無い行は対象外（変更後のファイルへの誤った字幕の適用を回避）
+            let kept = storage.history_pages(id).map_err(|e| e.to_string())?;
+            let Some(identity) = kept.first() else {
+                return Err(unavailable());
+            };
+            if identity.stamp != now {
+                return Err(tr!("history:reopen_file_changed", path = path));
+            }
             Ok(Reopen::Media { path, record })
         }
         history_kind::IMAGE | history_kind::DOCUMENT => {
@@ -226,6 +251,37 @@ mod tests {
         std::fs::write(&path, b"changed").unwrap();
         assert!(reopen(&s, id).is_err());
         std::fs::remove_file(&path).unwrap();
+        assert!(reopen(&s, id).is_err());
+    }
+
+    fn media_row(s: &Storage, path: &Path) -> i64 {
+        let id = s
+            .begin_record(&crate::storage::RecordStart {
+                kind: history_kind::FILE_SUBTITLE,
+                model: None,
+                source: "talk.mp4",
+                source_language: "en",
+                target_language: "ja",
+                conversation: false,
+            })
+            .unwrap();
+        s.append_subtitle_line(id, 0, 1500, "hi", "やあ").unwrap();
+        s.set_history_path(id, &path.to_string_lossy()).unwrap();
+        id
+    }
+
+    #[test]
+    fn media_opens_again_only_while_its_file_is_unchanged() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("talk.mp4");
+        std::fs::write(&path, b"one").unwrap();
+        let s = Storage::open_in_memory().unwrap();
+        let id = media_row(&s, &path);
+        // Without the identity kept, the file cannot be told unchanged.
+        assert!(reopen(&s, id).is_err());
+        keep_identity(&s, id, &path);
+        assert!(matches!(reopen(&s, id), Ok(Reopen::Media { .. })));
+        std::fs::write(&path, b"replaced").unwrap();
         assert!(reopen(&s, id).is_err());
     }
 

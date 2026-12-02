@@ -663,8 +663,9 @@
       // 画像：ページ 0（一覧上は番号なし）、PDF：1 始まりのページ番号
       const key = sheetKey(found.path, p.page > 0 ? p.page : null);
       turns.set(key, p.turn);
+      // 途中の失敗を含む結果は保持せず、表示時に再翻訳（翻訳時と同一の扱い）
       const target = p.result.target_language;
-      if (target) results.set(resultKey(target, p.turn, key), p.result);
+      if (target && isComplete(p.result)) results.set(resultKey(target, p.turn, key), p.result);
     }
     historyTarget = found.pages.find((p) => p.result.target_language)?.result.target_language ?? null;
     await open([found.path]);

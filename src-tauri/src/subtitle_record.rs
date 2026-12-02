@@ -314,6 +314,7 @@ impl Recorder {
             if let Err(e) = self.storage.set_history_path(id, path) {
                 tracing::warn!("subtitle history: naming the file failed: {e:#}");
             }
+            crate::history_file::keep_identity(&self.storage, id, std::path::Path::new(path));
         }
         st.languages = languages;
         st.has_model = model.is_some();
