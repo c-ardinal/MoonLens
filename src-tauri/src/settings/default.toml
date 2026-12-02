@@ -19,6 +19,14 @@ reduced_motion = false
 auto_hide_title_bar = false
 auto_hide_delay_s = 3.0
 
+# File translation: share of the content side (left), per file kind.
+# Dragging the border between the two sides updates it.
+[appearance.file_split]
+image = 0.6
+pdf = 0.6
+video = 0.66
+audio = 0.66
+
 [hotkeys]
 capture_region = "CommandOrControl+Shift+Space"
 capture_window = "CommandOrControl+Shift+W"

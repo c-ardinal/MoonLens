@@ -138,6 +138,11 @@ jobs:
       - name: UI player check (file subtitles)
         run: npm run audit:player
 
+      # File translation split: dragging, keys and double-click on the
+      # border, per-kind shares saved and restored at any window size.
+      - name: UI split check (file translation)
+        run: npm run audit:split
+
       # File translation viewer: auto-turn of rotated PDF pages, manual
       # rotation, arrow-key paging, zoom and drag panning.
       - name: UI viewer check (file translation)

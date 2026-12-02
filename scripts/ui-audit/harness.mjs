@@ -146,7 +146,7 @@ const IMAGE_BLOCKS = [
   source, translation, bbox: [40, 40 + i * 90, 820, 64], line_height: 28, colors: null, same_language: false, align: 'left',
   lines: [[40, 40 + i * 90, 820, 30], [40, 74 + i * 90, 600, 30]]
 }));
-const IMAGE_RESULT = {
+export const IMAGE_RESULT = {
   translate_image: {
     intent: 'translate', source_text: null, source_rect: null, blocks: IMAGE_BLOCKS, image_size: [900, 700], source_language: 'ja', target_language: 'en',
     result: { task: 'translate', output: { Text: IMAGE_BLOCKS.map((b) => b.translation).join('\n') }, used_provider: 'PLaMo', via_cloud: false, latency_ms: 2140, fallback_reasons: [] }
@@ -157,7 +157,7 @@ const IMAGE_RESULT = {
  * （長辺 2000 px）へ画像翻訳と同一の段落を配置。
  */
 const PDF_SCALE = 2000 / 900;
-const PDF_RESULT = {
+export const PDF_RESULT = {
   pick_input_files: ['C:\\Users\\user\\Documents\\annual-report-2026-green-garden-restaurant-renewal.pdf'],
   translate_document_page: {
     ...IMAGE_RESULT.translate_image,

@@ -11,7 +11,8 @@
     cues,
     status,
     content,
-    onactive
+    onactive,
+    onmedia
   }: {
     /** 再生対象（asset プロトコルの URL）。 */
     url: string;
@@ -21,6 +22,8 @@
     content: CueContent;
     /** 再生位置の字幕の番号の変化（該当無しは -1）。 */
     onactive?: (index: number, playing: boolean) => void;
+    /** 読込完了時：映像の有無。 */
+    onmedia?: (hasVideo: boolean) => void;
   } = $props();
 
   let video = $state<HTMLVideoElement | null>(null);
@@ -181,6 +184,7 @@
       onpause={update}
       {onseeked}
       onerror={() => (failed = true)}
+      onloadedmetadata={() => onmedia?.((video?.videoWidth ?? 0) > 0)}
     ></video>
     {#if waiting || ahead}
       <p class="badge text-sm" role="status">

@@ -37,6 +37,7 @@
   import { contextTail, isComplete } from '$lib/pdf-lines';
   import { SheetCache } from '$lib/sheet-cache';
   import { normalTurn, rotateImage } from '$lib/image-rotate';
+  import { fileSplit } from '$lib/file-split.svelte';
 
   /** 表示中の画面。ファイルの種別で確定（画像：画像翻訳、動画・音声：字幕生成）。 */
   let view = $state<FileView>('idle');
@@ -583,6 +584,7 @@
   }
 
   onMount(async () => {
+    fileSplit.start();
     window.addEventListener('paste', onPaste);
     unlisteners.push(() => window.removeEventListener('paste', onPaste));
     try {
@@ -633,6 +635,7 @@
 {#if view === 'image' && image}
   <ImageTranslate
     {image}
+    kind={sheet?.page != null ? 'pdf' : 'image'}
     notice={error}
     {dragging}
     onpick={pick}

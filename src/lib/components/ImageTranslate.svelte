@@ -14,6 +14,9 @@
   import PixelTitle from '$lib/components/PixelTitle.svelte';
   import InfoButton from '$lib/components/InfoButton.svelte';
   import FileBar from '$lib/components/FileBar.svelte';
+  import SplitPane from '$lib/components/SplitPane.svelte';
+  import { fileSplit } from '$lib/file-split.svelte';
+  import { FILE_SPLIT_DEFAULTS } from '$lib/split';
   import { resultInfo } from '$lib/info-rows';
   import { onDestroy, onMount, tick, untrack, type Snippet } from 'svelte';
   import { goto } from '$app/navigation';
@@ -65,6 +68,7 @@
 
   let {
     image,
+    kind = 'image',
     notice = null,
     dragging = false,
     onpick,
@@ -76,6 +80,8 @@
     pager
   }: {
     image: ImageInput;
+    /** 左右の比率の保存単位（画像・PDF）。 */
+    kind?: 'image' | 'pdf';
     /** ファイル選択側の通知（読込失敗等）。 */
     notice?: UiError | null;
     dragging?: boolean;
@@ -507,7 +513,13 @@
     </p>
   {/if}
 
-  <div class="work">
+  <SplitPane
+    ratio={fileSplit.ratios[kind]}
+    defaultRatio={FILE_SPLIT_DEFAULTS[kind]}
+    onchange={(r) => fileSplit.set(kind, r)}
+    label={t('file:display_width')}
+  >
+    {#snippet start()}
     <section
       class="relative overflow-hidden rounded-ml border bg-surface-muted p-2 {dragging ? 'border-accent' : 'border-border'}"
       aria-label={t('common:image')}
@@ -667,7 +679,9 @@
         </div>
       {/if}
     </section>
+    {/snippet}
 
+    {#snippet end()}
     <aside class="flex min-h-0 flex-col rounded-ml border border-border bg-surface-elevated shadow-ml">
       <div class="flex items-center gap-2 border-b border-border px-4 py-2.5 text-sm whitespace-nowrap">
         <span class="min-w-0 truncate font-medium">{t('image:recognized_text')}</span>
@@ -705,21 +719,14 @@
         {/each}
       </ol>
     </aside>
-  </div>
+    {/snippet}
+  </SplitPane>
 </main>
 
 <style>
   /* 1 画面収容：見出し行の残余を作業領域（画像枠・認識結果）へ配分 */
   main.fit {
     overflow-y: hidden;
-  }
-  .work {
-    display: grid;
-    flex: 1 1 0;
-    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
-    grid-template-rows: minmax(0, 1fr);
-    gap: var(--ml-sp-4);
-    min-height: 0;
   }
   .room {
     position: relative;
