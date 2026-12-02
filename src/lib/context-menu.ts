@@ -1,7 +1,22 @@
+import type { Icon as IconType } from 'lucide-svelte';
+
 /**
  * 要素固有の右クリックメニュー。要素の contextmenu 処理で `offerContextItems` を呼出すと、
  * 直後の共通メニュー（`ContextMenu.svelte`）が編集操作の代わりに当該項目を表示。
  */
+/** メニューの行・下端のアイコンボタン（図標ボタンのメニューのみ）。 */
+export interface MenuAction {
+  id: string;
+  icon: typeof IconType;
+  /** 説明（ホバー表示・読上げ）。 */
+  label: string;
+  run: () => unknown;
+  /** 削除等の破壊的操作（警告色、他の操作から離して配置）。 */
+  danger?: boolean;
+  /** 非表示（行間の列の位置を維持する空き枠）。 */
+  hidden?: boolean;
+}
+
 export interface ContextItem {
   id: string;
   label: string;
@@ -16,6 +31,8 @@ export interface ContextItem {
   separator?: boolean;
   /** 子メニュー（右側へ展開、1 階層のみ）。 */
   children?: ContextItem[];
+  /** 行の右端のアイコンボタン（図標ボタンのメニューのみ、実行後もメニューを維持）。 */
+  actions?: MenuAction[];
 }
 
 let offered: ContextItem[] | null = null;

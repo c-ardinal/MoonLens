@@ -4,7 +4,7 @@
    */
   import { tick } from 'svelte';
   import type { Icon as IconType } from 'lucide-svelte';
-  import type { ContextItem } from '$lib/context-menu';
+  import type { ContextItem, MenuAction } from '$lib/context-menu';
 
   let {
     icon: Icon,
@@ -15,7 +15,8 @@
     iconClass = 'h-3.5 w-3.5',
     align = 'right',
     current,
-    fill = false
+    fill = false,
+    header
   }: {
     icon: typeof IconType;
     title: string;
@@ -30,6 +31,8 @@
     current?: string;
     /** 選択肢の切替用：文字列の後に図標、幅の不足時は文字列を省略表示。 */
     fill?: boolean;
+    /** 上端の一覧全体の操作（`label`：対象の名称、操作は右寄せ、破壊的操作は右端へ分離）。 */
+    header?: { label: string; actions: MenuAction[] };
   } = $props();
 
   let open = $state(false);
@@ -47,7 +50,8 @@
     const bottom = root?.getBoundingClientRect().bottom ?? 0;
     maxHeight = Math.max(96, Math.min(window.innerHeight * 0.6, window.innerHeight - bottom - 12));
     await tick();
-    buttons()[0]?.focus();
+    // 選択中の項目（無い場合は先頭の項目）へフォーカス
+    (list?.querySelector<HTMLButtonElement>('button.current') ?? list?.querySelector<HTMLButtonElement>('[role=menuitem]:not(:disabled)') ?? buttons()[0])?.focus();
   }
 
   function close(refocus = false) {
@@ -58,6 +62,11 @@
   async function run(item: ContextItem) {
     close(true);
     await item.run?.();
+  }
+
+  /** アイコンボタンの実行（メニューは維持、状態の変化を表示）。 */
+  async function act(action: MenuAction) {
+    await action.run();
   }
 
   function onKeyDown(e: KeyboardEvent) {
@@ -107,27 +116,66 @@
       aria-label={title}
       bind:this={list}
     >
+      {#if header?.actions.some((a) => !a.hidden)}
+        <div class="head" data-part="menu-header">
+          <span class="text-ink-muted">{header.label}</span>
+          {#each header.actions as action (action.id)}
+            {@render actionButton(action)}
+          {/each}
+        </div>
+        <div class="sep" role="separator"></div>
+      {/if}
       {#each items as item (item.id)}
         {#if item.separator}<div class="sep" role="separator"></div>{/if}
-        <button
-          type="button"
-          role="menuitem"
-          class:danger={item.danger}
-          class:current={item.id === current}
-          aria-current={item.id === current ? 'true' : undefined}
-          disabled={item.enabled === false}
-          onclick={() => run(item)}
-        >
-          {#if item.detail}
-            <span class="truncate">{item.label}</span><span class="detail">{item.detail}</span>
-          {:else}
-            {item.label}
-          {/if}
-        </button>
+        {#snippet entry()}
+          <button
+            type="button"
+            role="menuitem"
+            class:danger={item.danger}
+            class:current={item.id === current}
+            aria-current={item.id === current ? 'true' : undefined}
+            disabled={item.enabled === false}
+            onclick={() => run(item)}
+          >
+            {#if item.detail}
+              <span class="truncate">{item.label}</span><span class="detail">{item.detail}</span>
+            {:else}
+              {item.label}
+            {/if}
+          </button>
+        {/snippet}
+        {#if item.actions?.length}
+          <div class="row" data-part="menu-row">
+            {@render entry()}
+            {#each item.actions as action (action.id)}
+              {@render actionButton(action)}
+            {/each}
+          </div>
+        {:else}
+          {@render entry()}
+        {/if}
       {/each}
+
     </div>
   {/if}
 </div>
+
+{#snippet actionButton(action: MenuAction)}
+  <button
+    type="button"
+    class="act"
+    class:destructive={action.danger}
+    class:hidden-slot={action.hidden}
+    disabled={action.hidden}
+    aria-hidden={action.hidden ? 'true' : undefined}
+    title={action.hidden ? undefined : action.label}
+    aria-label={action.label}
+    data-action={action.id}
+    onclick={() => act(action)}
+  >
+    <action.icon class="h-3.5 w-3.5" />
+  </button>
+{/snippet}
 
 <style>
   .menu {
@@ -150,7 +198,51 @@
   .menu.left {
     left: 0;
     right: auto;
+    /* 一覧（名称・状態・操作）の行の省略を抑止：内容幅、上限は max-width */
+    width: max-content;
+    min-width: min(28rem, 90vw);
     max-width: min(48rem, 90vw);
+  }
+  .menu .row {
+    display: flex;
+    flex-shrink: 0;
+    align-items: center;
+  }
+  .menu .row > button:first-child {
+    flex: 1;
+    min-width: 0;
+  }
+  .menu .head {
+    display: flex;
+    flex-shrink: 0;
+    align-items: center;
+    padding-left: var(--ml-sp-4);
+  }
+  .menu .head > span {
+    flex: 1;
+  }
+  /* 破壊的操作：直前の操作との間隔で誤操作を抑止 */
+  .menu .row > .act.destructive,
+  .menu .head > .act.destructive {
+    margin-left: var(--ml-sp-3);
+  }
+  .menu .act.hidden-slot {
+    visibility: hidden;
+  }
+  .menu button.act {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: var(--ml-sp-1) var(--ml-sp-2);
+    color: var(--ml-ink-muted);
+  }
+  .menu button.act:hover,
+  .menu button.act:focus-visible {
+    color: var(--ml-accent);
+  }
+  .menu button.act.destructive:hover,
+  .menu button.act.destructive:focus-visible {
+    color: var(--ml-px-red, #ef4444);
   }
   .menu button {
     /* 最大高の超過時はメニュー内のスクロール（項目の縮小なし） */
@@ -162,9 +254,9 @@
     display: flex;
     gap: var(--ml-sp-3);
   }
+  /* 状態は省略なし、超過時は名称側の省略 */
   .menu .detail {
     flex-shrink: 0;
-    max-width: 60%;
     overflow: hidden;
     text-overflow: ellipsis;
     margin-left: auto;

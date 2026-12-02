@@ -237,10 +237,14 @@
       </button>
     {/if}
     {#if running || status.phase === 'queued'}
-      <button class="sbtn" onclick={onstop}><Square class="h-3.5 w-3.5" />{t('common:cancel')}</button>
+      <button class="sbtn icon neutral" title={t('common:cancel')} aria-label={t('common:cancel')} onclick={onstop}>
+        <Square class="h-3.5 w-3.5" />
+      </button>
     {:else}
       {#if status.phase === 'cancelled' || status.phase === 'failed'}
-        <button class="sbtn" onclick={onresume}><Play class="h-3.5 w-3.5" />{t('subtitle:resume')}</button>
+        <button class="sbtn icon neutral" title={t('subtitle:resume')} aria-label={t('subtitle:resume')} onclick={onresume}>
+          <Play class="h-3.5 w-3.5" />
+        </button>
       {/if}
       <MenuButton
         icon={FileDown}
