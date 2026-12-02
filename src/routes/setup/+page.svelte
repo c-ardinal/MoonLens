@@ -207,7 +207,10 @@
   /** 取得状況の図標（取得中：回転と割合、待機：砂時計、完了・失敗・取消）。 */
   const stateMark = (d: DownloadItem) => {
     const s = states[keyOf(d)] ?? 'wait';
-    if (s === 'run') return statusMark('running', t('engine-status:downloading'), `${Math.round((fractions[keyOf(d)] ?? 0) * 100)}%`);
+    if (s === 'run') {
+      const pct = `${Math.round((fractions[keyOf(d)] ?? 0) * 100)}%`;
+      return statusMark('running', t('setup:downloading_pct', { pct }), pct);
+    }
     const [kind, key] = ({ wait: ['queued', 'setup:waiting'], done: ['done', 'setup:done'], error: ['failed', 'setup:failed'], cancel: ['cancelled', 'common:cancel'] } as const)[s];
     return statusMark(kind, t(key));
   };
