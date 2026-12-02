@@ -285,21 +285,25 @@
     goto('/');
   }
 
-  /** 取得状況の図標（取得中：回転と割合、待機：砂時計、完了・失敗・取消）。 */
+  /** 各行の取得割合（完了：100%、待機：取得済みの割合＝通常 0%）。 */
+  const fractionOf = (d: DownloadItem) => (states[keyOf(d)] === 'done' ? 1 : (fractions[keyOf(d)] ?? 0));
+
+  /** 取得状況の図標と割合（全状態で割合を表示）。失敗の原因は図標の説明へ格納（行の高さを固定）。 */
   const stateMark = (d: DownloadItem) => {
     const s = states[keyOf(d)] ?? 'wait';
-    if (s === 'pause') {
-      const pct = `${Math.round((fractions[keyOf(d)] ?? 0) * 100)}%`;
-      return statusMark('paused', t('setup:pause'), pct);
-    }
-    if (s === 'run') {
-      const pct = `${Math.round((fractions[keyOf(d)] ?? 0) * 100)}%`;
-      return statusMark('running', t('setup:downloading_pct', { pct }), pct);
-    }
-    const [kind, key] = ({ wait: ['queued', 'setup:waiting'], done: ['done', 'setup:done'], error: ['failed', 'setup:failed'], cancel: ['cancelled', 'common:cancel'] } as const)[s];
-    // 失敗の原因：行の高さを変えないよう図標の説明（ホバー表示・読上げ）へ格納
+    const pct = `${Math.round(fractionOf(d) * 100)}%`;
+    if (s === 'run') return statusMark('running', t('setup:downloading_pct', { pct }), pct);
+    const [kind, key] = (
+      {
+        wait: ['queued', 'setup:waiting'],
+        pause: ['paused', 'setup:pause'],
+        done: ['done', 'setup:done'],
+        error: ['failed', 'setup:failed'],
+        cancel: ['cancelled', 'common:cancel']
+      } as const
+    )[s];
     const err = errors[keyOf(d)];
-    return statusMark(kind, err ? `${t(key)}: ${err}` : t(key));
+    return statusMark(kind, err ? `${t(key)}: ${err}` : t(key), pct);
   };
 </script>
 
@@ -460,9 +464,8 @@
               <span class="st"><StatusDetail detail={stateMark(d)} /></span>
               <!-- 全体の行の操作列と同幅：割合の列を全体の行と縦に揃える -->
               <span class="ctl-slot" aria-hidden="true"></span>
-              {#if states[k] === 'run'}
-                <span class="pbar" aria-hidden="true"><span style="width: {((fractions[k] ?? 0) * 100).toFixed(1)}%"></span></span>
-              {/if}
+              <!-- 進捗棒：区切り線と分離した行内の 2 段目（全行で常時表示、行の高さを固定） -->
+              <span class="pbar" aria-hidden="true"><span style="width: {(fractionOf(d) * 100).toFixed(1)}%"></span></span>
             </li>
           {/each}
         </ul>
@@ -838,7 +841,7 @@
     grid-column: 1 / -1;
     grid-template-columns: subgrid;
     align-items: center;
-    padding: var(--ml-sp-2) 0;
+    padding: var(--ml-sp-1) 0 var(--ml-sp-2);
     border-bottom: 2px dotted var(--ml-px-dim);
   }
   .dl li:last-child {
@@ -858,7 +861,7 @@
   }
   /* 全体の一時停止・再開：枠無しの図標（進捗の行へ溶け込む操作） */
   .sbtn.bare {
-    height: var(--ml-sp-8);
+    height: var(--ml-sp-7);
     border-color: transparent;
     background: transparent;
   }
@@ -874,7 +877,7 @@
     display: flex;
     align-items: center;
     gap: var(--ml-sp-4);
-    min-height: var(--ml-sp-8);
+    min-height: var(--ml-sp-7);
     padding-bottom: 0;
     border-bottom: 2px solid var(--ml-px-dim);
   }
@@ -897,7 +900,7 @@
   .invite {
     display: flex;
     justify-content: flex-end;
-    margin-top: calc(var(--ml-sp-7) * -1);
+    margin-top: calc(var(--ml-sp-8) * -1);
     line-height: 1;
   }
   .link {
@@ -936,9 +939,9 @@
     margin: 0;
   }
   .pbar {
-    position: absolute;
-    inset: auto 0 -2px 0;
+    grid-column: 1 / -1;
     height: var(--ml-sp-1);
+    margin-top: var(--ml-sp-1);
     background: var(--ml-px-dim);
   }
   .pbar > span {

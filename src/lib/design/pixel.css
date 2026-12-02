@@ -655,11 +655,10 @@
   border-color: var(--ml-px-amber);
   color: var(--ml-px-amber);
 }
-/** 取得中の進捗線（行の下端）。 */
+/* 行内の進捗棒：区切り線（行の下端の点線）と重ねず、行の内側の最下段へ配置 */
 .sprogress {
-  position: absolute;
-  inset: auto 0 -2px 0;
   height: 4px;
+  margin-bottom: var(--ml-sp-2);
   background: var(--ml-px-dim);
 }
 .sprogress > span {
