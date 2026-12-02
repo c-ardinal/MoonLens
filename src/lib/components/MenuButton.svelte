@@ -198,7 +198,8 @@
   .menu.left {
     left: 0;
     right: auto;
-    /* 一覧（名称・状態・操作）の行の省略を抑止 */
+    /* 一覧（名称・状態・操作）の行の省略を抑止：内容幅、上限は max-width */
+    width: max-content;
     min-width: min(28rem, 90vw);
     max-width: min(48rem, 90vw);
   }
@@ -253,9 +254,9 @@
     display: flex;
     gap: var(--ml-sp-3);
   }
+  /* 状態は省略なし、超過時は名称側の省略 */
   .menu .detail {
     flex-shrink: 0;
-    max-width: 60%;
     overflow: hidden;
     text-overflow: ellipsis;
     margin-left: auto;

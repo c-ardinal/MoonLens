@@ -506,7 +506,7 @@
       status = await resumeFileSubtitle(file);
       // 表示中の再開したファイル、または処理対象へ追従中の表示（全ファイルの再開による処理対象の変化）を更新
       if (shown) await showMedia(file);
-      else if (mediaFile == null && view === 'media') await showMedia(null);
+      else if (file == null && mediaFile == null && view === 'media') await showMedia(null);
     } catch (e) {
       error = parseError(e);
     }
@@ -640,20 +640,23 @@
       const key = sheetKey(item.path, item.page);
       const { bytes, rendered } = await loadSheet(item);
       if (seq !== shows) return null;
+      // 読込中の他のファイルの除外による番号の変化：項目の現在の番号で表示
+      const at = sheets.findIndex((s) => s.path === item.path && s.page === item.page);
+      if (at < 0) return null;
       if (rendered) {
         turns.set(key, rendered.turn);
-        showSheet(index, bytes);
+        showSheet(at, bytes);
       } else {
         // 容量超過：表示せず理由を通知
         if (bytes.byteLength > MAX_IMAGE_BYTES) {
           showImage(bytes, sheetName(item));
           return false;
         }
-        showSheet(index, bytes);
+        showSheet(at, bytes);
       }
-      sheetAt = index;
-      lastPage.set(item.path, index);
-      void prefetchAround(index);
+      sheetAt = at;
+      lastPage.set(item.path, at);
+      void prefetchAround(at);
       return true;
     } catch (e) {
       if (seq !== shows) return null;
