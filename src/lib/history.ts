@@ -48,6 +48,10 @@ export const hasTimedRecord = (kind: string): boolean => kind === 'subtitle' || 
 /** 行単位の記録（字幕・文書の段落）を持つ種別。 */
 export const hasRecord = (kind: string): boolean => hasTimedRecord(kind) || kind === 'document';
 
+/** ファイル翻訳で再表示可能な履歴：ファイル翻訳の画像・文書・音声・動画（翻訳元のファイルの記録あり）。 */
+export const reopenable = (e: { kind: string; image_path: string | null }): boolean =>
+  !!e.image_path && (e.kind === 'image' || e.kind === 'document' || e.kind === 'file_subtitle');
+
 /** Display label for a history row's kind (unknown kinds as is). */
 export function kindLabel(kind: string): string {
   return kind in KIND_LABELS ? t(KIND_LABELS[kind]) : kind;

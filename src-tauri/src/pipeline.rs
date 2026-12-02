@@ -1464,11 +1464,7 @@ impl Pipeline {
         model: Option<&str>,
         via_cloud: bool,
     ) {
-        let s = self.settings.snapshot();
-        if !s.storage.keep_history || kind == history_kind::UNRECORDED {
-            return;
-        }
-        if let Err(e) = self.storage.append_with_model(
+        self.record_history_of(
             kind,
             source_text,
             result_text,
@@ -1476,9 +1472,41 @@ impl Pipeline {
             model,
             via_cloud,
             None,
-        ) {
-            tracing::warn!("history append failed: {e}");
+        );
+    }
+
+    /// [`Self::record_history`] naming the file the row was translated
+    /// from (`image_path`). Returns the new row's id.
+    #[allow(clippy::too_many_arguments)]
+    pub fn record_history_of(
+        &self,
+        kind: &str,
+        source_text: Option<&str>,
+        result_text: Option<&str>,
+        provider: Option<&str>,
+        model: Option<&str>,
+        via_cloud: bool,
+        path: Option<&str>,
+    ) -> Option<i64> {
+        let s = self.settings.snapshot();
+        if !s.storage.keep_history || kind == history_kind::UNRECORDED {
+            return None;
         }
+        let id = match self.storage.append_with_model(
+            kind,
+            source_text,
+            result_text,
+            provider,
+            model,
+            via_cloud,
+            path,
+        ) {
+            Ok(id) => Some(id),
+            Err(e) => {
+                tracing::warn!("history append failed: {e}");
+                None
+            }
+        };
         // Settings → 履歴: retention period and entry cap.
         if let Err(e) = self
             .storage
@@ -1486,6 +1514,7 @@ impl Pipeline {
         {
             tracing::warn!("history retention failed: {e}");
         }
+        id
     }
 }
 

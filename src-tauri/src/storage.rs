@@ -70,6 +70,20 @@ pub struct SubtitleLine {
     pub translated: String,
 }
 
+/// One page of a file translation saved with its history row (an image:
+/// page 0; a document: its page number), so the file page can show the
+/// row again without translating: the result as the page showed it
+/// (JSON of `CaptureFlowResult`), the quarter turns the page was
+/// translated at, and the file's size and modification time when it was
+/// translated (`stamp`), to tell a file changed since.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HistoryPage {
+    pub page: i64,
+    pub turn: i64,
+    pub stamp: String,
+    pub result: String,
+}
+
 /// A live-subtitle run saved to history: the `history` row (kind
 /// `subtitle`) holds the joined texts, this holds the timed lines.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -231,6 +245,15 @@ impl Storage {
                 version TEXT NOT NULL,
                 links TEXT NOT NULL,
                 PRIMARY KEY (history_id, pair)
+             );
+             -- Pages of a file translation (`HistoryPage`).
+             CREATE TABLE IF NOT EXISTS history_page (
+                history_id INTEGER NOT NULL,
+                page INTEGER NOT NULL,
+                turn INTEGER NOT NULL,
+                stamp TEXT NOT NULL,
+                result TEXT NOT NULL,
+                PRIMARY KEY (history_id, page)
              );",
         )?;
         // Also additive: an older build leaves the column at its default.
@@ -790,7 +813,8 @@ impl Storage {
         db.execute_batch(
             "DELETE FROM subtitle_line WHERE history_id NOT IN (SELECT id FROM history);
              DELETE FROM subtitle_session WHERE history_id NOT IN (SELECT id FROM history);
-             DELETE FROM phrase_links WHERE history_id NOT IN (SELECT id FROM history);",
+             DELETE FROM phrase_links WHERE history_id NOT IN (SELECT id FROM history);
+             DELETE FROM history_page WHERE history_id NOT IN (SELECT id FROM history);",
         )?;
         Ok(())
     }
@@ -819,6 +843,45 @@ impl Storage {
             rusqlite::params![id, pair, version, links],
         )?;
         Ok(())
+    }
+
+    /// Name the file row `id` was translated from (kept in `image_path`).
+    /// Not a change of the history list, so listeners are not told.
+    pub fn set_history_path(&self, id: i64, path: &str) -> Result<()> {
+        self.db.lock().execute(
+            "UPDATE history SET image_path = ?2 WHERE id = ?1",
+            rusqlite::params![id, path],
+        )?;
+        Ok(())
+    }
+
+    /// Keep page `page.page` of row `id` (replacing an earlier one).
+    /// Nothing is stored when the row is gone.
+    pub fn put_history_page(&self, id: i64, page: &HistoryPage) -> Result<()> {
+        self.db.lock().execute(
+            "INSERT OR REPLACE INTO history_page (history_id, page, turn, stamp, result)
+             SELECT ?1, ?2, ?3, ?4, ?5 WHERE EXISTS (SELECT 1 FROM history WHERE id = ?1)",
+            rusqlite::params![id, page.page, page.turn, page.stamp, page.result],
+        )?;
+        Ok(())
+    }
+
+    /// The pages kept with row `id`, in page order.
+    pub fn history_pages(&self, id: i64) -> Result<Vec<HistoryPage>> {
+        let db = self.db.lock();
+        let mut stmt = db.prepare(
+            "SELECT page, turn, stamp, result FROM history_page
+             WHERE history_id = ?1 ORDER BY page",
+        )?;
+        let rows = stmt.query_map([id], |r| {
+            Ok(HistoryPage {
+                page: r.get(0)?,
+                turn: r.get(1)?,
+                stamp: r.get(2)?,
+                result: r.get(3)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
     /// Drop every history row. Returns the number of rows removed.
@@ -1197,6 +1260,40 @@ mod tests {
         let deleted = s.prune_older_than(i64::MAX).unwrap();
         assert_eq!(deleted, 4);
         assert!(s.recent(10).unwrap().is_empty());
+    }
+
+    fn page(n: i64, result: &str) -> HistoryPage {
+        HistoryPage {
+            page: n,
+            turn: 1,
+            stamp: "10:20".into(),
+            result: result.into(),
+        }
+    }
+
+    #[test]
+    fn a_row_keeps_its_file_and_pages_until_it_is_deleted() {
+        let s = Storage::open_in_memory().unwrap();
+        let id = s
+            .append("image", Some("a"), Some("イ"), None, false, None)
+            .unwrap();
+        s.set_history_path(id, "/docs/猫.png").unwrap();
+        s.put_history_page(id, &page(2, "two")).unwrap();
+        s.put_history_page(id, &page(1, "one")).unwrap();
+        s.put_history_page(id, &page(2, "two again")).unwrap();
+        assert_eq!(
+            s.entry(id).unwrap().unwrap().image_path.as_deref(),
+            Some("/docs/猫.png")
+        );
+        assert_eq!(
+            s.history_pages(id).unwrap(),
+            vec![page(1, "one"), page(2, "two again")]
+        );
+        s.delete(id).unwrap();
+        assert!(s.history_pages(id).unwrap().is_empty());
+        // A row that is gone takes no page.
+        s.put_history_page(id, &page(1, "late")).unwrap();
+        assert!(s.history_pages(id).unwrap().is_empty());
     }
 
     #[test]

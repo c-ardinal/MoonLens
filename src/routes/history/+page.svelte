@@ -17,6 +17,7 @@
   import VirtualList from '$lib/components/VirtualList.svelte';
   import HistoryText from '$lib/components/HistoryText.svelte';
   import { onDestroy, onMount, untrack } from 'svelte';
+  import { goto } from '$app/navigation';
   import { replay, type Effect } from '$lib/pixel/transition';
   import { Search, EllipsisVertical } from 'lucide-svelte';
   import InfoButton from '$lib/components/InfoButton.svelte';
@@ -35,6 +36,7 @@
     kindLabel,
     nextSelection,
     rangeIds,
+    reopenable,
     relativeLabel,
     selectedEntries,
     toggleId,
@@ -51,6 +53,7 @@
     restoreHistoryEntry,
     clearHistory,
     type HistoryEntry,
+    type HistoryPage,
     type SubtitleExportContent,
     type SubtitleExportFormat,
     type SubtitleRecord
@@ -231,6 +234,11 @@
         children: contentChildren(list, 'srt', (c) => save(list, 'srt', c), false)
       });
     }
+    // ファイル翻訳の画像・文書・音声・動画（翻訳元のファイルの記録あり）：保存済みの結果を再表示
+    if (list.length === 1 && reopenable(list[0])) {
+      const id = list[0].id;
+      items.push({ id: 'open-file', label: t('history:open_in_file'), separator: true, run: () => goto(`/file/?history=${id}`) });
+    }
     items.push({ id: 'delete', label: t('common:delete'), danger: true, separator: true, run: () => remove(list) });
     offerContextItems(items);
   }
@@ -294,13 +302,13 @@
     // 応答前に一覧から除外：連打時の同一項目への重複操作を防止
     entries = entries.filter((e) => !ids.includes(e.id));
     selectOne(neighbour?.id ?? null);
-    const done: { entry: HistoryEntry; record: SubtitleRecord | null }[] = [];
+    const done: { entry: HistoryEntry; record: SubtitleRecord | null; pages: HistoryPage[] }[] = [];
     let failure: unknown = null;
     for (const entry of snapshots) {
       try {
         const deleted = await deleteHistoryEntry(entry.id);
         // 削除済みの項目（0 行）：取消の対象なし。取消は削除前の全文で復元（一覧の項目は先頭のみ）
-        if (deleted.deleted > 0) done.push({ entry: deleted.entry ?? entry, record: deleted.record });
+        if (deleted.deleted > 0) done.push({ entry: deleted.entry ?? entry, record: deleted.record, pages: deleted.pages });
       } catch (e) {
         failure = e;
       }
@@ -314,7 +322,7 @@
       text: done.length === 1 ? t('history:1_history_item_deleted') : t('history:n_items_deleted', { count: done.length }),
       failure: t('common:restore_failed'),
       undo: async () => {
-        for (const d of done) await restoreHistoryEntry(d.entry, d.record);
+        for (const d of done) await restoreHistoryEntry(d.entry, d.record, d.pages);
         selectedId = done[0].entry.id;
         selectedIds = done.map((d) => d.entry.id);
         anchorId = selectedId;

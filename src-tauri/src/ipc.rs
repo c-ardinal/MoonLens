@@ -329,15 +329,45 @@ pub async fn translate_image(
         .analyze_capture(png)
         .await
         .map_err(|e| user_error::provider(&e, Capability::Ocr))?;
-    translate_streamed(
-        &webview,
-        &state,
-        bundle,
-        run,
-        &target,
+    // ファイルの画像：パス・翻訳結果を履歴へ保存（履歴からの再表示用）
+    let file = header("path").and_then(|v| crate::history_file::decode_header(&v));
+    let turn: i64 = header("turn").and_then(|v| v.parse().ok()).unwrap_or(0);
+    let kind = match file {
+        Some(_) => crate::pipeline::history_kind::UNRECORDED,
+        None => crate::pipeline::history_kind::IMAGE,
+    };
+    let result = translate_streamed(&webview, &state, bundle, run, &target, kind).await?;
+    if let Some(path) = file {
+        record_image_file(&state, &path, turn, &result);
+    }
+    Ok(result)
+}
+
+/// ファイルの画像の翻訳結果を履歴へ記録（パス・ページの結果を含む）。原文なしは省略。
+fn record_image_file(state: &AppState, path: &str, turn: i64, result: &CaptureFlowResult) {
+    let Some((source, translated)) = crate::history_file::image_texts(result) else {
+        return;
+    };
+    let id = state.pipeline.record_history_of(
         crate::pipeline::history_kind::IMAGE,
-    )
-    .await
+        Some(&source),
+        Some(&translated),
+        Some(&result.result.used_provider),
+        result.result.used_model.as_deref(),
+        result.result.via_cloud,
+        Some(path),
+    );
+    if let Some(id) = id {
+        crate::history_file::keep_page(
+            &state.storage,
+            id,
+            std::path::Path::new(path),
+            0,
+            turn,
+            result,
+            state.read_stamps.of(path).as_deref(),
+        );
+    }
 }
 
 /// ファイル翻訳の画像・文書ページの翻訳：配置済みの未翻訳ブロックの通知、
@@ -446,6 +476,7 @@ pub async fn translate_document_page(
             &doc,
             &target,
             &result,
+            state.read_stamps.of(&doc.path).as_deref(),
         );
     }
     Ok(result)
@@ -453,7 +484,10 @@ pub async fn translate_document_page(
 
 /// ファイル翻訳の PDF ファイルの内容（画面側で解析・描画）。
 #[tauri::command]
-pub async fn read_pdf_file(path: String) -> Result<tauri::ipc::Response, String> {
+pub async fn read_pdf_file(
+    path: String,
+    state: State<'_, AppState>,
+) -> Result<tauri::ipc::Response, String> {
     let p = std::path::PathBuf::from(&path);
     if !is_pdf_path(&p) {
         return Err(user_error::coded("error", tr!("file:not_a_pdf_file")));
@@ -467,6 +501,7 @@ pub async fn read_pdf_file(path: String) -> Result<tauri::ipc::Response, String>
             tr!("file:pdf_too_large_limit_200_mb"),
         ));
     }
+    state.read_stamps.remember(&path);
     let bytes = tokio::fs::read(&p)
         .await
         .map_err(|e| user_error::coded("error", tr!("ipc:could_not_read_the_file_e", e = e)))?;
@@ -483,7 +518,10 @@ fn is_pdf_path(p: &std::path::Path) -> bool {
 /// (the webview gets only its path). Limited to image extensions and
 /// [`capture::MAX_IMAGE_FILE_BYTES`].
 #[tauri::command]
-pub async fn read_image_file(path: String) -> Result<tauri::ipc::Response, String> {
+pub async fn read_image_file(
+    path: String,
+    state: State<'_, AppState>,
+) -> Result<tauri::ipc::Response, String> {
     let p = std::path::PathBuf::from(&path);
     if !is_image_path(&p) {
         return Err(user_error::coded(
@@ -497,6 +535,7 @@ pub async fn read_image_file(path: String) -> Result<tauri::ipc::Response, Strin
     if len as usize > capture::MAX_IMAGE_FILE_BYTES {
         return Err(user_error::coded("error", image_too_large()));
     }
+    state.read_stamps.remember(&path);
     let bytes = tokio::fs::read(&p)
         .await
         .map_err(|e| user_error::coded("error", tr!("ipc:could_not_read_the_file_e", e = e)))?;
@@ -1326,6 +1365,8 @@ pub struct DeletedHistoryEntry {
     /// 削除前の行（全文）。一覧の項目は先頭のみのため、取消時はこの行を復元。
     pub entry: Option<crate::storage::HistoryEntry>,
     pub record: Option<crate::storage::SubtitleRecord>,
+    /// ファイル翻訳のページの結果（取消時に復元）。
+    pub pages: Vec<crate::storage::HistoryPage>,
 }
 
 #[tauri::command]
@@ -1334,6 +1375,7 @@ pub async fn delete_history_entry(
     state: State<'_, AppState>,
 ) -> Result<DeletedHistoryEntry, String> {
     let entry = state.storage.entry(id).map_err(|e| e.to_string())?;
+    let pages = state.storage.history_pages(id).map_err(|e| e.to_string())?;
     let (deleted, record) = state
         .storage
         .delete_keeping_record(id)
@@ -1342,6 +1384,7 @@ pub async fn delete_history_entry(
         deleted,
         entry,
         record,
+        pages,
     })
 }
 
@@ -1350,12 +1393,73 @@ pub async fn delete_history_entry(
 pub async fn restore_history_entry(
     entry: crate::storage::HistoryEntry,
     record: Option<crate::storage::SubtitleRecord>,
+    pages: Option<Vec<crate::storage::HistoryPage>>,
     state: State<'_, AppState>,
 ) -> Result<usize, String> {
-    state
+    let n = state
         .storage
         .restore_with_record(&entry, record.as_ref())
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    if n > 0 {
+        for page in pages.unwrap_or_default() {
+            state
+                .storage
+                .put_history_page(entry.id, &page)
+                .map_err(|e| e.to_string())?;
+        }
+    }
+    Ok(n)
+}
+
+/// 履歴からファイル翻訳で開く対象のページ（画像・文書）。
+#[derive(serde::Serialize)]
+pub struct HistoryFilePage {
+    pub page: i64,
+    pub turn: i64,
+    pub result: serde_json::Value,
+}
+
+/// 履歴からファイル翻訳で開く対象：画像・文書（保存済みのページの結果）、
+/// 音声・動画（字幕生成の一覧へ追加した終了済みのファイルの通番）。
+#[derive(serde::Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum HistoryFile {
+    Sheet {
+        path: String,
+        pages: Vec<HistoryFilePage>,
+    },
+    Media {
+        file: u64,
+        status: crate::file_subtitle::Status,
+    },
+}
+
+/// 履歴の行をファイル翻訳で開く（再翻訳なし）。対象外の行（パス・結果なし、
+/// ファイルの移動・削除・変更）は理由のエラー。
+#[tauri::command]
+pub async fn open_history_file(id: i64, state: State<'_, AppState>) -> Result<HistoryFile, String> {
+    match crate::history_file::reopen(&state.storage, id)
+        .map_err(|e| user_error::coded("error", e))?
+    {
+        crate::history_file::Reopen::Sheet { path, pages } => {
+            let pages = pages
+                .into_iter()
+                .filter_map(|p| {
+                    Some(HistoryFilePage {
+                        page: p.page,
+                        turn: p.turn,
+                        result: serde_json::from_str(&p.result).ok()?,
+                    })
+                })
+                .collect();
+            Ok(HistoryFile::Sheet { path, pages })
+        }
+        crate::history_file::Reopen::Media { path, record } => {
+            let path = std::path::PathBuf::from(path);
+            let (file, status) = state.file_subtitle.open_record(id, &path, &record);
+            Ok(HistoryFile::Media { file, status })
+        }
+    }
 }
 
 /// 音声翻訳の履歴（時刻付き行）。記録なしの行は null。

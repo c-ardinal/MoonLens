@@ -29,6 +29,9 @@ pub struct Recorder {
     concurrent: bool,
     /// History kind of the record (`pipeline::history_kind`).
     kind: &'static str,
+    /// The file the run translates (a file job), kept with the record so
+    /// the file page can show it again.
+    path: Option<String>,
     state: Mutex<State>,
 }
 
@@ -68,6 +71,7 @@ impl Recorder {
             fixed: None,
             concurrent: false,
             kind: crate::pipeline::history_kind::SUBTITLE,
+            path: None,
             state: Mutex::new(State::default()),
         }
     }
@@ -88,6 +92,12 @@ impl Recorder {
     /// The record's history kind (a file job: `FILE_SUBTITLE`).
     pub fn kind(mut self, kind: &'static str) -> Self {
         self.kind = kind;
+        self
+    }
+
+    /// The file the run translates (a file job).
+    pub fn path(mut self, path: &str) -> Self {
+        self.path = Some(path.to_string());
         self
     }
 
@@ -300,6 +310,12 @@ impl Recorder {
             }
         };
         st.id = Some(id);
+        if let Some(path) = &self.path {
+            if let Err(e) = self.storage.set_history_path(id, path) {
+                tracing::warn!("subtitle history: naming the file failed: {e:#}");
+            }
+            crate::history_file::keep_identity(&self.storage, id, std::path::Path::new(path));
+        }
         st.languages = languages;
         st.has_model = model.is_some();
         if let Err(e) = self

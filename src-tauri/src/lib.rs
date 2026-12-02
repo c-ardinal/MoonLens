@@ -23,6 +23,7 @@ pub mod file_subtitle;
 pub mod follow;
 pub mod foreign_window;
 pub mod gpu;
+pub mod history_file;
 pub mod hotkey;
 pub mod i18n;
 pub mod intent;

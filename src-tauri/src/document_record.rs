@@ -49,6 +49,7 @@ impl DocumentRecords {
         doc: &DocumentRef,
         target: &str,
         result: &CaptureFlowResult,
+        read: Option<&str>,
     ) {
         if !settings.keep_history {
             return;
@@ -80,6 +81,9 @@ impl DocumentRecords {
                 match started {
                     Ok(id) => {
                         rows.insert(key, id);
+                        if let Err(e) = storage.set_history_path(id, &doc.path) {
+                            tracing::warn!("document record path failed: {e}");
+                        }
                         // 新しい履歴の作成時：保持期間・件数の上限を適用（他の履歴の記録と同一）
                         if let Err(e) =
                             storage.apply_retention(settings.retention_days, settings.max_entries)
@@ -98,6 +102,15 @@ impl DocumentRecords {
         if let Err(e) = storage.replace_record_page(id, i64::from(doc.page), &lines) {
             tracing::warn!("document page record failed: {e}");
         }
+        crate::history_file::keep_page(
+            storage,
+            id,
+            Path::new(&doc.path),
+            i64::from(doc.page),
+            doc.turn,
+            result,
+            read,
+        );
     }
 }
 

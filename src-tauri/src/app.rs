@@ -149,6 +149,7 @@ macro_rules! all_commands {
             ipc::cancel_burn_file_subtitle,
             ipc::file_subtitle_cues,
             ipc::clear_file_subtitle,
+            ipc::open_history_file,
             ipc::file_subtitle_media,
             ipc::clear_history,
             ipc::translation_cache_usage,
@@ -184,6 +185,8 @@ pub struct AppState {
     pub file_subtitle: Arc<crate::file_subtitle::FileSubtitleService>,
     /// ファイル単位の文書の履歴（ファイル翻訳の PDF）。
     pub documents: crate::document_record::DocumentRecords,
+    /// ファイル翻訳で読み込んだファイルの読込時の同一性の目安（履歴の保存用）。
+    pub read_stamps: crate::history_file::ReadStamps,
     pub lenses: LensRegistryHandle,
     pub speech: Arc<crate::speech::SpeechService>,
     /// Background watcher that re-reads `config.toml` when the user
@@ -380,6 +383,7 @@ pub fn build() -> Result<()> {
                 subtitle_mouse: Default::default(),
                 file_subtitle,
                 documents: Default::default(),
+                read_stamps: Default::default(),
                 lenses,
                 speech: Arc::new(crate::speech::SpeechService::new(handle.clone())),
                 _settings_watcher: settings_watcher,

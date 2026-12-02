@@ -361,11 +361,17 @@ export type ImageRunEvent<T> = T & { run: number };
 export async function translateImage(
   bytes: Uint8Array,
   run: number,
-  targetLanguage?: string
+  targetLanguage?: string,
+  /** 翻訳元のファイル・回転（履歴へ保存、履歴からの再表示用）。 */
+  file?: { path: string; turn: number }
 ): Promise<CaptureFlowResult> {
   if (!hasTauri()) throw new Error('Tauri not available: translate_image');
   const headers: Record<string, string> = { run: String(run) };
   if (targetLanguage) headers.target = targetLanguage;
+  if (file) {
+    headers.path = encodeURIComponent(file.path);
+    headers.turn = String(file.turn);
+  }
   return (await invoke('translate_image', bytes, { headers })) as CaptureFlowResult;
 }
 /**
@@ -377,8 +383,8 @@ export async function translateDocumentPage(
   meta: {
     lines: { text: string; bbox: [number, number, number, number] }[];
     earlier: [string, string][];
-    /** 記録先の文書（ファイル単位の履歴）。 */
-    document?: { path: string; page: number };
+    /** 記録先の文書（ファイル単位の履歴）。`turn`：描画時の回転（履歴からの再表示用）。 */
+    document?: { path: string; page: number; turn: number };
   },
   run: number,
   targetLanguage?: string
@@ -763,16 +769,35 @@ export const listHistory = (args: { limit?: number; query?: string } = {}) =>
   );
 
 /** 個別削除。`record` は音声翻訳の記録（削除時点の全行）：取消時に復元へ引渡し。 */
+/** ファイル翻訳のページの保存済みの結果（履歴の削除の取消で復元）。 */
+export interface HistoryPage {
+  page: number;
+  turn: number;
+  stamp: string;
+  result: string;
+}
+
 export const deleteHistoryEntry = (id: number) =>
-  safeInvoke<{ deleted: number; entry: HistoryEntry | null; record: SubtitleRecord | null }>(
+  safeInvoke<{ deleted: number; entry: HistoryEntry | null; record: SubtitleRecord | null; pages: HistoryPage[] }>(
     'delete_history_entry',
     { id },
-    { deleted: 0, entry: null, record: null }
+    { deleted: 0, entry: null, record: null, pages: [] }
   );
 
 /** 個別削除の取消：削除済みの履歴を元の id・日時で復元。音声翻訳は記録（行）も復元。 */
-export const restoreHistoryEntry = (entry: HistoryEntry, record?: SubtitleRecord | null) =>
-  safeInvoke<number>('restore_history_entry', { entry, record: record ?? null }, 0);
+export const restoreHistoryEntry = (entry: HistoryEntry, record?: SubtitleRecord | null, pages?: HistoryPage[]) =>
+  safeInvoke<number>('restore_history_entry', { entry, record: record ?? null, pages: pages ?? null }, 0);
+
+/** 履歴からファイル翻訳で開く対象：画像・文書（保存済みのページの結果）、音声・動画（字幕の一覧の通番）。 */
+export type HistoryFile =
+  | { kind: 'sheet'; path: string; pages: { page: number; turn: number; result: CaptureFlowResult }[] }
+  | { kind: 'media'; file: number; status: import('./file-subtitle').FileSubtitleStatus };
+
+/** 履歴の行をファイル翻訳で開く（再翻訳なし）。対象外・ファイルの移動・変更は理由のエラー。 */
+export async function openHistoryFile(id: number): Promise<HistoryFile> {
+  if (!hasTauri()) throw new Error('Tauri not available: open_history_file');
+  return (await invoke('open_history_file', { id })) as HistoryFile;
+}
 
 /** 音声翻訳の 1 行（時刻付き）。 */
 export interface SubtitleLine {
