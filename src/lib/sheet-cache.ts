@@ -69,6 +69,15 @@ export class SheetCache<T> {
     this.#trim(key);
   }
 
+  /** 条件に一致するキーの破棄（作成中の結果も保持対象外）。 */
+  drop(match: (key: string) => boolean): void {
+    for (const [key, entry] of this.#entries) {
+      if (!match(key)) continue;
+      this.#entries.delete(key);
+      this.#total -= entry.size;
+    }
+  }
+
   /** 全件の破棄。 */
   clear(): void {
     this.#entries.clear();

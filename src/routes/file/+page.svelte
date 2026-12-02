@@ -91,6 +91,9 @@
   // eslint-disable-next-line svelte/prefer-svelte-reactivity -- 再描画の対象外（内部管理用）
   let turns = new Map<string, number>();
   const sheetKey = (path: string, page: number | null) => `${page ?? 0}|${path}`;
+  /** ファイル単位の除外の世代（除外前の処理中の翻訳による結果・回転の再登録を抑止）。 */
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- 再描画の対象外（内部管理用）
+  const removals = new Map<string, number>();
   /** ペースト画像（回転時の再表示用、一覧外）。 */
   let pasted = $state.raw<{ bytes: Uint8Array; name: string } | null>(null);
   const PASTED = 'pasted';
@@ -189,13 +192,15 @@
     const item = sheets[index];
     if (!item) throw new Error('sheet unavailable');
     const key = sheetKey(item.path, item.page);
+    const removal = removals.get(item.path) ?? 0;
+    const live = () => (removals.get(item.path) ?? 0) === removal;
     let turn = turns.get(key) ?? 0;
     let result: CaptureFlowResult;
     const doc = item.page == null ? null : docs.get(item.path);
     if (doc && item.page != null) {
       const { rendered } = await loadSheet(item);
       if (!rendered) throw new Error('page unavailable');
-      turns.set(key, rendered.turn);
+      if (live()) turns.set(key, rendered.turn);
       turn = rendered.turn;
       const before = sheetKey(item.path, item.page - 1);
       const earlier = results.get(resultKey(target, turns.get(before) ?? 0, before))?.blocks ?? [];
@@ -213,7 +218,7 @@
       const image = bytes ?? (await loadSheet(item, turn)).bytes;
       result = await translateImage(image, run, target, { path: item.path, turn });
     }
-    if (isComplete(result)) results.set(resultKey(target, turn, key), result);
+    if (isComplete(result) && live()) results.set(resultKey(target, turn, key), result);
     return result;
   }
 
@@ -533,6 +538,12 @@
     for (const [p, i] of lastPage) if (i >= end) lastPage.set(p, i - pages);
     docs.get(path)?.close().catch(() => {});
     docs.delete(path);
+    // 表示画像・翻訳結果・回転の破棄（同一パスの再取込時は変更後の内容で再作成）
+    removals.set(path, (removals.get(path) ?? 0) + 1);
+    const ofPath = (key: string) => key.endsWith(`|${path}`);
+    loaded.drop(ofPath);
+    for (const key of [...results.keys()]) if (ofPath(key)) results.delete(key);
+    for (const key of [...turns.keys()]) if (ofPath(key)) turns.delete(key);
     prefetches++;
     sheets = [...sheets.slice(0, first), ...sheets.slice(end)];
     batch.remove(first, end, sheets.length);
