@@ -215,10 +215,12 @@ async fn a_video_becomes_a_saved_record_and_an_srt_file() {
     assert_eq!(cue.translated, "訳：Sentence 0.");
 
     // The player gets every subtitle and the file to play.
-    assert_eq!(job.service.cues(), vec![cue.clone()]);
-    assert_eq!(job.service.media(), Some(fixture("jfk-1080p.mp4")));
+    assert_eq!(job.service.cues(None), vec![cue.clone()]);
+    assert_eq!(job.service.media(None), Some(fixture("jfk-1080p.mp4")));
 
-    let export = job.service.export(ExportFormat::Srt, ExportContent::Both);
+    let export = job
+        .service
+        .export(None, ExportFormat::Srt, ExportContent::Both);
     assert_eq!(export.name, "jfk-1080p.ja.srt");
     assert_eq!(export.folder.as_deref(), fixture("jfk-1080p.mp4").parent());
     assert_eq!(
@@ -227,7 +229,7 @@ async fn a_video_becomes_a_saved_record_and_an_srt_file() {
     );
     let original = job
         .service
-        .export(ExportFormat::Txt, ExportContent::Original);
+        .export(None, ExportFormat::Txt, ExportContent::Original);
     assert_eq!(original.name, "jfk-1080p.txt");
 
     // History holds it like a live subtitle run, under the file name.
@@ -250,7 +252,7 @@ async fn history_off_keeps_the_subtitles_for_export_only() {
     assert!(job.storage.recent(10).unwrap().is_empty());
     let export = job
         .service
-        .export(ExportFormat::Srt, ExportContent::Translated);
+        .export(None, ExportFormat::Srt, ExportContent::Translated);
     assert!(export.text.contains("訳：Sentence 0."), "{}", export.text);
 }
 
@@ -301,11 +303,13 @@ async fn files_given_together_are_done_one_after_another() {
         .unwrap();
     assert_eq!(started.name, "jfk-1080p.mp4");
     assert_eq!(started.queued, vec!["jfk.mkv".to_string()]);
-    // The file without audio is refused at once, with its reason.
-    assert_eq!(started.finished.len(), 1);
-    assert_eq!(started.finished[0].name, "silent-video.mp4");
-    assert_eq!(started.finished[0].phase, Phase::Failed);
-    assert!(started.finished[0].error.is_some());
+    // The earlier job stays listed; the file without audio is refused at
+    // once, with its reason, after it.
+    assert_eq!(started.finished.len(), 2);
+    assert_eq!(started.finished[0].name, "jfk.mkv");
+    assert_eq!(started.finished[1].name, "silent-video.mp4");
+    assert_eq!(started.finished[1].phase, Phase::Failed);
+    assert!(started.finished[1].error.is_some());
 
     // The batch ends once: the end of the first file is heard as the
     // second one running (the speech model stays loaded meanwhile).
@@ -321,6 +325,7 @@ async fn files_given_together_are_done_one_after_another() {
     assert_eq!(
         names,
         vec![
+            ("jfk.mkv", Phase::Done),
             ("silent-video.mp4", Phase::Failed),
             ("jfk-1080p.mp4", Phase::Done),
             ("jfk.mkv", Phase::Done),
@@ -338,8 +343,15 @@ async fn files_given_together_are_done_one_after_another() {
     // Each file is a record of its own; the export holds the last one.
     let records = job.storage.recent(10).unwrap();
     assert_eq!(records.len(), before + 2);
-    assert_eq!(job.service.media(), Some(fixture("jfk.mkv")));
-    assert_eq!(job.service.cues().len(), 1);
+    assert_eq!(job.service.media(None), Some(fixture("jfk.mkv")));
+    assert_eq!(job.service.cues(None).len(), 1);
+    // The earlier file of the batch stays reachable by its number.
+    let earlier = last.file - 1;
+    assert_eq!(
+        job.service.media(Some(earlier)),
+        Some(fixture("jfk-1080p.mp4"))
+    );
+    assert_eq!(job.service.cues(Some(earlier)).len(), 1);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -423,7 +435,7 @@ async fn a_stopped_job_keeps_its_subtitles_until_the_next_file() {
     );
     let export = job
         .service
-        .export(ExportFormat::Srt, ExportContent::Translated);
+        .export(None, ExportFormat::Srt, ExportContent::Translated);
     assert_eq!(
         export.text.matches("訳：Slow sentence.").count(),
         stopped.cues
@@ -443,7 +455,7 @@ async fn a_stopped_job_keeps_its_subtitles_until_the_next_file() {
     assert_eq!((last.cues, last.name.as_str()), (1, "jfk-1080p.mp4"));
     let export = job
         .service
-        .export(ExportFormat::Srt, ExportContent::Original);
+        .export(None, ExportFormat::Srt, ExportContent::Original);
     assert!(!export.text.contains("Slow"), "{}", export.text);
 }
 

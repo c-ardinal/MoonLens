@@ -224,4 +224,34 @@ describe('SheetBatch', () => {
     expect(await batch.drain()).toBe(false);
     expect(calls).toEqual([]);
   });
+
+  it('keeps finished items and goes on with the added ones', async () => {
+    const { batch, calls } = fake(2);
+    await batch.request(0, 'ja', 1);
+    await settle();
+    expect(batch.finished).toBe(2);
+    batch.extend(4);
+    expect(batch.total).toBe(4);
+    await settle();
+    expect(calls).toEqual(['0:ja:1', '1:ja:0', '2:ja:0', '3:ja:0']);
+    expect(batch.finished).toBe(4);
+  });
+
+  it('does not start added items after a stop', async () => {
+    const { batch, calls } = fake(1);
+    await batch.request(0, 'ja', 1);
+    await settle();
+    batch.stop();
+    batch.extend(3);
+    await settle();
+    expect(calls).toEqual(['0:ja:1']);
+    expect(batch.finished).toBe(1);
+  });
+
+  it('tells which items failed', async () => {
+    const { batch } = fake(3, [1]);
+    await batch.request(0, 'ja', 1);
+    await settle();
+    expect([0, 1, 2].map((i) => batch.failedAt(i))).toEqual([false, true, false]);
+  });
 });

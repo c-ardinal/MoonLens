@@ -9,6 +9,7 @@
   import MenuButton from '$lib/components/MenuButton.svelte';
   import {
     cancelFileSubtitle,
+    clearFileSubtitle,
     fileSubtitleCues,
     fileSubtitleMediaUrl,
     fileSubtitleStatus,
@@ -23,7 +24,16 @@
     translateImage,
     type CaptureFlowResult
   } from '$lib/ipc';
-  import { IDLE, PHASE_LABELS, applyUpdate, isJob, type FileSubtitleCue, type FileSubtitleStatus } from '$lib/file-subtitle';
+  import {
+    IDLE,
+    PHASE_LABELS,
+    applyUpdate,
+    isJob,
+    statusOf,
+    type FileSubtitleCue,
+    type FileSubtitleStatus
+  } from '$lib/file-subtitle';
+  import { fileEntries, mediaEntryId, sheetEntryId, type FileChoice, type FileEntry, type SheetFile } from '$lib/file-list';
   import { MAX_IMAGE_BYTES, baseName, firstImageFile } from '$lib/image-translate';
   import { fileKind, initialView, type FileView } from '$lib/file-open';
   import { errorText, parseError, type UiError } from '$lib/errors';
@@ -45,9 +55,13 @@
   /** 字幕生成のジョブ（画像の表示中も本体側で継続）。 */
   let status = $state<FileSubtitleStatus>(IDLE);
   const job = $derived(isJob(status) ? status : null);
-  /** 生成済みの字幕の全件（再生画面の同期表示・一覧用）。 */
+  /** 表示中の音声・動画（ファイルの通番）。null：処理対象（次のファイルへ追従）。 */
+  let mediaFile = $state<number | null>(null);
+  /** 表示中の音声・動画の状態（処理中・終了済み）。 */
+  const shownJob = $derived(statusOf(status, mediaFile) ?? job);
+  /** 表示中の音声・動画の字幕の全件（再生画面の同期表示・一覧用）。 */
   let cues = $state<FileSubtitleCue[]>([]);
-  /** 再生対象の URL（ジョブの開始時に取得）。 */
+  /** 表示中の音声・動画の再生用 URL。 */
   let media = $state<string | null>(null);
   let error = $state<UiError | null>(null);
   const dragging = $derived(fileDrop.dragging);
@@ -58,8 +72,8 @@
   type Sheet = { path: string; page: number | null; pages: number };
   let sheets = $state<Sheet[]>([]);
   let sheetAt = $state(0);
-  const sheet = $derived(sheets[sheetAt] ?? null);
-  /** 開いた PDF 文書（ファイルの選択・ドロップで入替）。 */
+  /** 開いた PDF 文書（ファイルの追加で追記、一覧の消去で破棄）。 */
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- 再描画の対象外（内部管理用）
   let docs = new Map<string, PdfDocument>();
   /** 項目の翻訳結果（キー：訳文言語・回転・項目）。再表示時の再翻訳を回避、一括翻訳の書出しへ使用。 */
   // eslint-disable-next-line svelte/prefer-svelte-reactivity -- 再描画の対象外（内部管理用）
@@ -69,8 +83,8 @@
   // eslint-disable-next-line svelte/prefer-svelte-reactivity -- 再描画の対象外（内部管理用）
   let turns = new Map<string, number>();
   const sheetKey = (path: string, page: number | null) => `${page ?? 0}|${path}`;
-  /** ペースト画像（回転時の再表示用）。 */
-  let pasted: { bytes: Uint8Array; name: string } | null = null;
+  /** ペースト画像（回転時の再表示用、一覧外）。 */
+  let pasted = $state.raw<{ bytes: Uint8Array; name: string } | null>(null);
   const PASTED = 'pasted';
   /** 画面の初期化（ジョブの状態の取得）の完了。ドロップの処理は完了後。 */
   let ready = $state(false);
@@ -204,6 +218,7 @@
 
   /** 一覧の項目を翻訳の対象として表示（翻訳は一括翻訳の経由、翻訳済みは保持の結果）。 */
   function showSheet(index: number, bytes: Uint8Array) {
+    pasted = null;
     const item = sheets[index];
     const key = sheetKey(item.path, item.page);
     const turn = turns.get(key) ?? 0;
@@ -228,9 +243,9 @@
 
   /**
    * 出力前の翻訳：未翻訳の項目（中止中・失敗済みを含む）を一括翻訳し、完了まで待機。
-   * 中止・一覧の入替時は出力を取消（false）。翻訳不可の項目の残存は件数を通知（原文で出力）。
+   * 中止・一覧の入替時は出力を取消（false）。出力対象の翻訳不可の項目の残存は件数を通知（原文で出力）。
    */
-  async function translateAllForExport(): Promise<boolean> {
+  async function translateAllForExport(from: number, to: number): Promise<boolean> {
     if (exportWaiting || pdfProgress) return false;
     const list = sheets;
     exportWaiting = true;
@@ -239,20 +254,24 @@
     } finally {
       exportWaiting = false;
     }
-    if (batch.failed > 0) notify(t('file:untranslated_exported_as_source', { n: batch.failed }));
+    let failed = 0;
+    for (let i = from; i < to; i++) if (batch.failedAt(i)) failed++;
+    if (failed > 0) notify(t('file:untranslated_exported_as_source', { n: failed }));
     return true;
   }
 
-  /** 一括翻訳の書出し（出力前に全項目を翻訳）。 */
+  /** 表示中のファイルの書出し（出力前に未翻訳の項目を翻訳）。 */
   async function exportText(content: DocumentTextContent) {
-    if (!(await translateAllForExport())) return;
+    const { start, end } = range;
+    if (!(await translateAllForExport(start, end))) return;
+    const list = sheets.slice(start, end);
     const target = batch.target ?? 'ja';
     const text = documentText(
-      sheets.map((item) => ({ title: sheetName(item), blocks: resultOf(item, target)?.blocks ?? [] })),
+      list.map((item) => ({ title: sheetName(item), blocks: resultOf(item, target)?.blocks ?? [] })),
       content
     );
     try {
-      const first = sheets[0]?.path ?? null;
+      const first = list[0]?.path ?? null;
       const path = await exportDocumentText(documentTextName(first ?? '', target, content), first, text);
       if (path) notify(t('common:exported_file', { file: baseName(path) }));
     } catch (e) {
@@ -269,11 +288,13 @@
 
   /**
    * 翻訳済み PDF の出力：出力前に全項目を翻訳し、1 ページずつ訳文を重ね描き（翻訳不可の項目は原画像）。
-   * PDF のページは原寸（ポイント）、画像は 96 dpi 換算。一覧の入替時は中断。
+   * 対象は表示中のファイル。PDF のページは原寸（ポイント）、画像は 96 dpi 換算。一覧の入替時は中断。
    */
   async function exportPdf() {
-    if (!(await translateAllForExport())) return;
-    const list = sheets;
+    const { start, end } = range;
+    if (!(await translateAllForExport(start, end))) return;
+    const all = sheets;
+    const list = all.slice(start, end);
     const target = batch.target ?? 'ja';
     const fontFamily =
       getComputedStyle(document.documentElement).getPropertyValue('--ml-font-plain').trim() || 'sans-serif';
@@ -292,7 +313,7 @@
         } finally {
           canvas.width = canvas.height = 0;
         }
-        if (live && sheets === list && !pdfCancel) pdfProgress = { done: pages.length, total: list.length };
+        if (live && sheets === all && !pdfCancel) pdfProgress = { done: pages.length, total: list.length };
       };
       for (const item of list) {
         const key = sheetKey(item.path, item.page);
@@ -317,7 +338,7 @@
         const [width, height] = points ?? pointsOfPixels(canvas.width, canvas.height);
         await pending;
         pending = null;
-        if (sheets !== list || pdfCancel) {
+        if (sheets !== all || pdfCancel) {
           canvas.width = canvas.height = 0;
           return;
         }
@@ -325,7 +346,7 @@
       }
       await pending;
       pending = null;
-      if (sheets !== list || pdfCancel) return;
+      if (sheets !== all || pdfCancel) return;
       const first = list[0]?.path ?? '';
       const name = translatedPdfName(first, target);
       const pdf = await buildPdf(pages, name.replace(/\.pdf$/, ''));
@@ -341,6 +362,61 @@
       pdfProgress = null;
     }
   }
+
+  /** ファイル単位の最後に表示のページ（一覧上の番号、ファイルの切替時の復帰用）。 */
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- 再描画の対象外（内部管理用）
+  const lastPage = new Map<string, number>();
+
+  /** 画像・PDF のファイル単位の集計（一覧の状態表示用）。 */
+  const sheetFiles = $derived.by((): SheetFile[] => {
+    void batch.finished;
+    void batch.failed;
+    const target = batch.target;
+    const out: SheetFile[] = [];
+    sheets.forEach((item, i) => {
+      let f = out.at(-1);
+      if (!f || f.path !== item.path) {
+        f = { path: item.path, name: baseName(item.path), first: i, pages: 0, translated: 0, failed: 0 };
+        out.push(f);
+      }
+      f.pages++;
+      if (target != null && resultOf(item, target)) f.translated++;
+      else if (batch.failedAt(i)) f.failed++;
+    });
+    return out;
+  });
+
+  /** 表示中の項目の一覧上の ID（ペースト画像・未表示：null）。 */
+  const currentEntry = $derived(
+    view === 'image'
+      ? !pasted && sheets[sheetAt]
+        ? sheetEntryId(sheets[sheetAt].path)
+        : null
+      : view === 'media' && shownJob
+        ? mediaEntryId(shownJob.file)
+        : null
+  );
+
+  /** 対象欄のファイル一覧（全形式共通）：ファイル名のドロップダウンで切替、末尾に一覧の消去。 */
+  const choice = $derived.by((): FileChoice => {
+    const entries = fileEntries(sheetFiles, status);
+    const at = entries.findIndex((e) => e.id === currentEntry);
+    return {
+      items: [
+        ...entries.map((e) => ({
+          id: e.id,
+          label: e.name,
+          detail: e.state,
+          enabled: e.kind === 'sheet' || e.selectable,
+          run: () => select(e)
+        })),
+        { id: 'clear', label: t('file:clear_list'), separator: true, danger: true, run: clearList }
+      ],
+      current: currentEntry ?? undefined,
+      at: at >= 0 ? at + 1 : undefined,
+      count: entries.length
+    };
+  });
 
   /** 表示要求の世代：後発の要求（移動・ファイルの選択・ペースト）より前の要求の結果を破棄。 */
   let shows = 0;
@@ -373,6 +449,7 @@
         showSheet(index, bytes);
       }
       sheetAt = index;
+      lastPage.set(item.path, index);
       void prefetchAround(index);
       return true;
     } catch (e) {
@@ -384,12 +461,30 @@
     }
   }
 
+  /** 項目の属するファイルの範囲（一覧上の番号、`end` は末尾の次）。 */
+  function fileRange(index: number): { start: number; end: number } {
+    const path = sheets[index]?.path;
+    if (path == null) return { start: 0, end: 0 };
+    let start = index;
+    while (start > 0 && sheets[start - 1].path === path) start--;
+    let end = index + 1;
+    while (end < sheets.length && sheets[end].path === path) end++;
+    return { start, end };
+  }
+
+  /** 表示中のファイルの範囲（PDF のページ送りの対象）。 */
+  const range = $derived(fileRange(sheetAt));
+
+  /** 表示中の画像・PDF の集計（対象欄の状態表示：一覧全体でなく表示中のファイル単位）。 */
+  const sheetFile = $derived(pasted ? undefined : sheetFiles.find((f) => f.first === range.start));
+
   /**
-   * 前後の項目へ移動。読込不可の項目は理由を通知し、次の項目を表示（残りの項目への到達を維持）。
+   * 表示中のファイル内の前後のページへ移動（`from`：起点、-1 はファイルの先頭の前）。
+   * 読込不可のページは理由を通知し、次のページを表示（残りのページへの到達を維持）。
    */
-  async function stepSheet(dir: 1 | -1, from = pendingAt ?? sheetAt) {
+  async function stepSheet(dir: 1 | -1, from = pendingAt ?? sheetAt, within = fileRange(Math.max(0, from))) {
     let skipped: UiError | null = null;
-    for (let i = from + dir; i >= 0 && i < sheets.length; i += dir) {
+    for (let i = from + dir; i >= within.start && i < within.end; i += dir) {
       const shown = await showSheetAt(i);
       if (shown === null) return;
       if (shown) {
@@ -423,10 +518,11 @@
     await showSheetAt(sheetAt);
   }
 
-  /** 番号（1 始まり）の項目へ移動。範囲外は端の項目。 */
+  /** 表示中のファイル内のページ番号（1 始まり）へ移動。範囲外は端のページ。 */
   async function jumpTo(n: number) {
     if (!Number.isFinite(n) || sheets.length === 0) return;
-    const index = Math.min(sheets.length - 1, Math.max(0, Math.round(n) - 1));
+    const { start, end } = range;
+    const index = Math.min(end - 1, Math.max(start, start + Math.round(n) - 1));
     if (index !== sheetAt) await showSheetAt(index);
   }
 
@@ -438,7 +534,7 @@
     return e instanceof Error ? { code: 'error', message: t('file:could_not_read_the_pdf'), fix: null } : parseError(e);
   }
 
-  /** 開いた PDF 文書の破棄。 */
+  /** 開いた PDF 文書・表示中の一覧の破棄。 */
   function closeDocs() {
     for (const doc of docs.values()) doc.close().catch(() => {});
     docs = new Map();
@@ -478,12 +574,12 @@
     return { sheets: out, docs: opened, failure };
   }
 
-  /** 一覧の作成の世代：後発のファイルの選択・ペーストより前の作成結果を破棄。 */
+  /** 一覧の世代：一覧の消去・画面の破棄より前の作成結果を破棄（後発の取込とは並存）。 */
   let opens = 0;
 
   /**
-   * ファイルを開始：種別で処理を振分け（画像・PDF：一覧で順次表示、動画・音声：字幕生成を順次実行）。
-   * 失敗時は表示中の画面を維持し、理由を通知。
+   * ファイルを開始：種別で処理を振分け（画像・PDF：一覧へ追加し順次翻訳、動画・音声：字幕生成の待機列へ追加）。
+   * 一覧の既存のファイルは再追加せずに表示。失敗時は表示中の画面を維持し、理由を通知。
    */
   async function open(paths: string[]) {
     if (paths.length === 0) return;
@@ -493,60 +589,85 @@
     if (mediaPaths.length > 0) {
       try {
         const next = await startFileSubtitle(mediaPaths);
-        const newFile = next.file !== status.file;
+        const started = !isJob(status) || (status.phase !== 'running' && next.file !== status.file);
         status = next;
-        if (newFile) {
-          reloads++;
-          cues = [];
-          await loadMedia();
-        }
-        if (sheetPaths.length === 0) view = 'media';
+        if (started) await showMedia(null);
+        else if (sheetPaths.length === 0) view = 'media';
       } catch (e) {
         error = parseError(e);
       }
     }
     if (sheetPaths.length > 0) {
-      const seq = ++opens;
-      shows++;
+      const seq = opens;
+      // 一覧の作成中の後発の表示（ペースト・項目の選択）：追加分は一覧へ追加のみ、表示は維持（未表示の場合を除く）
+      const shown = ++shows;
       const failure = error;
-      const built = await buildSheets(sheetPaths);
+      const known = new Set(sheets.map((x) => x.path));
+      const fresh = [...new Set(sheetPaths)].filter((p) => !known.has(p));
+      const built = await buildSheets(fresh);
       if (seq !== opens) {
         for (const doc of built.docs.values()) doc.close().catch(() => {});
         return;
       }
-      closeDocs();
-      docs = built.docs;
+      // 並行の取込で追加済みのファイルは除外
+      const added = new Set(sheets.map((x) => x.path));
+      for (const [path, doc] of built.docs) {
+        if (added.has(path)) doc.close().catch(() => {});
+        else docs.set(path, doc);
+      }
+      const first = sheets.length;
       const skipped = built.failure;
-      sheets = built.sheets;
-      batch.reset(sheets.length);
+      sheets = [...sheets, ...built.sheets.filter((x) => !added.has(x.path))];
+      batch.extend(sheets.length);
       error = null;
-      await stepSheet(1, -1);
+      // 追加分の先頭（全件が既存の場合は最初のファイル）を表示。読込不可の項目は後続のファイルへ移行
+      const at = sheets.length > first ? first : sheets.findIndex((x) => x.path === sheetPaths[0]);
+      if (at >= 0 && (shown === shows || view === 'idle')) await stepSheet(1, at - 1, { start: at, end: sheets.length });
       // 字幕生成側・PDF の読込の失敗を表示後も通知
       error ??= skipped ?? failure;
     }
   }
 
-  /** 再生対象の URL を取得。失敗時は再生画面を省略（字幕の生成・保存は継続）。 */
+  /** 表示中の音声・動画の再生用 URL を取得。失敗時は再生画面を省略（字幕の生成・保存は継続）。 */
   async function loadMedia() {
+    const file = mediaFile;
     try {
-      media = await fileSubtitleMediaUrl();
+      const url = await fileSubtitleMediaUrl(file);
+      if (file === mediaFile) media = url;
     } catch {
-      media = null;
+      if (file === mediaFile) media = null;
     }
+  }
+
+  /**
+   * 音声・動画の表示（`file`：ファイルの通番、null は処理対象へ追従）。字幕・再生対象を入替。
+   */
+  async function showMedia(file: number | null) {
+    // 表示要求中の画像・PDF の項目を破棄（後発の選択を優先）
+    shows++;
+    pendingAt = null;
+    mediaFile = file != null && status.phase === 'running' && file === status.file ? null : file;
+    error = null;
+    view = 'media';
+    reloads++;
+    cues = [];
+    media = null;
+    await Promise.all([reloadCues(), loadMedia()]);
   }
 
   /** 再取得の世代：古い応答（後発の再取得・新規ジョブの開始より前）の適用を抑止。 */
   let reloads = 0;
 
-  /** 取りこぼしの検知時：字幕の全件を再取得。 */
+  /** 表示中の音声・動画の字幕の全件を取得（表示の切替時・取りこぼしの検知時）。 */
   async function reloadCues() {
     const seq = ++reloads;
+    const file = mediaFile;
     try {
-      const got = await fileSubtitleCues();
+      const got = await fileSubtitleCues(file);
       if (seq !== reloads) return;
       cues = got;
-      // 応答が最新の件数より過少（通知との順序の逆転）：再度取得
-      if (got.length < status.cues) reloadCues();
+      // 処理対象の応答が最新の件数より過少（通知との順序の逆転）：再度取得
+      if (file == null && got.length < status.cues) reloadCues();
     } catch {
       /* 次の変化で再試行 */
     }
@@ -557,6 +678,45 @@
       await open(await pickInputFiles());
     } catch (e) {
       error = parseError(e);
+    }
+  }
+
+  /** 一覧の項目の表示（画像・PDF：最後に表示のページ、音声・動画：字幕・再生画面）。 */
+  async function select(entry: FileEntry) {
+    if (entry.kind === 'media') {
+      if (entry.selectable) await showMedia(entry.file);
+      return;
+    }
+    const { first, pages, path } = entry.file;
+    const kept = lastPage.get(path);
+    const at = kept != null && sheets[kept]?.path === path ? kept : first;
+    // 読込不可のページは当該ファイル内の後続のページへ移行
+    await stepSheet(1, at - 1, { start: first, end: first + pages });
+  }
+
+  /** 一覧の消去：画像・PDF の全件と終了済みの音声・動画（処理中・待機中は維持）。 */
+  async function clearList() {
+    opens++;
+    const seq = ++shows;
+    closeDocs();
+    sheets = [];
+    sheetAt = 0;
+    lastPage.clear();
+    error = null;
+    try {
+      status = (await clearFileSubtitle()) ?? IDLE;
+    } catch (e) {
+      error = parseError(e);
+    }
+    // 消去の処理中の後発の表示要求（ペースト・取込・選択）を優先
+    if (seq !== shows) return;
+    image = null;
+    if (isJob(status)) await showMedia(null);
+    else {
+      mediaFile = null;
+      cues = [];
+      media = null;
+      view = 'idle';
     }
   }
 
@@ -574,10 +734,9 @@
     if (!file) return;
     e.preventDefault();
     error = null;
-    opens++;
+    // 一覧は維持（ファイル名のドロップダウンで復帰）
     shows++;
-    sheets = [];
-    closeDocs();
+    turns.delete(PASTED);
     const bytes = new Uint8Array(await file.arrayBuffer());
     const name = file.name || t('image:pasted_image');
     if (showImage(bytes, name)) pasted = { bytes, name };
@@ -594,12 +753,18 @@
       unlisteners.push(
         await onFileSubtitle((update) => {
           const started = !isJob(status) && isJob(update.status);
-          // 順番待ちの次のファイルへ移行：字幕・再生対象を入替
+          // 順番待ちの次のファイルへ移行：処理対象の表示中は字幕・再生対象を入替
           const newFile = isJob(status) && update.status.file !== status.file;
           status = update.status;
+          if (mediaFile != null) {
+            // 終了済みのファイルの表示中：一覧から消去済みの場合は処理対象へ復帰
+            if (!statusOf(status, mediaFile)) void showMedia(null);
+            return;
+          }
           if (newFile) {
             reloads++;
             cues = [];
+            media = null;
             loadMedia();
           }
           // ファイル未選択の表示中にジョブを検知：進行状況へ移行
@@ -635,20 +800,21 @@
 {#if view === 'image' && image}
   <ImageTranslate
     {image}
-    kind={sheet?.page != null ? 'pdf' : 'image'}
+    kind={!pasted && sheets[sheetAt]?.page != null ? 'pdf' : 'image'}
     notice={error}
     {dragging}
     onpick={pick}
     onrotate={rotate}
-    onstep={sheets.length > 1 ? (dir) => stepSheet(dir) : undefined}
-    ratio={sheets.length > 1 ? batch.finished / Math.max(1, batch.total) : undefined}
-    status={sheets.length > 1 ? batchStatus : undefined}
-    pager={sheets.length > 1 ? sheetPager : undefined}
+    onstep={!pasted && range.end - range.start > 1 ? (dir) => stepSheet(dir) : undefined}
+    ratio={sheetFile && sheetFile.pages > 1 ? sheetFile.translated / sheetFile.pages : undefined}
+    status={sheetFile && sheets.length > 1 ? batchStatus : undefined}
+    pager={!pasted && range.end - range.start > 1 ? sheetPager : undefined}
+    files={choice}
     {actions}
   >
   </ImageTranslate>
-{:else if view === 'media' && job}
-  <FileSubtitle status={job} {cues} {media} notice={error} {dragging} onpick={pick} onstop={stop} />
+{:else if view === 'media' && shownJob}
+  <FileSubtitle status={shownJob} {cues} {media} notice={error} {dragging} files={choice} onpick={pick} onstop={stop} />
 {:else}
   <main class="px-body mx-auto flex max-w-6xl flex-col gap-4 px-4 py-6 sm:px-6">
     <header class="flex flex-wrap items-end justify-between gap-3">
@@ -707,14 +873,13 @@
 {/if}
 
 {#snippet sheetPager()}
-  <!-- 複数の画像・ページ：前後の項目へ切替、番号の入力で移動 -->
-  {@const pdf = sheet?.page != null}
+  <!-- PDF の複数ページ：表示中のファイル内の前後のページへ切替、番号の入力で移動（ファイルの切替は対象欄） -->
   <span class="inline-flex items-center gap-1" data-part="image-pager">
     <button
       class="sbtn icon neutral"
-      title={pdf ? t('file:previous_page') : t('file:previous_image')}
-      aria-label={pdf ? t('file:previous_page') : t('file:previous_image')}
-      disabled={sheetAt === 0}
+      title={t('file:previous_page')}
+      aria-label={t('file:previous_page')}
+      disabled={sheetAt <= range.start}
       onclick={() => stepSheet(-1)}
     >
       <ChevronLeft class="h-3.5 w-3.5" />
@@ -723,20 +888,20 @@
       class="pager-at rounded-ml-sm border border-border bg-surface px-1 py-0.5 text-right text-xs tabular-nums"
       type="number"
       min="1"
-      max={sheets.length}
-      value={sheetAt + 1}
+      max={range.end - range.start}
+      value={sheetAt - range.start + 1}
       aria-label={t('file:go_to_number')}
       onchange={(e) => {
         const el = e.currentTarget as HTMLInputElement;
-        jumpTo(el.valueAsNumber).then(() => (el.value = String(sheetAt + 1)));
+        jumpTo(el.valueAsNumber).then(() => (el.value = String(sheetAt - range.start + 1)));
       }}
     />
-    <span class="text-xs tabular-nums text-ink-muted">/ {sheets.length}</span>
+    <span class="text-xs tabular-nums text-ink-muted">/ {range.end - range.start}</span>
     <button
       class="sbtn icon neutral"
-      title={pdf ? t('file:next_page') : t('file:next_image')}
-      aria-label={pdf ? t('file:next_page') : t('file:next_image')}
-      disabled={sheetAt >= sheets.length - 1}
+      title={t('file:next_page')}
+      aria-label={t('file:next_page')}
+      disabled={sheetAt >= range.end - 1}
       onclick={() => stepSheet(1)}
     >
       <ChevronRight class="h-3.5 w-3.5" />
@@ -745,7 +910,14 @@
 {/snippet}
 
 {#snippet batchStatus()}
-  {t('file:batch_progress', { done: batch.finished, total: batch.total })}{#if batch.failed > 0}<span class="text-red-500">・{t('file:batch_failed', { n: batch.failed })}</span>{/if}
+  {#if sheetFile}
+    {#if sheetFile.pages > 1}
+      {t('file:batch_progress', { done: sheetFile.translated, total: sheetFile.pages })}
+    {:else}
+      {t(sheetFile.translated > 0 ? 'file:item_translated' : sheetFile.failed > 0 ? 'file-subtitle:phase_failed' : 'file:item_untranslated')}
+    {/if}
+    {#if sheetFile.pages > 1 && sheetFile.failed > 0}<span class="text-red-500">・{t('file:batch_failed', { n: sheetFile.failed })}</span>{/if}
+  {/if}
 {/snippet}
 
 {#snippet actions()}
@@ -764,8 +936,8 @@
       <Square class="h-3.5 w-3.5" />{t('file:export_pdf_cancel', { n: Math.floor((pdfProgress.done / Math.max(1, pdfProgress.total)) * 100) })}
     </button>
   {/if}
-  {#if sheets.length > 0}
-    <!-- 出力：ファイルの画像・PDF（ペースト画像は対象外） -->
+  {#if sheets.length > 0 && !pasted}
+    <!-- 出力：一覧の画像・PDF の全件（ペースト画像の表示中は対象外） -->
     <MenuButton
       icon={FileDown}
       title={t('common:export')}
@@ -781,7 +953,7 @@
   {/if}
   {#if job}
     <!-- 字幕生成のジョブへの復帰（画像の表示中も本体側で継続） -->
-    <button class="sbtn" data-action="show-subtitle-job" onclick={() => ((error = null), (view = 'media'))}>
+    <button class="sbtn" data-action="show-subtitle-job" onclick={() => showMedia(null)}>
       <Captions class="h-3.5 w-3.5" />{t('file:subtitle_job_state', { state: t(PHASE_LABELS[job.phase]) })}
     </button>
   {/if}

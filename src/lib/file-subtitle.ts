@@ -23,16 +23,20 @@ export interface FileSubtitleStatus {
   file: number;
   /** 順番待ちのファイル名（処理順）。 */
   queued: string[];
-  /** 今回の一括処理で終了済みのファイル（開始不可のファイルを含む、古い順）。 */
+  /** 一覧の終了済みのファイル（開始不可のファイルを含む、古い順）。 */
   finished: FileSubtitleFinished[];
 }
 
-/** 一括処理で終了済みのファイル（`file_subtitle::Finished`）。 */
+/** 一覧の終了済みのファイル（`file_subtitle::Finished`）。 */
 export interface FileSubtitleFinished {
   name: string;
+  /** ファイルの通番（字幕の再表示・出力用）。開始不可のファイルは null。 */
+  file: number | null;
   phase: 'done' | 'cancelled' | 'failed';
   cues: number;
   error: string | null;
+  duration_ms: number | null;
+  done_ms: number;
 }
 
 /** 開始済みのジョブ（生成中・完了・中止・失敗）。 */
@@ -67,9 +71,26 @@ export const IDLE: FileSubtitleStatus = {
   finished: []
 };
 
-/** 一括処理（複数ファイル）の一覧の表示要否。 */
-export const isBatch = (status: FileSubtitleStatus): boolean =>
-  status.queued.length > 0 || status.finished.length > (status.phase === 'running' ? 0 : 1);
+/**
+ * 表示対象のファイルの状態：`file` が処理対象（または null）は現在の状態、
+ * 以外は終了済みの記録（一覧外は null）。
+ */
+export function statusOf(status: FileSubtitleStatus, file: number | null): FileSubtitleJob | null {
+  if (file == null || file === status.file) return isJob(status) ? status : null;
+  const f = status.finished.find((x) => x.file === file);
+  if (!f) return null;
+  return {
+    ...status,
+    phase: f.phase,
+    name: f.name,
+    file,
+    duration_ms: f.duration_ms,
+    done_ms: f.done_ms,
+    ready_ms: f.done_ms,
+    cues: f.cues,
+    error: f.error
+  };
+}
 
 /** 進行率（0〜1）。再生時間不明の場合は null、完了時は 1。 */
 export function progressRatio(status: FileSubtitleStatus): number | null {

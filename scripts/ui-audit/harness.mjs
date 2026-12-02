@@ -200,7 +200,7 @@ export const pasteImage = (pg) => pg.evaluate(async () => {
 /**
  * メインウィンドウの全状態を巡回し、各状態で visit(page, 状態名) を実行。
  * 状態：ホーム・パレット・テキスト翻訳（結果・通知・右クリックメニュー）・
- * ファイル翻訳（空・画像の結果・PDF のページの結果・字幕の生成中・完了・出力メニュー・失敗）・
+ * ファイル翻訳（空・画像の結果・PDF のページの結果・字幕の生成中・完了・出力メニュー・複数ファイルの一覧・終了済みの再表示・失敗）・
  * 履歴（音声翻訳の記録・右クリックメニュー・出力の子メニュー・通知・他の操作・確認）・初期設定（許諾確認を含む）・設定の全分類（許諾確認を含む）。
  */
 export async function walkMain(browser, url, { textSize = 'medium', width = 1280, height = 800, scale = 1, lang = 'ja' } = {}, visit) {
@@ -229,7 +229,11 @@ export async function walkMain(browser, url, { textSize = 'medium', width = 1280
   await pg.keyboard.press('Escape');
   await reach('file-ffmpeg', async () => { await pg.evaluate(() => { window.__mock.ffmpeg_status = { path: null, check: null }; }); await pg.getByRole('button', { name: l('file-burn:start') }).click({ timeout: 2000 }); await pg.getByText(l('file-burn:guide_place')).waitFor({ timeout: 2000 }); }); await visit(pg, 'file-ffmpeg');
   await pg.mouse.move(0, 0); await pg.evaluate(() => { window.__mock.ffmpeg_status = { path: 'C:\\Tools\\ffmpeg\\bin\\ffmpeg.exe', check: 'ok' }; });
-  await reach('file-batch', async () => { await pg.evaluate((u) => window.__emit('moonlens://file-subtitle', u), { status: { ...FILE_STATUS, cues: 12, queued: ['interview-part-2-long-file-name-for-layout-check.mkv', 'podcast-episode-47.mp3'], finished: [{ name: 'lecture-01.mp4', phase: 'done', cues: 248, error: null }, { name: 'clip-without-audio.mp4', phase: 'failed', cues: 0, error: l('file-subtitle:no_audio_track') }] }, cue: null }); await pg.locator('.batch li').nth(3).waitFor({ timeout: 2000 }); }); await visit(pg, 'file-batch');
+  // 複数ファイル：対象欄のファイル名のドロップダウン（終了済み・処理中・待機中）、終了済みのファイルの再表示
+  const BATCH = { ...FILE_STATUS, file: 3, cues: 12, queued: ['interview-part-2-long-file-name-for-layout-check.mkv', 'podcast-episode-47.mp3'], finished: [{ name: 'lecture-01.mp4', file: 1, phase: 'done', cues: 248, error: null, duration_ms: 3600_000, done_ms: 3600_000 }, { name: 'clip-without-audio.mp4', file: null, phase: 'failed', cues: 0, error: l('file-subtitle:no_audio_track'), duration_ms: null, done_ms: 0 }] };
+  await reach('file-batch', async () => { await pg.evaluate(([u, cues]) => { window.__mock.file_subtitle_cues = cues; window.__emit('moonlens://file-subtitle', u); }, [{ status: BATCH, cue: null }, FILE_UPDATES.map((u) => u.cue)]); await pg.locator('[data-part="file-choice"] button').first().click({ timeout: 2000 }); await pg.getByRole('menuitem').nth(4).waitFor({ timeout: 2000 }); }); await visit(pg, 'file-batch');
+  await reach('file-archived', async () => { await pg.getByRole('menuitem').filter({ hasText: 'lecture-01.mp4' }).click({ timeout: 2000 }); await pg.locator('[data-part="file-choice"]').filter({ hasText: 'lecture-01.mp4' }).waitFor({ timeout: 2000 }); await wait(pg, 300); }); await visit(pg, 'file-archived');
+  await reach('file-live', async () => { await pg.locator('[data-part="file-choice"] button').first().click({ timeout: 2000 }); await pg.getByRole('menuitem').filter({ hasText: FILE_STATUS.name }).click({ timeout: 2000 }); await pg.locator('[data-part="file-choice"]').filter({ hasText: FILE_STATUS.name }).waitFor({ timeout: 2000 }); }); await visit(pg, 'file-live');
   await reach('file-failed', async () => { await pg.evaluate((u) => window.__emit('moonlens://file-subtitle', u), { status: { ...FILE_STATUS, phase: 'failed', error: l('subtitle:speech_recognition_model_not_downloaded') }, cue: null }); await pg.getByRole('alert').waitFor({ timeout: 2000 }); }); await visit(pg, 'file-failed');
   await pg.close();
   pg = await open('/history/'); await visit(pg, 'history');

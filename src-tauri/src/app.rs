@@ -148,6 +148,7 @@ macro_rules! all_commands {
             ipc::set_ffmpeg_path,
             ipc::cancel_burn_file_subtitle,
             ipc::file_subtitle_cues,
+            ipc::clear_file_subtitle,
             ipc::file_subtitle_media,
             ipc::clear_history,
             ipc::translation_cache_usage,

@@ -5,7 +5,7 @@ import {
   progressRatio,
   applyUpdate,
   type FileSubtitleCue,
-  isBatch,
+  statusOf,
   type FileSubtitleStatus
 } from './file-subtitle';
 
@@ -68,13 +68,21 @@ describe('applyUpdate', () => {
   });
 });
 
-describe('isBatch', () => {
-  it('lists the files only when more than one is given', () => {
-    expect(isBatch(running({}))).toBe(false);
-    expect(isBatch(running({ queued: ['b.mp4'] }))).toBe(true);
-    expect(isBatch(running({ finished: [{ name: 'a.mp4', phase: 'done', cues: 3, error: null }] }))).toBe(true);
-    const one = { name: 'a.mp4', phase: 'done' as const, cues: 3, error: null };
-    expect(isBatch(running({ phase: 'done', finished: [one] }))).toBe(false);
-    expect(isBatch(running({ phase: 'done', finished: [one, one] }))).toBe(true);
+describe('statusOf', () => {
+  const ended = { name: 'a.mp4', file: 1, phase: 'done' as const, cues: 3, error: null, duration_ms: 60_000, done_ms: 60_000 };
+  const status = running({ name: 'b.mp4', file: 2, cues: 1, finished: [ended] });
+
+  it('is the live status for the job file or none', () => {
+    expect(statusOf(status, null)).toBe(status);
+    expect(statusOf(status, 2)).toBe(status);
+  });
+
+  it('is the record of an ended file', () => {
+    expect(statusOf(status, 1)).toMatchObject({ phase: 'done', name: 'a.mp4', file: 1, cues: 3, done_ms: 60_000 });
+  });
+
+  it('is null for a file no longer listed or before any job', () => {
+    expect(statusOf(status, 9)).toBeNull();
+    expect(statusOf(IDLE, null)).toBeNull();
   });
 });

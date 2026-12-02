@@ -76,6 +76,18 @@ export class SheetBatch<R> {
     this.running = false;
   }
 
+  /** 一覧への追加（`total`：追加後の項目数）：翻訳済みの結果を維持し、未翻訳の項目を継続して処理。 */
+  extend(total: number) {
+    this.total = total;
+    this.#count();
+    if (this.#target != null && !this.stopped) this.#kick();
+  }
+
+  /** 項目の翻訳の失敗（現在の訳文言語）。 */
+  failedAt(index: number): boolean {
+    return this.#failures.has(index);
+  }
+
   /**
    * 表示中の訳文言語（翻訳済みの表示を含む）。変更時は全項目を新しい言語で再開
    * （出力・進捗も新しい言語）。

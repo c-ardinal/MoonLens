@@ -831,19 +831,23 @@ export const cancelFileSubtitle = () =>
 export const fileSubtitleStatus = () =>
   safeInvoke<import('./file-subtitle').FileSubtitleStatus | null>('file_subtitle_status', undefined, null);
 
-/** 生成済みの字幕の全件（再生画面の同期表示用）。 */
-export const fileSubtitleCues = () =>
-  safeInvoke<import('./file-subtitle').FileSubtitleCue[]>('file_subtitle_cues', undefined, []);
+/** 生成済みの字幕の全件（再生画面の同期表示用）。`file`：ファイルの通番（省略時は処理対象）。 */
+export const fileSubtitleCues = (file: number | null = null) =>
+  safeInvoke<import('./file-subtitle').FileSubtitleCue[]>('file_subtitle_cues', { file }, []);
 
-/** 字幕生成の対象ファイルの再生用 URL。ファイル未選択時は null。 */
-export async function fileSubtitleMediaUrl(): Promise<string | null> {
-  const path = await safeInvoke<string | null>('file_subtitle_media', undefined, null);
+/** 字幕生成の対象ファイルの再生用 URL（`file`：通番、省略時は処理対象）。ファイル未選択・一覧外は null。 */
+export async function fileSubtitleMediaUrl(file: number | null = null): Promise<string | null> {
+  const path = await safeInvoke<string | null>('file_subtitle_media', { file }, null);
   return path ? convertFileSrc(path) : null;
 }
 
-/** 生成済みの字幕の書出し。戻り値は保存先、保存先の選択を取消した場合は null。 */
-export const exportFileSubtitle = (format: SubtitleExportFormat, content: SubtitleExportContent) =>
-  safeInvoke<string | null>('export_file_subtitle', { format, content }, null);
+/** 終了済みのファイルを一覧から消去（処理中・待機中は維持）。 */
+export const clearFileSubtitle = () =>
+  safeInvoke<import('./file-subtitle').FileSubtitleStatus | null>('clear_file_subtitle', undefined, null);
+
+/** 生成済みの字幕の書出し（`file`：通番、null は処理対象）。戻り値は保存先、保存先の選択を取消した場合は null。 */
+export const exportFileSubtitle = (file: number | null, format: SubtitleExportFormat, content: SubtitleExportContent) =>
+  safeInvoke<string | null>('export_file_subtitle', { file, format, content }, null);
 
 /** ファイル翻訳の一括翻訳のテキストを保存。戻り値は保存先、取消は null。 */
 export const exportDocumentText = (name: string, source: string | null, text: string) =>
@@ -861,8 +865,8 @@ export async function exportDocumentPdf(name: string, source: string | null, pdf
 }
 
 /** 生成済みの字幕を動画へ合成。戻り値は保存先、取消は null。進行は `onFileBurn` で受信。 */
-export const burnFileSubtitle = (content: SubtitleExportContent) =>
-  safeInvoke<string | null>('burn_file_subtitle', { content }, null);
+export const burnFileSubtitle = (file: number | null, content: SubtitleExportContent) =>
+  safeInvoke<string | null>('burn_file_subtitle', { file, content }, null);
 
 /** 字幕合成用の ffmpeg の判定。 */
 export type FfmpegCheck = 'ok' | 'not_ffmpeg' | 'no_libass';
