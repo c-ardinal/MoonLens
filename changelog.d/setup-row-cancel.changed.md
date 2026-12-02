@@ -1,1 +1,0 @@
-- First-run setup downloads can now be cancelled per model from each row; the remaining downloads continue.

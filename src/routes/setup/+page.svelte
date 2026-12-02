@@ -7,7 +7,7 @@
   import PixelTitle from '$lib/components/PixelTitle.svelte';
   import LicenseConsent from '$lib/components/LicenseConsent.svelte';
   import MirrorPuzzle from '$lib/components/MirrorPuzzle.svelte';
-  import { Download, X } from 'lucide-svelte';
+  import { Download, Pause, Play, X } from 'lucide-svelte';
   import { LICENSES } from '$lib/licenses';
   import { slant } from '$lib/pixel/slant';
   import { replay, wheelStep, type Effect } from '$lib/pixel/transition';
@@ -50,7 +50,7 @@
 
   /** plan（推奨構成）・custom（機能別の選択）は手順表示上「モデル選定」。 */
   type Step = 'check' | 'plan' | 'custom' | 'consent' | 'download';
-  type ItemState = 'wait' | 'run' | 'done' | 'error' | 'cancel';
+  type ItemState = 'wait' | 'run' | 'done' | 'error' | 'cancel' | 'pause';
 
   /** title は文言のキー ID（表示時に `t()` で取得）。 */
   const STEPS: { id: Exclude<Step, 'plan' | 'custom'> | 'select'; title: string }[] = [
@@ -91,6 +91,8 @@
   let current = $state<DownloadItem | null>(null);
   /** 待ち時間用パズルの浮動パネル（任意機能：利用者の操作時のみ表示）。 */
   let gameOpen = $state(false);
+  /** 一括取得の一時停止中（取得途中の分は再開時に続きから取得）。 */
+  let paused = $state(false);
   const unlisteners: (() => void)[] = [];
 
   const report = $derived(systemProfile.report);
@@ -201,11 +203,19 @@
         done.add(k);
       } catch (e) {
         const cancelled = String(e).includes('cancelled');
+        if (cancelled && paused) {
+          states = { ...states, [k]: 'pause' };
+          break;
+        }
         states = { ...states, [k]: cancelled ? 'cancel' : 'error' };
         if (!cancelled) errors = { ...errors, [k]: errorText(e) };
       }
     }
     current = null;
+    if (paused) {
+      running = false;
+      return;
+    }
     try {
       await applySelection(done);
     } catch (e) {
@@ -234,10 +244,19 @@
     step = 'plan';
   }
 
-  /** 行単位の中止：対象のモデルのみ停止し、残りの取得は継続。 */
-  function cancel(d: DownloadItem) {
+  /** 一括取得の一時停止：取得中のモデルを中断（途中までの分は保持）。 */
+  function pause() {
+    const d = current;
+    if (!d || d.kind === 'ocr') return;
+    paused = true;
     if (d.kind === 'llm') cancelLlmDownload(d.id);
     else if (d.kind === 'asr') cancelAsrDownload(d.id);
+  }
+
+  /** 一時停止からの再開：中断したモデルの続きから取得。 */
+  function resume() {
+    paused = false;
+    run();
   }
 
   /** 取得失敗後のモデル選定への復帰：取得状況を再読込（取得済みの選択は反映済み）。 */
@@ -264,6 +283,10 @@
   /** 取得状況の図標（取得中：回転と割合、待機：砂時計、完了・失敗・取消）。 */
   const stateMark = (d: DownloadItem) => {
     const s = states[keyOf(d)] ?? 'wait';
+    if (s === 'pause') {
+      const pct = `${Math.round((fractions[keyOf(d)] ?? 0) * 100)}%`;
+      return statusMark('paused', t('setup:pause'), pct);
+    }
     if (s === 'run') {
       const pct = `${Math.round((fractions[keyOf(d)] ?? 0) * 100)}%`;
       return statusMark('running', t('setup:downloading_pct', { pct }), pct);
@@ -400,6 +423,22 @@
         {#if queue.length === 0}
           <p>{t('setup:nothing_to_download_every_selected_model_is')}</p>
         {/if}
+        {#if queue.length > 0}
+          <!-- 全体の進捗と一時停止・再開：一括取得の全体操作のため一覧の先頭へ配置 -->
+          <div class="summary">
+            <span class="total" class:done={finished} aria-hidden="true"><span style="width: {(overall * 100).toFixed(1)}%"></span></span>
+            <span class="pct">{Math.floor(overall * 100)}%</span>
+            {#if running && !paused}
+              <button class="sbtn icon neutral" title={t('setup:pause')} aria-label={t('setup:pause')} disabled={current?.kind === 'ocr'} onclick={pause}>
+                <Pause class="h-3.5 w-3.5" />
+              </button>
+            {:else if paused && !running}
+              <button class="sbtn icon neutral" title={t('setup:resume')} aria-label={t('setup:resume')} onclick={resume}>
+                <Play class="h-3.5 w-3.5" />
+              </button>
+            {/if}
+          </div>
+        {/if}
         <ul class="dl">
           {#each queue as d (keyOf(d))}
             {@const k = keyOf(d)}
@@ -408,12 +447,6 @@
               <span class="muted feats">{#each d.features as x (x)}<span>{t(FEATURE_TITLES[x])}</span>{/each}</span>
               <span class="size">{formatBytes(d.size)}</span>
               <span class="st"><StatusDetail detail={stateMark(d)} /></span>
-              <!-- 中止：設定画面のモデル一覧と同じく取得中の行内へ配置（列幅は常時確保） -->
-              <span class="act">
-                {#if states[k] === 'run' && d.kind !== 'ocr'}
-                  <button class="sbtn" onclick={() => cancel(d)}>{t('common:cancel')}</button>
-                {/if}
-              </span>
               {#if states[k] === 'run'}
                 <span class="pbar" aria-hidden="true"><span style="width: {((fractions[k] ?? 0) * 100).toFixed(1)}%"></span></span>
               {/if}
@@ -422,7 +455,7 @@
           {/each}
         </ul>
         {#if errors.apply}<p class="err">{errors.apply}</p>{/if}
-        {#if running}
+        {#if running || paused}
           <!-- 任意機能：待ち時間に付随するため取得一覧の末尾へ控えめに配置（行の操作列と分離） -->
           <div class="tools"><button class="sbtn" onclick={() => (gameOpen = true)}>{t('setup:mini_game')}</button></div>
         {/if}
@@ -480,7 +513,7 @@
       </button>
     {:else if step === 'consent'}
       <p class="sum">{t('setup:names_the_download_starts_once_you_agree', { names: pending.map((id) => (LICENSES[id] ? t(LICENSES[id].title) : id)).join(t('common:list_separator')) })}</p>
-    {:else if running}
+    {:else if running || paused}
       <!-- 操作欄は手順の移動のみ：取得完了まで次段階（開始）を無効状態で予告 -->
       <button class="px-btn primary" disabled>{t('setup:start')}</button>
     {:else}
@@ -812,15 +845,18 @@
     margin-left: auto;
     color: var(--ml-px-mid);
   }
+  .summary {
+    display: flex;
+    align-items: center;
+    gap: var(--ml-sp-3);
+    min-height: var(--ml-sp-11);
+    padding-bottom: var(--ml-sp-2);
+    border-bottom: 2px solid var(--ml-px-dim);
+  }
   /* 行の操作列（右端）と分離：行の操作との誤認防止のため左寄せ */
   .tools {
     display: flex;
     margin-top: var(--ml-sp-3);
-  }
-  .dl .act {
-    display: flex;
-    justify-content: flex-end;
-    min-width: 5em;
   }
   .dl .st {
     min-width: 4em;
