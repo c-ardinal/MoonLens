@@ -288,6 +288,7 @@
   "file:click_to_choose": "クリックでファイル選択。画像は Ctrl+V でのペーストにも対応。",
   "file:could_not_read_the_pdf": "PDF の読込失敗",
   "file:could_not_read_the_pdf_page": "PDF のページの読込失敗",
+  "file:display_width": "表示幅",
   "file:drop_a_file": "画像・PDF・動画・音声ファイルをドロップ（複数可）",
   "file:export_pdf_cancel": "PDF 出力 {n}%・中止",
   "file:file_position": "{at}／{count}",

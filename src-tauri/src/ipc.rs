@@ -708,6 +708,22 @@ pub async fn accept_license(id: String, state: State<'_, AppState>) -> Result<()
     Ok(())
 }
 
+/// Store the share of the left side of file translation for one file
+/// kind (dragging the border). Only that value changes, so a concurrent
+/// edit of other settings is never overwritten.
+#[tauri::command]
+pub async fn set_file_split(
+    kind: crate::settings::schema::FileSplitKind,
+    ratio: f32,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    let mut s = (*state.settings.snapshot()).clone();
+    if s.appearance.file_split.set(kind, ratio) {
+        state.settings.save(s).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
 #[derive(serde::Serialize, Clone)]
 pub struct LlmProgress {
     pub id: String,

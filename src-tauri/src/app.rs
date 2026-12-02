@@ -52,6 +52,7 @@ macro_rules! all_commands {
             ipc::list_llm_models,
             ipc::install_llm_model,
             ipc::accept_license,
+            ipc::set_file_split,
             ipc::cancel_llm_download,
             ipc::delete_llm_model,
             ipc::select_llm_model,
@@ -242,8 +243,18 @@ pub fn build() -> Result<()> {
             let mut launch_at_login = settings.snapshot().startup.launch_at_login;
             let reload_handle = handle.clone();
             let mut reload_rx = settings.subscribe();
+            let mut previous = settings.snapshot();
             tauri::async_runtime::spawn(async move {
                 while let Ok(snapshot) = reload_rx.recv().await {
+                    // Screen layout only (file translation split): windows
+                    // follow it, services stay untouched (no provider
+                    // rebuild, warm-up or hotkey re-registration).
+                    let layout_only = crate::settings::layout_only_change(&previous, &snapshot);
+                    previous = snapshot.clone();
+                    if layout_only {
+                        let _ = reload_handle.emit("moonlens://settings-changed", &*snapshot);
+                        continue;
+                    }
                     crate::apply_log_level(snapshot.privacy.log_level);
                     crate::models_dir::apply(&snapshot.storage.models_dir);
                     let auto_hide_switched = reload_handle

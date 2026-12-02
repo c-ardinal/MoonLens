@@ -83,6 +83,10 @@ pub struct Appearance {
     /// Seconds after the pointer left the title bar before it hides.
     #[schemars(range(min = 1.0, max = 10.0))]
     pub auto_hide_delay_s: f32,
+    /// File translation: share of the content side (left) in the width
+    /// shared with the translation side, per file kind. Dragging the
+    /// border between them stores the new share.
+    pub file_split: FileSplit,
 }
 
 impl Default for Appearance {
@@ -99,7 +103,72 @@ impl Default for Appearance {
             reduced_motion: false,
             auto_hide_title_bar: false,
             auto_hide_delay_s: 3.0,
+            file_split: FileSplit::default(),
         }
+    }
+}
+
+/// Share (0.2 to 0.8) of the left side of file translation, per file kind.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct FileSplit {
+    #[schemars(range(min = 0.2, max = 0.8))]
+    pub image: f32,
+    #[schemars(range(min = 0.2, max = 0.8))]
+    pub pdf: f32,
+    #[schemars(range(min = 0.2, max = 0.8))]
+    pub video: f32,
+    #[schemars(range(min = 0.2, max = 0.8))]
+    pub audio: f32,
+}
+
+impl Default for FileSplit {
+    fn default() -> Self {
+        Self {
+            image: 0.6,
+            pdf: 0.6,
+            video: 0.66,
+            audio: 0.66,
+        }
+    }
+}
+
+/// A file kind of [`FileSplit`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum FileSplitKind {
+    Image,
+    Pdf,
+    Video,
+    Audio,
+}
+
+impl FileSplit {
+    /// Range of every share (kept equal to `src/lib/split.ts`).
+    pub const MIN: f32 = 0.2;
+    pub const MAX: f32 = 0.8;
+
+    /// Store `ratio` (clamped to the range) for `kind`. Returns whether
+    /// the stored value changed.
+    pub fn set(&mut self, kind: FileSplitKind, ratio: f32) -> bool {
+        let ratio = if ratio.is_finite() {
+            // Two decimals: enough for a pixel at any window width and
+            // keeps config.toml readable.
+            (ratio.clamp(Self::MIN, Self::MAX) * 100.0).round() / 100.0
+        } else {
+            return false;
+        };
+        let slot = match kind {
+            FileSplitKind::Image => &mut self.image,
+            FileSplitKind::Pdf => &mut self.pdf,
+            FileSplitKind::Video => &mut self.video,
+            FileSplitKind::Audio => &mut self.audio,
+        };
+        if *slot == ratio {
+            return false;
+        }
+        *slot = ratio;
+        true
     }
 }
 
