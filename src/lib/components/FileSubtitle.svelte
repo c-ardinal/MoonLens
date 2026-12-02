@@ -6,6 +6,7 @@
   import { goto } from '$app/navigation';
   import { FileDown, FolderOpen, Pause, Play, Square } from 'lucide-svelte';
   import StatusDetail from '$lib/components/StatusDetail.svelte';
+  import { statusMark } from '$lib/status';
   import { MEDIA_MARKS } from '$lib/file-list';
   import { countDetail, markDetail } from '$lib/file-status';
   import FileBar from '$lib/components/FileBar.svelte';
@@ -201,7 +202,7 @@
       <h2 class="border-b border-border px-4 py-2 text-sm text-ink-muted">{t('file-subtitle:subtitles')}</h2>
       {#if cues.length === 0}
         <p class="px-4 py-3 text-sm text-ink-faint">
-          {running ? t('file-subtitle:waiting_for_first_subtitle') : t('file-subtitle:no_subtitles')}
+          {#if running}<StatusDetail detail={statusMark('running', t('file-subtitle:waiting_for_first_subtitle'))} />{:else}{t('file-subtitle:no_subtitles')}{/if}
         </p>
       {:else}
         <ol bind:this={list}>

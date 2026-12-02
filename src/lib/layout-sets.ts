@@ -52,12 +52,9 @@ export interface LayoutSet {
 /** バックエンド → 全ウィンドウ：保存済みセットの変化。 */
 export const LAYOUT_SETS_EVENT = 'moonlens://layout-sets';
 
-/** 一覧の副表示：個数と所属アプリ。 */
-export function setSummary(set: LayoutSet): string {
-  const n = set.windows.length;
-  return set.app
-    ? t('layout-sets:summary_app', { n, name: set.app.name })
-    : t('layout-sets:summary_no_app', { n });
+/** 一覧の副表示：ウィンドウ数と吸着先アプリ（吸着先なし：null）。 */
+export function setSummary(set: LayoutSet): { count: number; app: string | null } {
+  return { count: set.windows.length, app: set.app?.name ?? null };
 }
 
 /** 説明欄の文面。 */

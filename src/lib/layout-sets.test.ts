@@ -17,8 +17,8 @@ const set = (patch: Partial<LayoutSet> = {}): LayoutSet => ({
 
 describe('layout set rows', () => {
   it('summarises the windows and the app', () => {
-    expect(setSummary(set())).toBe('2 個・Game');
-    expect(setSummary(set({ app: null }))).toBe('2 個・アプリ指定なし');
+    expect(setSummary(set())).toEqual({ count: 2, app: 'Game' });
+    expect(setSummary(set({ app: null }))).toEqual({ count: 2, app: null });
   });
 
   it('explains when a set comes back', () => {

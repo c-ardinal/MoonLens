@@ -1,0 +1,2 @@
+- Status is shown with icons, numbers and motion instead of words across the app (except Home): the paused window translation shows a blinking pause icon, the attach menu shows a live icon while the capture window is streaming, setup and model lists show a check for downloaded models and icons for download progress, waiting and failure, and waiting states in File translation use hourglass or spinner icons.
+- Status segments are no longer joined with "・"; they are laid out as separate items (layout sets, PC details in setup, translation cache usage, extension details).

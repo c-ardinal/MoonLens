@@ -1,7 +1,8 @@
 <script lang="ts">
   import { t, textEm } from '$lib/i18n';
   import { tooltip } from '$lib/tooltip';
-  import { ChevronDown, RotateCw, X } from 'lucide-svelte';
+  import { ChevronDown, Pause, RotateCw, X } from 'lucide-svelte';
+  import StatusDetail from '$lib/components/StatusDetail.svelte';
   import MarkdownText from './MarkdownText.svelte';
   import AlignedText from './AlignedText.svelte';
   import { alignmentFor } from '$lib/align.svelte';
@@ -52,7 +53,7 @@
   </header>
   <div class="content">
     {#if view.mode === 'paused'}
-      <p class="none">{t('common:paused')}</p>
+      <p class="none"><StatusDetail detail={{ icon: Pause, motion: 'blink', title: t('common:paused') }} /></p>
     {:else if view.mode === 'original'}
       {#each view.blocks as b, i (i)}
         <p class="para">{b.source}</p>

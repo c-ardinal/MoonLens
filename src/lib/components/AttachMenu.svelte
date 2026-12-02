@@ -1,4 +1,6 @@
 <script lang="ts">
+  import StatusDetail from '$lib/components/StatusDetail.svelte';
+  import { statusMark } from '$lib/status';
   import { t } from '$lib/i18n';
   import { tooltip } from '$lib/tooltip';
   import { onMount } from 'svelte';
@@ -108,7 +110,8 @@
       >
         <Cast class="h-4 w-4" />
         <span class="nm">{t('attach-menu:streaming_window')}</span>
-        <span class="st">{stream.active ? t('attach-menu:running') : t('common:stopped')}</span>
+        <!-- 稼働中：配信の図標の脈動（停止中は表示なし、押下状態の背景で判別） -->
+        {#if stream.active}<span class="st"><StatusDetail detail={statusMark('live', t('attach-menu:running'))} /></span>{/if}
       </button>
       {#if stream.active && stream.title}
         <p class="note nm" use:tooltip={stream.title}>{t('attach-menu:capture_target_title', { title: stream.title })}</p>

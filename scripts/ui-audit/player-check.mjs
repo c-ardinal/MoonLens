@@ -58,7 +58,7 @@ for (const [w, h] of [[1280, 800], [1120, 700]]) {
   await pg.waitForFunction(() => document.querySelector('video').paused, null, { timeout: 8000 });
   v = await video(pg);
   expect(v.t < 6 && v.t > 3.5, `${w}x${h} 生成位置の手前で一時停止（${v.t.toFixed(2)} 秒）`);
-  expect(await pg.getByRole('status').filter({ hasText: l('file-subtitle:waiting_for_subtitles') }).count() === 1, `${w}x${h} 待機中の表示`);
+  expect(await pg.getByRole('status').getByRole('img', { name: l('file-subtitle:waiting_for_subtitles') }).count() === 1, `${w}x${h} 待機中の表示`);
   if (out) await pg.screenshot({ path: `${out}/waiting-${w}x${h}.png` });
 
   // 待機中の巻戻し：移動先の字幕が確定済み（10 秒先行）で再開
