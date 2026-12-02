@@ -867,11 +867,19 @@ impl Inner {
     /// Drop the ended files. A running job keeps its file and the files
     /// waiting; otherwise the list empties.
     fn clear(&mut self) {
-        self.archive.clear();
+        // A paused file waiting to go on keeps its subtitles and where it
+        // goes on from, while the job runs.
+        let running = self.status.phase == Phase::Running;
+        let waiting: Vec<u64> = if running {
+            self.queue.iter().map(|w| w.file).collect()
+        } else {
+            Vec::new()
+        };
+        self.archive.retain(|a| waiting.contains(&a.file));
+        self.paused.retain(|file, _| waiting.contains(file));
         self.sources.clear();
-        self.paused.clear();
         self.status.finished.clear();
-        if self.status.phase == Phase::Running {
+        if running {
             return;
         }
         self.path = PathBuf::new();
