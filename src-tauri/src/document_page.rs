@@ -44,6 +44,9 @@ pub struct DocumentRef {
     pub path: String,
     /// ページ番号（1 始まり）。
     pub page: u32,
+    /// 描画時の回転（90 度単位）。履歴からの再表示用。
+    #[serde(default)]
+    pub turn: i64,
 }
 
 /// 受領したページ：描画画像（PNG 等）と付帯情報。

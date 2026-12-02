@@ -4,7 +4,8 @@
   import ImageTranslate, { type ImageInput } from '$lib/components/ImageTranslate.svelte';
   import FileSubtitle from '$lib/components/FileSubtitle.svelte';
   import { onDestroy, onMount, untrack } from 'svelte';
-  import { goto } from '$app/navigation';
+  import { goto, replaceState } from '$app/navigation';
+  import { page as appPage } from '$app/state';
   import { Captions, ChevronLeft, ChevronRight, Clapperboard, FileDown, FileText, FolderOpen, ImageIcon, Play, Square } from 'lucide-svelte';
   import MenuButton from '$lib/components/MenuButton.svelte';
   import {
@@ -22,6 +23,8 @@
     startFileSubtitle,
     translateDocumentPage,
     translateImage,
+    openHistoryFile,
+    type HistoryFile,
     type CaptureFlowResult
   } from '$lib/ipc';
   import {
@@ -86,6 +89,8 @@
   /** ペースト画像（回転時の再表示用、一覧外）。 */
   let pasted = $state.raw<{ bytes: Uint8Array; name: string } | null>(null);
   const PASTED = 'pasted';
+  /** 履歴から開いたファイルの訳文言語（初回の表示で使用、以降は選択中の言語）。 */
+  let historyTarget: string | null = null;
   /** 画面の初期化（ジョブの状態の取得）の完了。ドロップの処理は完了後。 */
   let ready = $state(false);
   let opened = 0;
@@ -191,13 +196,17 @@
       const earlier = results.get(resultKey(target, turns.get(before) ?? 0, before))?.blocks ?? [];
       result = await translateDocumentPage(
         rendered.png,
-        { lines: rendered.lines, earlier: contextTail(earlier), document: { path: item.path, page: item.page } },
+        {
+          lines: rendered.lines,
+          earlier: contextTail(earlier),
+          document: { path: item.path, page: item.page, turn }
+        },
         run,
         target
       );
     } else {
       const image = bytes ?? (await loadSheet(item, turn)).bytes;
-      result = await translateImage(image, run, target);
+      result = await translateImage(image, run, target, { path: item.path, turn });
     }
     if (isComplete(result)) results.set(resultKey(target, turn, key), result);
     return result;
@@ -222,10 +231,14 @@
     const item = sheets[index];
     const key = sheetKey(item.path, item.page);
     const turn = turns.get(key) ?? 0;
+    // 履歴からの再表示の初回：保存済みの結果の言語で表示
+    const preferred = historyTarget;
+    historyTarget = null;
     image = {
       id: ++opened,
       bytes,
       name: sheetName(item),
+      target: preferred ?? undefined,
       translate: (shown, run, target) => batch.request(index, target, run, shown),
       cached: (target) => {
         const kept = results.get(resultKey(target, turn, key)) ?? null;
@@ -628,6 +641,35 @@
     }
   }
 
+  /**
+   * 履歴の行をファイル翻訳で開く：保存済みの結果を一覧へ追加し表示（再翻訳なし）。
+   * 対象外の行・ファイルの移動・変更は理由を通知。
+   */
+  async function openFromHistory(id: number) {
+    error = null;
+    let found: HistoryFile;
+    try {
+      found = await openHistoryFile(id);
+    } catch (e) {
+      error = parseError(e);
+      return;
+    }
+    if (found.kind === 'media') {
+      status = found.status;
+      await showMedia(found.file);
+      return;
+    }
+    for (const p of found.pages) {
+      // 画像：ページ 0（一覧上は番号なし）、PDF：1 始まりのページ番号
+      const key = sheetKey(found.path, p.page > 0 ? p.page : null);
+      turns.set(key, p.turn);
+      const target = p.result.target_language;
+      if (target) results.set(resultKey(target, p.turn, key), p.result);
+    }
+    historyTarget = found.pages.find((p) => p.result.target_language)?.result.target_language ?? null;
+    await open([found.path]);
+  }
+
   /** 表示中の音声・動画の再生用 URL を取得。失敗時は再生画面を省略（字幕の生成・保存は継続）。 */
   async function loadMedia() {
     const file = mediaFile;
@@ -779,6 +821,12 @@
       /* pure frontend dev */
     }
     ready = true;
+    // 履歴の「ファイル翻訳で開く」：対象の行を表示し、再読込時の重複を回避
+    const history = Number(appPage.url.searchParams.get('history'));
+    if (history > 0) {
+      replaceState('/file/', {});
+      await openFromHistory(history);
+    }
   });
 
   // ドロップされたファイル（他画面でのドロップを含む）を処理

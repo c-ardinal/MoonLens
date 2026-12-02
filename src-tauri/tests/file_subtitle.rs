@@ -343,6 +343,12 @@ async fn files_given_together_are_done_one_after_another() {
     // Each file is a record of its own; the export holds the last one.
     let records = job.storage.recent(10).unwrap();
     assert_eq!(records.len(), before + 2);
+    // Each record names its file, for the file page to open it again.
+    let newest = &records[0];
+    assert_eq!(
+        newest.image_path.as_deref(),
+        Some(fixture("jfk.mkv").to_string_lossy().as_ref())
+    );
     assert_eq!(job.service.media(None), Some(fixture("jfk.mkv")));
     assert_eq!(job.service.cues(None).len(), 1);
     // The earlier file of the batch stays reachable by its number.

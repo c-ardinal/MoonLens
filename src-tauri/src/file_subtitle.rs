@@ -24,7 +24,7 @@ use crate::pipeline::Pipeline;
 use crate::providers::{Capability, TaskInput, TaskOutput, TranscriptSegment, TranslateContext};
 use crate::settings::schema::SubtitleSettings;
 use crate::settings::SettingsStore;
-use crate::storage::{Storage, SubtitleLine};
+use crate::storage::{Storage, SubtitleLine, SubtitleRecord};
 use crate::subtitle::{is_silent, SubtitleEvent};
 use crate::subtitle_burn::{self, BurnError};
 use crate::subtitle_filter::StockFilter;
@@ -582,11 +582,19 @@ struct Inner {
     /// Counts the files: a stopped job that is still winding down must
     /// not write into the next one.
     run: u64,
+    /// Counts the files opened from history (numbered from [`OPENED_FILES`]).
+    opened: u64,
 }
+
+/// First number of the files opened from history: apart from the jobs'
+/// ([`Inner::run`]), within the integers the page holds exactly.
+const OPENED_FILES: u64 = 1 << 40;
 
 /// The subtitles of an ended file.
 struct Archived {
     file: u64,
+    /// The history row it was opened from (see [`FileSubtitleService::open_record`]).
+    history: Option<i64>,
     path: PathBuf,
     target_language: String,
     lines: Vec<SubtitleLine>,
@@ -615,6 +623,7 @@ impl Inner {
         }
         self.archive.push(Archived {
             file,
+            history: None,
             path: std::mem::take(&mut self.path),
             target_language: std::mem::take(&mut self.target_language),
             lines: std::mem::take(&mut self.lines),
@@ -638,6 +647,36 @@ impl Inner {
                 lines: &self.lines,
             }),
         }
+    }
+
+    /// List history row `history` as an ended file (see
+    /// [`FileSubtitleService::open_record`]). Returns its number.
+    fn open_record(&mut self, history: i64, path: &Path, record: &SubtitleRecord) -> u64 {
+        if let Some(a) = self.archive.iter().find(|a| a.history == Some(history)) {
+            return a.file;
+        }
+        // Numbers apart from the jobs' (`run` also tells a job's late
+        // events from the current one's).
+        self.opened += 1;
+        let file = OPENED_FILES + self.opened;
+        let lines = record.lines.clone();
+        self.status.finished.push(Finished {
+            name: file_name(path),
+            file: Some(file),
+            phase: Phase::Done,
+            cues: lines.len(),
+            error: None,
+            duration_ms: None,
+            done_ms: lines.last().map_or(0, |l| l.end_ms.max(0) as u64),
+        });
+        self.archive.push(Archived {
+            file,
+            history: Some(history),
+            path: path.to_path_buf(),
+            target_language: record.target_language.clone(),
+            lines,
+        });
+        file
     }
 
     /// Drop the ended files. A running job keeps its file and the files
@@ -715,6 +754,7 @@ fn begin_next(
         // does its record, whatever the settings become meanwhile.
         let recorder = Recorder::new(storage.clone(), store.clone())
             .kind(crate::pipeline::history_kind::FILE_SUBTITLE)
+            .path(&inner.path.to_string_lossy())
             .languages_fixed(&subtitle.source_language, &subtitle.target_language);
         recorder.observe(&SubtitleEvent::Started {
             device: name,
@@ -959,6 +999,16 @@ impl FileSubtitleService {
     pub fn media(&self, file: Option<u64>) -> Option<PathBuf> {
         let inner = self.inner.lock();
         inner.entry(file).map(|e| e.path.to_path_buf())
+    }
+
+    /// List the file of history row `history` as ended with the
+    /// subtitles of its record, to show and export again without
+    /// translating. A row already listed keeps its number. Returns the
+    /// file's number.
+    pub fn open_record(&self, history: i64, path: &Path, record: &SubtitleRecord) -> (u64, Status) {
+        let mut inner = self.inner.lock();
+        let file = inner.open_record(history, path, record);
+        (file, inner.status.clone())
     }
 
     /// Drop the ended files from the list (see [`Inner::clear`]).
@@ -1209,6 +1259,43 @@ mod tests {
         inner.archive_current();
         inner.archive_current();
         assert_eq!(inner.archive.len(), 1);
+    }
+
+    #[test]
+    fn a_record_opened_from_history_lists_once_apart_from_the_jobs() {
+        let mut inner = Inner::default();
+        ended(&mut inner, 1, "/v/a.mp4", "first");
+        let record = SubtitleRecord {
+            history_id: 7,
+            source: "b.mp4".into(),
+            source_language: "en".into(),
+            target_language: "ja".into(),
+            conversation: false,
+            revision: 0,
+            lines: vec![SubtitleLine {
+                seq: 0,
+                start_ms: 0,
+                end_ms: 1500,
+                original: "kept".into(),
+                translated: "保存".into(),
+            }],
+        };
+        let file = inner.open_record(7, Path::new("/v/b.mp4"), &record);
+        assert!(file > OPENED_FILES);
+        assert_eq!(inner.open_record(7, Path::new("/v/b.mp4"), &record), file);
+        let listed = inner.status.finished.last().unwrap();
+        assert_eq!(
+            (listed.name.as_str(), listed.file, listed.cues),
+            ("b.mp4", Some(file), 1)
+        );
+        assert_eq!(listed.done_ms, 1500);
+        let entry = inner.entry(Some(file)).unwrap();
+        assert_eq!(entry.path, Path::new("/v/b.mp4"));
+        assert_eq!(entry.lines[0].original, "kept");
+        // The job's file stays the current one.
+        assert_eq!(inner.entry(None).unwrap().path, Path::new("/v/a.mp4"));
+        inner.clear();
+        assert!(inner.entry(Some(file)).is_none());
     }
 
     #[test]

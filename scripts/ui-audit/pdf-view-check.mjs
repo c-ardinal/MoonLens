@@ -26,9 +26,9 @@ const RECORD = `(() => {
     if (cmd === 'translate_document_page') {
       const n = new DataView(body.buffer, body.byteOffset).getUint32(0, true);
       const meta = JSON.parse(new TextDecoder().decode(body.subarray(4, 4 + n)));
-      window.__pages.push({ lines: meta.lines.map((x) => x.text), size: await size(body.subarray(4 + n)) });
+      window.__pages.push({ lines: meta.lines.map((x) => x.text), size: await size(body.subarray(4 + n)), page: meta.document?.page ?? null, turn: meta.document?.turn ?? null });
     }
-    if (cmd === 'translate_image') window.__images.push({ size: await size(body) });
+    if (cmd === 'translate_image') window.__images.push({ size: await size(body), path: opts?.headers?.path ?? null });
     if (cmd === 'export_document_text') window.__exported = body;
     if (cmd === 'export_document_pdf') window.__pdf = body;
     return invoke(cmd, body, opts);
@@ -183,6 +183,51 @@ await pg.getByRole('button', { name: l('image:rotate') }).click();
 await pg.waitForFunction(() => window.__images.length > 1, null, { timeout: 5000 });
 const img = await pg.evaluate(() => window.__images.map((x) => x.size.join('×')));
 expect(img[0] === '900×700' && img[1] === '700×900', `ペースト画像の回転（${img.join(' → ')}）`);
+const paths = await pg.evaluate(() => window.__images.map((x) => x.path));
+expect(paths.every((x) => x === null), 'ペースト画像は履歴へファイルの記録なし');
+const turned = await pg.evaluate(() => window.__pages.filter((x) => x.page != null).every((x) => typeof x.turn === 'number'));
+expect(turned, 'PDF のページの翻訳要求に回転を付与（履歴からの再表示用）');
+
+// 7. 履歴から開く：保存済みの結果を表示（再翻訳なし）、音声・動画は一覧へ追加
+const SAVED = {
+  ...RESULT,
+  image_size: [2000, 1556],
+  target_language: 'ja',
+  blocks: [{ source: 'Phone: 555-0123', translation: '保存済みの訳文', bbox: [100, 100, 600, 60], line_height: 40, colors: { background: [255, 255, 255], foreground: [0, 0, 0] }, same_language: false, align: 'left', lines: [[100, 100, 600, 60]] }]
+};
+const SHEET = { kind: 'sheet', path: 'C:\\docs\\saved.pdf', pages: [{ page: 1, turn: 0, result: SAVED }] };
+const MEDIA_FILE = 2 ** 40 + 1;
+const MEDIA = {
+  kind: 'media',
+  file: MEDIA_FILE,
+  status: { phase: 'idle', name: '', duration_ms: null, done_ms: 0, ready_ms: 0, cues: 0, error: null, file: 0, queued: [], finished: [{ name: 'talk.mp4', file: MEDIA_FILE, phase: 'done', cues: 1, error: null, duration_ms: null, done_ms: 1500 }] }
+};
+const ctx2 = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1, reducedMotion: 'reduce' });
+await ctx2.addInitScript(init('main', MOCK, JSON.stringify({ translate_document_page: RESULT, translate_image: RESULT, file_subtitle_cues: [{ start_ms: 0, end_ms: 1500, original: 'kept line', translated: '保存済みの字幕', model: null }] })));
+await ctx2.addInitScript(RECORD);
+await ctx2.addInitScript(`(() => {
+  const ipc = window.__TAURI_INTERNALS__;
+  const invoke = ipc.invoke.bind(ipc);
+  ipc.invoke = async (cmd, a, o) => {
+    if (cmd === 'read_pdf_file') return (await fetch('/__fixtures/document.pdf')).arrayBuffer();
+    if (cmd === 'open_history_file') return a.id === 6 ? ${JSON.stringify(MEDIA)} : ${JSON.stringify(SHEET)};
+    return invoke(cmd, a, o);
+  };
+})();`);
+const hp = await ctx2.newPage();
+await hp.goto(srv.url('/file/?history=5'));
+await hp.getByText('保存済みの訳文').first().waitFor({ timeout: 8000 });
+await wait(hp, 800);
+const again = await hp.evaluate(() => window.__pages.filter((x) => x.page === 1).length);
+expect(again === 0, `履歴の保存済みのページは再翻訳なし（先頭ページの翻訳要求 ${again} 件）`);
+expect(!hp.url().includes('history='), `表示後に URL の指定を除去（${hp.url()}）`);
+if (out) await hp.screenshot({ path: `${out}/history-sheet.png` });
+await hp.goto(srv.url('/file/?history=6'));
+await hp.getByText('保存済みの字幕').first().waitFor({ timeout: 8000 });
+const bar = await hp.getByText('talk.mp4').first().isVisible().catch(() => false);
+expect(bar, '音声・動画は終了済みのファイルとして表示（talk.mp4）');
+if (out) await hp.screenshot({ path: `${out}/history-media.png` });
+await ctx2.close();
 
 await browser.close();
 srv.close();

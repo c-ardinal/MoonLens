@@ -3,6 +3,7 @@ import type { HistoryEntry } from './ipc';
 import {
   applyFilter,
   bothText,
+  reopenable,
   countByFilter,
   filterOf,
   kindLabel,
@@ -127,5 +128,18 @@ describe('multi-selection', () => {
   it('keeps list order and drops hidden ids', () => {
     expect(selectedEntries(rows, [9, 3, 42], null).map((e) => e.id)).toEqual([3, 9]);
     expect(selectedEntries(rows, [], rows[1]).map((e) => e.id)).toEqual([2]);
+  });
+});
+
+describe('reopenable', () => {
+  it('opens file translations that name their file', () => {
+    expect(reopenable({ kind: 'image', image_path: 'C:\\docs\\a.png' })).toBe(true);
+    expect(reopenable({ kind: 'document', image_path: '/docs/a.pdf' })).toBe(true);
+    expect(reopenable({ kind: 'file_subtitle', image_path: '/v/a.mp4' })).toBe(true);
+  });
+  it('leaves rows without a file and other kinds', () => {
+    expect(reopenable({ kind: 'image', image_path: null })).toBe(false);
+    expect(reopenable({ kind: 'capture', image_path: '/x.png' })).toBe(false);
+    expect(reopenable({ kind: 'subtitle', image_path: null })).toBe(false);
   });
 });

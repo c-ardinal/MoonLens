@@ -65,6 +65,8 @@
     translate?: (bytes: Uint8Array, run: number, target: string) => Promise<CaptureFlowResult>;
     cached?: (target: string) => CaptureFlowResult | null;
     ondone?: (result: CaptureFlowResult, target: string) => void;
+    /** 表示時の訳文言語（履歴からの再表示：保存済みの結果の言語）。省略時は選択中の言語。 */
+    target?: string;
   };
 
   let {
@@ -347,6 +349,7 @@
       imageBytes = bytes;
       imageName = name;
       imageUrl = URL.createObjectURL(new Blob([bytes as BlobPart]));
+      if (image.target) target = image.target;
       start();
     });
   });
