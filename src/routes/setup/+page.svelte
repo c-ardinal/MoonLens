@@ -438,16 +438,19 @@
         onkeydown={(e) => e.key === 'Escape' && (gameOpen = false)}
       >
         <span class="px-win-title px-chip" data-tone="amber" id="mp-title" use:slant>{t('setup:mini_game')}</span>
-        <!-- 上段：全体の取得進捗（割合の数値と棒）、右端に閉じる -->
-        <div class="float-head">
+        <MirrorPuzzle>
+          {#snippet tail()}
+            <button class="close" title={t('common:close')} aria-label={t('common:close')} onclick={() => (gameOpen = false)}>
+              <X />
+            </button>
+          {/snippet}
+        </MirrorPuzzle>
+        <!-- 下端：全体の取得進捗（棒と割合の数値） -->
+        <div class="float-foot">
           <Download class="dl-ico" aria-hidden="true" />
           <span class="total" class:done={finished} aria-hidden="true"><span style="width: {(overall * 100).toFixed(1)}%"></span></span>
           <span class="pct">{Math.floor(overall * 100)}%</span>
-          <button class="close" title={t('common:close')} aria-label={t('common:close')} onclick={() => (gameOpen = false)}>
-            <X />
-          </button>
         </div>
-        <MirrorPuzzle />
       </div>
     </div>
   {/if}
@@ -723,16 +726,16 @@
     flex: 1;
     min-height: 0;
   }
-  .float-head {
+  .float-foot {
     display: flex;
     align-items: center;
     gap: var(--ml-sp-3);
-    padding-bottom: var(--ml-sp-3);
-    margin-bottom: var(--ml-sp-3);
-    border-bottom: 2px solid var(--ml-px-dim);
+    padding-top: var(--ml-sp-3);
+    margin-top: var(--ml-sp-3);
+    border-top: 2px solid var(--ml-px-dim);
     color: var(--ml-px-mid);
   }
-  .float-head :global(.dl-ico) {
+  .float-foot :global(.dl-ico) {
     width: var(--ml-sp-6);
     height: var(--ml-sp-6);
     flex-shrink: 0;

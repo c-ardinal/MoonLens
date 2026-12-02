@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onDestroy, onMount } from 'svelte';
+  import { onDestroy, onMount, type Snippet } from 'svelte';
   import { t } from '$lib/i18n';
   import { Pix } from '$lib/pixel/pix';
   import { motion } from '$lib/pixel/motion.svelte';
@@ -12,6 +12,9 @@
     trace,
     type Puzzle
   } from '$lib/mirror-puzzle';
+
+  /** HUD 右端の追加要素（呼出し側の操作、例：閉じる）。 */
+  let { tail }: { tail?: Snippet } = $props();
 
   /**
    * 鏡面反射：一括取得の待ち時間用パズル。盤面は論理画素の Canvas（整数倍で拡大）、
@@ -306,6 +309,7 @@
       <span class="num">{String(score).padStart(6, '0')}</span>
       {#if pop}{#key pop.key}<span class="pop" class:best={pop.best} aria-hidden="true">+{pop.points}</span>{/key}{/if}
     </span>
+    {@render tail?.()}
   </div>
   <div class="board" bind:this={host}>
     <canvas
