@@ -864,6 +864,7 @@
   "setup:lightweight_model_chosen_for_this_pcs_memory": "Lightweight model, chosen for this PC's memory",
   "setup:low_memory_model_chosen_for_this_pcs": "Low-memory model, chosen for this PC's memory",
   "setup:mini_game": "Mini game",
+  "setup:mini_game_invite": "Play a mini game while you wait?",
   "setup:names_the_download_starts_once_you_agree": "{names}: the download starts once you agree",
   "setup:next": "Next",
   "setup:not_enough_free_space": ". Not enough free space",

@@ -311,7 +311,7 @@
     </ol>
   </header>
 
-  <main class="body scrollbar-minimal" class:framed={step === 'plan' || step === 'custom'} use:replay={{ key: step, effect: stepMotion }}>
+  <main class="body scrollbar-minimal" class:framed={step === 'plan' || step === 'custom' || step === 'download'} use:replay={{ key: step, effect: stepMotion }}>
     {#if loadError}
       <p class="px-win error" role="alert">{t('setup:could_not_load_loaderror', { loadError })}</p>
     {:else if step === 'check'}
@@ -423,7 +423,7 @@
         </section>
       {/each}
     {:else}
-      <section class="px-win panel" aria-labelledby="dl-title">
+      <section class="px-win panel dlp" aria-labelledby="dl-title">
         <span class="px-win-title px-chip" data-tone="amber" id="dl-title" use:slant>{t('setup:download')}</span>
         {#if queue.length === 0}
           <p>{t('setup:nothing_to_download_every_selected_model_is')}</p>
@@ -435,11 +435,11 @@
             <span class="pct">{Math.floor(overall * 100)}%</span>
             {#if running}
               <!-- 停止の予約中（文字認識の完了待ち）は無効 -->
-              <button class="sbtn icon neutral" title={t('setup:pause')} aria-label={t('setup:pause')} disabled={paused} onclick={pause}>
+              <button class="sbtn icon neutral bare" title={t('setup:pause')} aria-label={t('setup:pause')} disabled={paused} onclick={pause}>
                 <Pause class="h-3.5 w-3.5" />
               </button>
             {:else if paused || failed}
-              <button class="sbtn icon neutral" title={t('setup:resume')} aria-label={t('setup:resume')} onclick={resume}>
+              <button class="sbtn icon neutral bare" title={t('setup:resume')} aria-label={t('setup:resume')} onclick={resume}>
                 <Play class="h-3.5 w-3.5" />
               </button>
             {:else}
@@ -464,9 +464,11 @@
           {/each}
         </ul>
         {#if errors.apply}<p class="err">{errors.apply}</p>{/if}
-        <!-- 任意機能：取得の完了後も利用可。一覧の末尾へ控えめに配置（行の状態列と分離） -->
-        <div class="tools"><button class="sbtn" onclick={() => (gameOpen = true)}>{t('setup:mini_game')}</button></div>
       </section>
+      <!-- 任意機能の誘導：取得と無関係のため枠外の右下へ文言のみで控えめに配置（ホームの通知の誘導と同じ文言リンクの外観） -->
+      <div class="invite">
+        <button class="link" onclick={() => (gameOpen = true)}>{t('setup:mini_game_invite')}<span class="px-tri" aria-hidden="true"></span></button>
+      </div>
       {#if !running && (finished || queue.length === 0)}
         <p class="lead" role="status">{t('setup:all_set_every_feature_is_ready_with')}</p>
       {/if}
@@ -807,12 +809,9 @@
     flex-shrink: 0;
     width: var(--ml-sp-10);
     height: var(--ml-sp-10);
-    border: 2px solid var(--ml-px-dim);
-    background: var(--ml-px-black);
     color: var(--ml-px-mid);
   }
   .float .close:hover {
-    border-color: var(--ml-px-faint);
     color: var(--ml-px-cream);
   }
   .float .close :global(svg) {
@@ -836,6 +835,7 @@
     border-bottom: 2px dotted var(--ml-px-dim);
   }
   .dl li:last-child {
+    padding-bottom: 0;
     border-bottom: 0;
   }
   .dl .name {
@@ -849,6 +849,16 @@
     margin-left: auto;
     color: var(--ml-px-mid);
   }
+  /* 全体の一時停止・再開：枠無しの図標（進捗の行へ溶け込む操作） */
+  .sbtn.bare {
+    height: var(--ml-sp-8);
+    border-color: transparent;
+    background: transparent;
+  }
+  .sbtn.bare:hover {
+    border-color: transparent;
+    color: var(--ml-px-cream);
+  }
   .ctl-slot {
     flex-shrink: 0;
     width: 44px;
@@ -857,14 +867,38 @@
     display: flex;
     align-items: center;
     gap: var(--ml-sp-3);
-    min-height: var(--ml-sp-11);
-    padding-bottom: var(--ml-sp-2);
+    min-height: var(--ml-sp-8);
+    padding-bottom: 0;
     border-bottom: 2px solid var(--ml-px-dim);
   }
   /* 行の操作列（右端）と分離：行の操作との誤認防止のため左寄せ */
-  .tools {
+  /* 一括取得：枠は内容の高さまで、超過時は一覧のみスクロール（誘導文言を常時表示） */
+  .dlp {
     display: flex;
-    margin-top: var(--ml-sp-3);
+    flex-direction: column;
+    flex: 0 1 auto;
+    min-height: 0;
+    padding-bottom: var(--ml-sp-2);
+  }
+  .dlp .dl {
+    min-height: 0;
+    overflow-y: auto;
+  }
+  /* 枠の直下へ寄せる（本文の段落間隔より狭く） */
+  .invite {
+    display: flex;
+    justify-content: flex-end;
+    margin-top: calc(var(--ml-sp-7) * -1);
+    line-height: 1;
+  }
+  .link {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--ml-sp-2);
+    color: var(--ml-px-amber);
+  }
+  .link:hover {
+    color: var(--ml-px-cream);
   }
   .dl .st {
     min-width: 4em;
