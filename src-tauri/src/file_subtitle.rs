@@ -875,8 +875,9 @@ impl Inner {
         } else {
             Vec::new()
         };
-        self.archive.retain(|a| waiting.contains(&a.file));
         self.paused.retain(|file, _| waiting.contains(file));
+        let paused = &self.paused;
+        self.archive.retain(|a| paused.contains_key(&a.file));
         self.sources.clear();
         self.status.finished.clear();
         if running {
