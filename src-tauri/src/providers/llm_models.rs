@@ -63,6 +63,8 @@ pub const CONSENT_PLAMO: &str = "plamo-community";
 /// natural output on game / UI / signage text, and it cannot be talked
 /// out of translating by the text it is given.
 pub const DEFAULT_TRANSLATE_MODEL_ID: &str = "plamo-3-translate-2b";
+/// Translation model recommended for business use (Apache-2.0).
+pub const BUSINESS_TRANSLATE_MODEL_ID: &str = "hy-mt3-1.8b";
 /// General model for explain / summarize (PLaMo only translates).
 pub const DEFAULT_ASSIST_MODEL_ID: &str = "gemma-4-e4b";
 

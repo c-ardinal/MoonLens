@@ -121,6 +121,9 @@ pub struct Pick {
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct Recommendation {
     pub translate: Pick,
+    /// Translation for business use: a model whose licence allows
+    /// commercial use without extra terms.
+    pub translate_business: Pick,
     pub assistant: Pick,
     pub ocr: Pick,
     pub asr: Pick,
@@ -179,6 +182,10 @@ pub fn recommend(p: &SystemProfile) -> Recommendation {
 
     Recommendation {
         translate,
+        translate_business: Pick {
+            model: llm_models::BUSINESS_TRANSLATE_MODEL_ID,
+            reason: Text::new("setup:commercial_use_allowed"),
+        },
         assistant,
         ocr: Pick {
             model: OCR_MODEL_ID,
@@ -270,6 +277,8 @@ mod tests {
         for p in [pc(2, 1, vec![]), pc(64, 32, vec![gpu(24, false)])] {
             let r = recommend(&p);
             assert!(llm_models::find(r.translate.model).is_some());
+            let b = llm_models::find(r.translate_business.model).unwrap();
+            assert!(b.consent.is_none());
             let a = llm_models::find(r.assistant.model).unwrap();
             assert_eq!(a.style, llm_models::PromptStyle::ChatTemplate);
             assert!(whisper_models::find(r.asr.model).is_some());

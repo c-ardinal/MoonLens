@@ -1,0 +1,2 @@
+- First-run setup now asks for personal or business use during the hardware check, then shows the recommended model for each feature with "Customize" and "Accept and download". Business use recommends Hy-MT3 1.8B for translation (commercial use allowed), so no PLaMo licence step is needed.
+- The custom model screen splits features into tabs inside a fixed frame, so panel borders are no longer cut off at the scroll edge.

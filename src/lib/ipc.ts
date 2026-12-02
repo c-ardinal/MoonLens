@@ -645,6 +645,8 @@ export interface ModelPick {
 /** 機能別の推奨モデル（ocr は PP-OCRv5 固定で 'ppocr'）。 */
 export interface Recommendation {
   translate: ModelPick;
+  /** 業務用途の翻訳（商用利用可のモデル）。 */
+  translate_business: ModelPick;
   assistant: ModelPick;
   ocr: ModelPick;
   asr: ModelPick;

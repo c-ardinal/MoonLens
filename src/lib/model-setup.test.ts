@@ -54,6 +54,7 @@ const asr: AsrModels = {
 
 const rec: Recommendation = {
   translate: { model: 'plamo-3-translate-2b', reason: '' },
+  translate_business: { model: 'hy-mt3-1.8b', reason: '' },
   assistant: { model: 'gemma-4-e2b', reason: '' },
   ocr: { model: 'ppocr', reason: '' },
   asr: { model: 'whisper-small', reason: '' }
@@ -71,6 +72,15 @@ describe('buildFeatures', () => {
       ['asr', 'whisper-small']
     ]);
     expect(f.filter((x) => x.required).map((x) => x.feature)).toEqual(['translate', 'ocr']);
+  });
+
+  it('recommends the business translation model for business use only', () => {
+    const l = llm();
+    l.models.push(llmModel('hy-mt3-1.8b', 'pfml3', 1_350_000_000));
+    const pick = (u?: 'personal' | 'business') => buildFeatures(l, asr, noOcr, rec, u).map((x) => x.selected);
+    expect(pick('business')).toEqual(['hy-mt3-1.8b', 'ppocr', 'gemma-4-e2b', 'whisper-small']);
+    expect(pick('personal')).toEqual(pick());
+    expect(pick()[0]).toBe('plamo-3-translate-2b');
   });
 
   it('offers only general models for explain / summarize', () => {
