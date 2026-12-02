@@ -203,7 +203,6 @@
         const cancelled = String(e).includes('cancelled');
         states = { ...states, [k]: cancelled ? 'cancel' : 'error' };
         if (!cancelled) errors = { ...errors, [k]: errorText(e) };
-        if (cancelled) break;
       }
     }
     current = null;
@@ -235,9 +234,8 @@
     step = 'plan';
   }
 
-  function cancel() {
-    const d = current;
-    if (!d) return;
+  /** 行単位の中止：対象のモデルのみ停止し、残りの取得は継続。 */
+  function cancel(d: DownloadItem) {
     if (d.kind === 'llm') cancelLlmDownload(d.id);
     else if (d.kind === 'asr') cancelAsrDownload(d.id);
   }
@@ -410,6 +408,12 @@
               <span class="muted feats">{#each d.features as x (x)}<span>{t(FEATURE_TITLES[x])}</span>{/each}</span>
               <span class="size">{formatBytes(d.size)}</span>
               <span class="st"><StatusDetail detail={stateMark(d)} /></span>
+              <!-- 中止：設定画面のモデル一覧と同じく取得中の行内へ配置（列幅は常時確保） -->
+              <span class="act">
+                {#if states[k] === 'run' && d.kind !== 'ocr'}
+                  <button class="sbtn" onclick={() => cancel(d)}>{t('common:cancel')}</button>
+                {/if}
+              </span>
               {#if states[k] === 'run'}
                 <span class="pbar" aria-hidden="true"><span style="width: {((fractions[k] ?? 0) * 100).toFixed(1)}%"></span></span>
               {/if}
@@ -418,6 +422,10 @@
           {/each}
         </ul>
         {#if errors.apply}<p class="err">{errors.apply}</p>{/if}
+        {#if running}
+          <!-- 任意機能：待ち時間に付随するため取得一覧の末尾へ控えめに配置（行の操作列と分離） -->
+          <div class="tools"><button class="sbtn" onclick={() => (gameOpen = true)}>{t('setup:mini_game')}</button></div>
+        {/if}
       </section>
       {#if !running && (finished || queue.length === 0)}
         <p class="lead" role="status">{t('setup:all_set_every_feature_is_ready_with')}</p>
@@ -473,9 +481,8 @@
     {:else if step === 'consent'}
       <p class="sum">{t('setup:names_the_download_starts_once_you_agree', { names: pending.map((id) => (LICENSES[id] ? t(LICENSES[id].title) : id)).join(t('common:list_separator')) })}</p>
     {:else if running}
-      <!-- 任意機能：取得の操作（中止）から離して左端へ配置 -->
-      <button class="px-btn optional" onclick={() => (gameOpen = true)}>{t('setup:mini_game')}</button>
-      <button class="px-btn" disabled={current?.kind === 'ocr'} onclick={cancel}>{t('common:cancel')}</button>
+      <!-- 操作欄は手順の移動のみ：取得完了まで次段階（開始）を無効状態で予告 -->
+      <button class="px-btn primary" disabled>{t('setup:start')}</button>
     {:else}
       {#if failed}
         <p class="sum warn">{t('setup:some_downloads_did_not_finish_retry_or')}</p>
@@ -805,6 +812,16 @@
     margin-left: auto;
     color: var(--ml-px-mid);
   }
+  /* 行の操作列（右端）と分離：行の操作との誤認防止のため左寄せ */
+  .tools {
+    display: flex;
+    margin-top: var(--ml-sp-3);
+  }
+  .dl .act {
+    display: flex;
+    justify-content: flex-end;
+    min-width: 5em;
+  }
   .dl .st {
     min-width: 4em;
     text-align: right;
@@ -868,9 +885,6 @@
     border-color: var(--ml-px-amber);
     background: var(--ml-px-amber);
     color: var(--ml-px-black);
-  }
-  .px-btn.optional {
-    margin-right: auto;
   }
   .px-btn:disabled {
     opacity: 0.4;
