@@ -276,6 +276,8 @@
     exportWaiting = true;
     try {
       if (!(await batch.drain()) || sheets !== list) return false;
+      // 出力待機中の当該ファイルの中止（ファイル単位・全ファイル）：出力を取消
+      if (path != null && heldPaths.has(path)) return false;
     } finally {
       exportWaiting = false;
     }
@@ -487,7 +489,9 @@
   async function resumeMedia(file: number | null) {
     try {
       status = await resumeFileSubtitle(file);
+      // 再開したファイル、または処理対象へ追従中の表示（全ファイルの再開による処理対象の変化）を更新
       if (file != null) await showMedia(file);
+      else if (mediaFile == null && view === 'media') await showMedia(null);
     } catch (e) {
       error = parseError(e);
     }
