@@ -113,13 +113,13 @@
   );
 
   const keyOf = (d: DownloadItem) => `${d.kind}:${d.id}`;
-  /** 全体の取得割合（容量で加重）：浮動パネル下端の進捗表示用。 */
+  /** 全体の取得割合（容量で加重）：一覧の先頭行とミニゲームの下段の進捗表示用。 */
   const overall = $derived.by(() => {
     const sum = queue.reduce((a, d) => a + d.size, 0);
     if (!sum) return 0;
     const got = queue.reduce((a, d) => {
       const st = states[keyOf(d)];
-      return a + d.size * (st === 'done' ? 1 : st === 'run' ? (fractions[keyOf(d)] ?? 0) : 0);
+      return a + d.size * (st === 'done' ? 1 : st === 'run' || st === 'pause' ? (fractions[keyOf(d)] ?? 0) : 0);
     }, 0);
     return got / sum;
   });
@@ -201,6 +201,8 @@
         await fetchOne(d);
         states = { ...states, [k]: 'done' };
         done.add(k);
+        // 文字認識の取得中の一時停止：完了直後に停止（途中停止の仕組みが無いため予約）
+        if (paused) break;
       } catch (e) {
         const cancelled = String(e).includes('cancelled');
         if (cancelled && paused) {
@@ -244,18 +246,19 @@
     step = 'plan';
   }
 
-  /** 一括取得の一時停止：取得中のモデルを中断（途中までの分は保持）。 */
+  /** 一括取得の一時停止：取得中のモデルを中断（途中までの分は保持）。文字認識は完了直後に停止。 */
   function pause() {
     const d = current;
-    if (!d || d.kind === 'ocr') return;
+    if (!d) return;
     paused = true;
     if (d.kind === 'llm') cancelLlmDownload(d.id);
     else if (d.kind === 'asr') cancelAsrDownload(d.id);
   }
 
-  /** 一時停止からの再開：中断したモデルの続きから取得。 */
+  /** 一時停止・失敗からの再開：未完了のモデルの続きから取得（再試行を兼用）。 */
   function resume() {
     paused = false;
+    errors = {};
     run();
   }
 
@@ -263,6 +266,8 @@
   async function backToSelect() {
     // 取得段階から先に離脱（キューの消去で「完了」表示・開始ボタンが一時的に出現するのを防止）。
     step = 'plan';
+    paused = false;
+    gameOpen = false;
     reloading = true;
     queue = [];
     states = {};
@@ -428,14 +433,18 @@
           <div class="summary">
             <span class="total" class:done={finished} aria-hidden="true"><span style="width: {(overall * 100).toFixed(1)}%"></span></span>
             <span class="pct">{Math.floor(overall * 100)}%</span>
-            {#if running && !paused}
-              <button class="sbtn icon neutral" title={t('setup:pause')} aria-label={t('setup:pause')} disabled={current?.kind === 'ocr'} onclick={pause}>
+            {#if running}
+              <!-- 停止の予約中（文字認識の完了待ち）は無効 -->
+              <button class="sbtn icon neutral" title={t('setup:pause')} aria-label={t('setup:pause')} disabled={paused} onclick={pause}>
                 <Pause class="h-3.5 w-3.5" />
               </button>
-            {:else if paused && !running}
+            {:else if paused || failed}
               <button class="sbtn icon neutral" title={t('setup:resume')} aria-label={t('setup:resume')} onclick={resume}>
                 <Play class="h-3.5 w-3.5" />
               </button>
+            {:else}
+              <!-- 完了時：操作列の幅を保持（割合の位置を固定） -->
+              <span class="ctl-slot" aria-hidden="true"></span>
             {/if}
           </div>
         {/if}
@@ -455,10 +464,8 @@
           {/each}
         </ul>
         {#if errors.apply}<p class="err">{errors.apply}</p>{/if}
-        {#if running || paused}
-          <!-- 任意機能：待ち時間に付随するため取得一覧の末尾へ控えめに配置（行の操作列と分離） -->
-          <div class="tools"><button class="sbtn" onclick={() => (gameOpen = true)}>{t('setup:mini_game')}</button></div>
-        {/if}
+        <!-- 任意機能：取得の完了後も利用可。一覧の末尾へ控えめに配置（行の状態列と分離） -->
+        <div class="tools"><button class="sbtn" onclick={() => (gameOpen = true)}>{t('setup:mini_game')}</button></div>
       </section>
       {#if !running && (finished || queue.length === 0)}
         <p class="lead" role="status">{t('setup:all_set_every_feature_is_ready_with')}</p>
@@ -466,7 +473,7 @@
     {/if}
   </main>
 
-  {#if step === 'download' && queue.length > 0}
+  {#if step === 'download'}
     <!-- 待ち時間用のパズル：取得一覧の上へ浮動表示（取得は並行で継続、閉じても進行状況を保持） -->
     <div class="float-back" role="presentation" hidden={!gameOpen}>
       <div
@@ -485,12 +492,14 @@
             </button>
           {/snippet}
         </MirrorPuzzle>
-        <!-- 下端：全体の取得進捗（棒と割合の数値） -->
-        <div class="float-foot">
-          <Download class="dl-ico" aria-hidden="true" />
-          <span class="total" class:done={finished} aria-hidden="true"><span style="width: {(overall * 100).toFixed(1)}%"></span></span>
-          <span class="pct">{Math.floor(overall * 100)}%</span>
-        </div>
+        {#if queue.length > 0}
+          <!-- 下端：全体の取得進捗（棒と割合の数値） -->
+          <div class="float-foot">
+            <Download class="dl-ico" aria-hidden="true" />
+            <span class="total" class:done={finished} aria-hidden="true"><span style="width: {(overall * 100).toFixed(1)}%"></span></span>
+            <span class="pct">{Math.floor(overall * 100)}%</span>
+          </div>
+        {/if}
       </div>
     </div>
   {/if}
@@ -513,18 +522,13 @@
       </button>
     {:else if step === 'consent'}
       <p class="sum">{t('setup:names_the_download_starts_once_you_agree', { names: pending.map((id) => (LICENSES[id] ? t(LICENSES[id].title) : id)).join(t('common:list_separator')) })}</p>
-    {:else if running || paused}
-      <!-- 操作欄は手順の移動のみ：取得完了まで次段階（開始）を無効状態で予告 -->
-      <button class="px-btn primary" disabled>{t('setup:start')}</button>
     {:else}
-      {#if failed}
-        <p class="sum warn">{t('setup:some_downloads_did_not_finish_retry_or')}</p>
+      <!-- 操作欄は手順の移動のみ。前画面：一時停止中・失敗後のみ（取得中の移動は不可）。
+           開始：完了時、または必須機能のモデルの取得済みで有効 -->
+      {#if !running && (paused || failed)}
         <button class="px-btn" onclick={backToSelect}>{t('setup:back')}</button>
-        {#if requiredReady}<button class="px-btn" onclick={finish}>{t('setup:start')}</button>{/if}
-        <button class="px-btn primary" onclick={run}>{t('common:retry')}</button>
-      {:else}
-        <button class="px-btn primary" onclick={finish}>{t('setup:start')}</button>
       {/if}
+      <button class="px-btn primary" disabled={running || !(finished || queue.length === 0 || requiredReady)} onclick={finish}>{t('setup:start')}</button>
     {/if}
   </footer>
 </div>
@@ -844,6 +848,10 @@
   .dl .size {
     margin-left: auto;
     color: var(--ml-px-mid);
+  }
+  .ctl-slot {
+    flex-shrink: 0;
+    width: 44px;
   }
   .summary {
     display: flex;
