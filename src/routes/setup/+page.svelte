@@ -881,7 +881,8 @@
   /* 行の操作列（右端）と分離：行の操作との誤認防止のため左寄せ */
   /* 一括取得：枠は内容の高さまで、超過時は一覧のみスクロール（誘導文言を常時表示） */
   .dlp {
-    --dl-st-w: 6em;
+    /* 状態列：最大幅の表示（図標＋「100%」）に一致（図標 h-3.5、間隔 sp-1、数字 4 文字） */
+    --dl-st-w: calc(0.875rem + var(--ml-sp-1) + 4ch);
     display: flex;
     flex-direction: column;
     flex: 0 1 auto;
@@ -907,6 +908,11 @@
   }
   .link:hover {
     color: var(--ml-px-cream);
+  }
+  /* 状態列の内部：図標は左端、割合は右端で全行の位置を統一 */
+  .dl .st :global(.part) {
+    width: 100%;
+    justify-content: space-between;
   }
   .dl .st {
     display: flex;
