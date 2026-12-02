@@ -1,7 +1,9 @@
 <script lang="ts">
   import { t } from '$lib/i18n';
   import { onMount } from 'svelte';
-  import { Hourglass, Maximize, Minimize, Pause, Play, TriangleAlert, Volume2, VolumeX } from 'lucide-svelte';
+  import StatusDetail from '$lib/components/StatusDetail.svelte';
+  import { statusMark } from '$lib/status';
+  import { Maximize, Minimize, Pause, Play, TriangleAlert, Volume2, VolumeX } from 'lucide-svelte';
   import type { FileSubtitleCue, FileSubtitleJob } from '$lib/file-subtitle';
   import { cueIndexAt, cueLines, isAhead, mayResume, mustWait, type CueContent } from '$lib/media-player';
   import { timeLabel } from '$lib/subtitle-record';
@@ -188,7 +190,7 @@
     ></video>
     {#if waiting || ahead}
       <p class="badge text-sm" role="status">
-        <Hourglass class="h-3.5 w-3.5" />{waiting ? t('file-subtitle:waiting_for_subtitles') : t('file-subtitle:subtitles_not_ready')}
+        <StatusDetail detail={statusMark(waiting ? 'queued' : 'running', t(waiting ? 'file-subtitle:waiting_for_subtitles' : 'file-subtitle:subtitles_not_ready'))} />
       </p>
     {/if}
   </div>

@@ -43,6 +43,9 @@
   import { fileEntries, mediaEntryId, sheetEntryId, sheetState, type FileChoice, type FileEntry, type SheetFile } from '$lib/file-list';
   import { entryDetail } from '$lib/file-status';
   import StatusDetail from '$lib/components/StatusDetail.svelte';
+  import { statusMark } from '$lib/status';
+  import { MEDIA_MARKS } from '$lib/file-list';
+  import { markDetail } from '$lib/file-status';
   import { MAX_IMAGE_BYTES, baseName, firstImageFile } from '$lib/image-translate';
   import { fileKind, initialView, type FileView } from '$lib/file-open';
   import { errorText, parseError, type UiError } from '$lib/errors';
@@ -1173,7 +1176,7 @@
     {/if}
   {/if}
   {#if exportWaiting}
-    <span class="text-sm text-ink-muted" role="status">{t('file:waiting_to_export')}</span>
+    <span class="text-sm text-ink-muted" role="status"><StatusDetail detail={statusMark('running', t('file:waiting_to_export'))} /></span>
   {/if}
   <!-- 翻訳済み PDF の出力：進行・中止（字幕合成と同形式） -->
   {#if pdfProgress}
@@ -1197,9 +1200,10 @@
     />
   {/if}
   {#if job}
-    <!-- 字幕生成のジョブへの復帰（画像の表示中も本体側で継続） -->
-    <button class="sbtn" data-action="show-subtitle-job" onclick={() => showMedia(null)}>
-      <Captions class="h-3.5 w-3.5" />{t('file:subtitle_job_state', { state: t(PHASE_LABELS[job.phase]) })}
+    {@const jobLabel = t('file:subtitle_job_state', { state: t(PHASE_LABELS[job.phase]) })}
+    <!-- 字幕生成のジョブへの復帰（画像の表示中も本体側で継続）：字幕の図標＋状態の図標（説明はホバー表示・読上げ） -->
+    <button class="sbtn" data-action="show-subtitle-job" title={jobLabel} aria-label={jobLabel} onclick={() => showMedia(null)}>
+      <Captions class="h-3.5 w-3.5" /><StatusDetail detail={markDetail(MEDIA_MARKS[job.phase])} />
     </button>
   {/if}
 {/snippet}

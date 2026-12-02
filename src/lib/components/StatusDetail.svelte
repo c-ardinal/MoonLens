@@ -61,6 +61,10 @@
   .wait :global(.icon) {
     animation: st-wait 1600ms steps(4, start) infinite;
   }
+  /* 配信中：図標の脈動（放送中の表示） */
+  .live :global(.icon) {
+    animation: st-live 1600ms steps(4, start) infinite;
+  }
   /* 一時停止：件数の点滅（再生機器の一時停止表示） */
   .blink {
     animation: st-blink 1200ms steps(1, end) infinite;
@@ -88,6 +92,12 @@
     }
     100% {
       transform: rotate(180deg);
+    }
+  }
+  @keyframes st-live {
+    50% {
+      transform: scale(0.75);
+      opacity: 0.6;
     }
   }
   @keyframes st-blink {

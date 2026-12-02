@@ -24,8 +24,8 @@ export interface MenuDetail {
   /** 説明（ホバー表示・読上げ）。 */
   title: string;
   tone?: 'danger';
-  /** 継続中の状態の動き（処理中：回転、待機中：砂時計の反転、一時停止：点滅）。 */
-  motion?: 'spin' | 'wait' | 'blink';
+  /** 継続中の状態の動き（処理中：回転、待機中：砂時計の反転、一時停止：点滅、配信中：脈動）。 */
+  motion?: 'spin' | 'wait' | 'blink' | 'live';
 }
 
 export interface ContextItem {

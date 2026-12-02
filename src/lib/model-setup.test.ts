@@ -184,20 +184,20 @@ describe('hardwareLines', () => {
 
   it('names the GPU inference runs on', () => {
     const l = hardwareLines(report({}));
-    expect(l.find((x) => x.label === 'GPU')?.value).toBe('RTX 4070（12.0 GB・Vulkan）');
-    expect(l.find((x) => x.label === '推論処理')?.value).toBe('GPU：RTX 4070');
-    expect(l.find((x) => x.label === 'メモリ')?.value).toBe('32.0 GB');
+    expect(l.find((x) => x.label === 'GPU')?.items).toEqual([['RTX 4070', '12.0 GB', 'Vulkan']]);
+    expect(l.find((x) => x.label === '推論処理')?.items).toEqual([['GPU：RTX 4070']]);
+    expect(l.find((x) => x.label === 'メモリ')?.items).toEqual([['32.0 GB']]);
   });
 
   it('says when the GPU is switched off', () => {
     const l = hardwareLines(report({ use_gpu: false }, false));
-    expect(l.find((x) => x.label === '推論処理')?.value).toBe('CPU（GPU 使用：無効）');
+    expect(l.find((x) => x.label === '推論処理')?.items).toEqual([['CPU（GPU 使用：無効）']]);
   });
 
   it('reports a CPU-only PC', () => {
     const l = hardwareLines(report({ gpus: [], disk_free: null }, false));
-    expect(l.find((x) => x.label === 'GPU')?.value).toBe('非検出');
-    expect(l.find((x) => x.label === '推論処理')?.value).toBe('CPU');
+    expect(l.find((x) => x.label === 'GPU')?.items).toEqual([['非検出']]);
+    expect(l.find((x) => x.label === '推論処理')?.items).toEqual([['CPU']]);
     expect(l.some((x) => x.label === '残容量')).toBe(false);
   });
 });

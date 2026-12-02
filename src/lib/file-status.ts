@@ -1,23 +1,23 @@
 /**
  * ファイル翻訳の状態の表示（図標・数値）：ファイル一覧の行・対象欄で共用。
  */
-import { Captions, Check, FileText, Hourglass, LoaderCircle, TriangleAlert } from 'lucide-svelte';
+import { Captions, FileText } from 'lucide-svelte';
 import { t } from './i18n';
 import type { MenuDetail } from './context-menu';
 import type { EntryCount, EntryMark, EntryState } from './file-list';
+import { statusMark } from './status';
 
-const MARKS: Record<EntryMark, Omit<MenuDetail, 'title'> & { key: string }> = {
-  done: { icon: Check, key: 'file-subtitle:phase_done' },
-  running: { icon: LoaderCircle, motion: 'spin', key: 'file-subtitle:phase_running' },
-  queued: { icon: Hourglass, motion: 'wait', key: 'file-subtitle:queued' },
-  failed: { icon: TriangleAlert, tone: 'danger', key: 'file-subtitle:phase_failed' }
+const MARK_TITLES: Record<EntryMark, string> = {
+  done: 'file-subtitle:phase_done',
+  running: 'file-subtitle:phase_running',
+  queued: 'file-subtitle:queued',
+  failed: 'file-subtitle:phase_failed'
 };
 
 /** 状態の図標（失敗：内容を説明へ）。 */
 export function markDetail(mark: EntryMark | null, note?: string): MenuDetail | null {
   if (!mark) return null;
-  const { key, ...rest } = MARKS[mark];
-  return { ...rest, title: mark === 'failed' && note ? note : t(key) };
+  return statusMark(mark, mark === 'failed' && note ? note : t(MARK_TITLES[mark]));
 }
 
 /** 件数（翻訳済みのページ数・字幕の件数、一時停止：点滅）。 */

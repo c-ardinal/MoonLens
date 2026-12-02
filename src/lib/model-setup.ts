@@ -220,7 +220,8 @@ export function formatBytes(n: number): string {
 
 export interface HardwareLine {
   label: string;
-  value: string;
+  /** 表示値：1 項目 1 行、各項目は区切り文字なしで並べる部分の列。 */
+  items: string[][];
 }
 
 /** PC 構成の表示行（初回セットアップの診断欄）。 */
@@ -230,27 +231,24 @@ export function hardwareLines(r: SystemReport): HardwareLine[] {
     ? t('models:name_n_threads', { name: p.cpu_name, n: p.cpu_cores })
     : t('models:n_threads', { n: p.cpu_cores });
   const gpus = p.gpus.length
-    ? p.gpus
-        .map((g) =>
-          t(g.integrated ? 'models:name_memory_backend_integrated' : 'models:name_memory_backend', {
-            name: g.name,
-            memory: formatBytes(g.memory_total),
-            backend: g.backend
-          })
-        )
-        .join(t('common:list_separator'))
-    : t('models:none_found');
+    ? p.gpus.map((g) => [
+        g.name,
+        formatBytes(g.memory_total),
+        g.backend,
+        ...(g.integrated ? [t('models:integrated')] : [])
+      ])
+    : [[t('models:none_found')]];
   let device: string;
   if (r.accelerator) device = t('models:gpu_name', { name: r.accelerator.name });
   else if (!p.use_gpu && p.gpus.length) device = t('models:cpu_gpu_use_off');
   else device = 'CPU';
   const lines: HardwareLine[] = [
-    { label: 'CPU', value: cpu },
-    { label: t('models:memory'), value: formatBytes(p.ram_total) },
-    { label: 'GPU', value: gpus },
-    { label: t('models:inference'), value: device }
+    { label: 'CPU', items: [[cpu]] },
+    { label: t('models:memory'), items: [[formatBytes(p.ram_total)]] },
+    { label: 'GPU', items: gpus },
+    { label: t('models:inference'), items: [[device]] }
   ];
-  if (p.disk_free != null) lines.push({ label: t('models:free_space'), value: formatBytes(p.disk_free) });
+  if (p.disk_free != null) lines.push({ label: t('models:free_space'), items: [[formatBytes(p.disk_free)]] });
   return lines;
 }
 

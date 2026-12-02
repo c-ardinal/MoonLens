@@ -16,6 +16,8 @@
 </script>
 
 <script lang="ts">
+  import StatusDetail from '$lib/components/StatusDetail.svelte';
+  import { statusMark } from '$lib/status';
   import { t } from '$lib/i18n';
   import { Trash2 } from 'lucide-svelte';
   import { formatBytes, replacementCandidates } from '$lib/model-setup';
@@ -236,7 +238,7 @@
                 <span class="sradio" aria-hidden="true"></span>
                 <span>{alt.label}</span>
                 {#if alt.id === recommended}<span class="stag rec">{t('common:recommended')}</span>{/if}
-                <span class="row-value">{alt.installed ? t('common:downloaded') : t('model-choice:download_size', { size: formatBytes(alt.size) })}</span>
+                <span class="row-value">{#if alt.installed}<StatusDetail detail={statusMark('done', t('common:downloaded'))} />{:else}{t('model-choice:download_size', { size: formatBytes(alt.size) })}{/if}</span>
               </button>
             {/each}
           </div>
