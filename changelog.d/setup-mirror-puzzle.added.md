@@ -1,0 +1,1 @@
+- First-run setup shows a mirror puzzle beside the model downloads: flip mirrors to guide the moonlight into the lens. Puzzles get harder each night, and solving in the fewest moves raises a score multiplier.

@@ -6,6 +6,8 @@
   import { goto } from '$app/navigation';
   import PixelTitle from '$lib/components/PixelTitle.svelte';
   import LicenseConsent from '$lib/components/LicenseConsent.svelte';
+  import MirrorPuzzle from '$lib/components/MirrorPuzzle.svelte';
+  import { Gamepad2, X } from 'lucide-svelte';
   import { LICENSES } from '$lib/licenses';
   import { slant } from '$lib/pixel/slant';
   import { replay, wheelStep, type Effect } from '$lib/pixel/transition';
@@ -87,6 +89,8 @@
   /** 取得失敗後の選定復帰で再読込中（確定操作を無効化）。 */
   let reloading = $state(false);
   let current = $state<DownloadItem | null>(null);
+  /** 待ち時間用パズルの浮動パネル（取得開始時に表示、閉じても再表示可）。 */
+  let gameOpen = $state(false);
   const unlisteners: (() => void)[] = [];
 
   const report = $derived(systemProfile.report);
@@ -107,6 +111,16 @@
   );
 
   const keyOf = (d: DownloadItem) => `${d.kind}:${d.id}`;
+  /** 全体の取得割合（容量で加重）：浮動パネル下端の進捗表示用。 */
+  const overall = $derived.by(() => {
+    const sum = queue.reduce((a, d) => a + d.size, 0);
+    if (!sum) return 0;
+    const got = queue.reduce((a, d) => {
+      const st = states[keyOf(d)];
+      return a + d.size * (st === 'done' ? 1 : st === 'run' ? (fractions[keyOf(d)] ?? 0) : 0);
+    }, 0);
+    return got / sum;
+  });
   const choiceOf = (f: FeaturePlan) => f.choices.find((c) => c.id === f.selected);
   const stepMotion = (a: Step, b: Step): Effect => (ORDER.indexOf(b) >= ORDER.indexOf(a) ? 'slide-left' : 'slide-right');
   const tabMotion = (a: Feature, b: Feature): Effect =>
@@ -172,6 +186,7 @@
       queue = planned;
       states = Object.fromEntries(queue.map((d) => [keyOf(d), 'wait' as ItemState]));
       step = 'download';
+      gameOpen = queue.length > 0;
     }
     running = true;
     // eslint-disable-next-line svelte/prefer-svelte-reactivity -- 再描画の対象外（内部管理用）
@@ -411,6 +426,27 @@
     {/if}
   </main>
 
+  {#if step === 'download' && queue.length > 0}
+    <!-- 待ち時間用のパズル：取得一覧の上へ浮動表示（取得は並行で継続、閉じても進行状況を保持） -->
+    <div class="float-back" role="presentation" hidden={!gameOpen}>
+      <div
+        class="px-win panel float"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="mp-title"
+        tabindex="-1"
+        onkeydown={(e) => e.key === 'Escape' && (gameOpen = false)}
+      >
+        <span class="px-win-title px-chip" data-tone="amber" id="mp-title" use:slant>{t('setup:mirror_puzzle')}</span>
+        <button class="close" title={t('common:close')} aria-label={t('common:close')} onclick={() => (gameOpen = false)}>
+          <X size={16} />
+        </button>
+        <MirrorPuzzle />
+        <span class="pbar total" class:done={finished} aria-hidden="true"><span style="width: {(overall * 100).toFixed(1)}%"></span></span>
+      </div>
+    </div>
+  {/if}
+
   <footer class="actions">
     {#if step === 'check'}
       <button class="px-btn primary" disabled={!report || !usage || report.profile.cpu_supported === false} onclick={toPlan}>{t('setup:next')}</button>
@@ -431,6 +467,9 @@
       <p class="sum">{t('setup:names_the_download_starts_once_you_agree', { names: pending.map((id) => (LICENSES[id] ? t(LICENSES[id].title) : id)).join(t('common:list_separator')) })}</p>
     {:else if running}
       <p class="sum">{t('setup:downloading_label', { label: current?.label ?? '' })}</p>
+      <button class="px-btn ico" title={t('setup:mirror_puzzle')} aria-label={t('setup:mirror_puzzle')} onclick={() => (gameOpen = true)}>
+        <Gamepad2 size={16} />
+      </button>
       <button class="px-btn" disabled={current?.kind === 'ocr'} onclick={cancel}>{t('common:cancel')}</button>
     {:else}
       {#if failed}
@@ -653,6 +692,65 @@
   }
   .off {
     opacity: 0.4;
+  }
+  /* 待ち時間用パズル：取得一覧の上へ浮動表示 */
+  .float-back {
+    position: fixed;
+    inset: 0;
+    z-index: 40;
+    display: grid;
+    place-items: center;
+    padding: var(--ml-sp-8);
+    background: color-mix(in srgb, var(--ml-px-black) 70%, transparent);
+  }
+  .float-back[hidden] {
+    display: none;
+  }
+  .float {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    width: min(960px, 100%);
+    height: min(600px, 100%);
+    box-shadow: 4px 4px 0 var(--ml-px-dim);
+  }
+  .float > :global(.mp) {
+    flex: 1;
+    min-height: 0;
+  }
+  /* 閉じる：見出し札と対称に上辺へ配置 */
+  .float .close {
+    position: absolute;
+    top: calc(-1 * var(--ml-sp-5));
+    right: var(--ml-sp-4);
+    display: grid;
+    place-items: center;
+    width: var(--ml-sp-10);
+    height: var(--ml-sp-10);
+    border: 2px solid var(--ml-px-dim);
+    background: var(--ml-px-black);
+    color: var(--ml-px-mid);
+  }
+  .float .close:hover {
+    border-color: var(--ml-px-amber);
+    color: var(--ml-px-cream);
+  }
+  .float .close :global(svg),
+  .px-btn.ico :global(svg) {
+    width: var(--ml-sp-6);
+    height: var(--ml-sp-6);
+  }
+  .px-btn.ico {
+    display: grid;
+    place-items: center;
+    width: var(--ml-sp-12);
+    padding: 0;
+  }
+  .pbar.total {
+    inset: auto 0 0 0;
+  }
+  .pbar.total.done > span {
+    background: var(--ml-px-amber);
   }
   .dl {
     display: flex;
