@@ -365,6 +365,7 @@ fn record_image_file(state: &AppState, path: &str, turn: i64, result: &CaptureFl
             0,
             turn,
             result,
+            state.read_stamps.of(path).as_deref(),
         );
     }
 }
@@ -475,6 +476,7 @@ pub async fn translate_document_page(
             &doc,
             &target,
             &result,
+            state.read_stamps.of(&doc.path).as_deref(),
         );
     }
     Ok(result)
@@ -482,7 +484,10 @@ pub async fn translate_document_page(
 
 /// ファイル翻訳の PDF ファイルの内容（画面側で解析・描画）。
 #[tauri::command]
-pub async fn read_pdf_file(path: String) -> Result<tauri::ipc::Response, String> {
+pub async fn read_pdf_file(
+    path: String,
+    state: State<'_, AppState>,
+) -> Result<tauri::ipc::Response, String> {
     let p = std::path::PathBuf::from(&path);
     if !is_pdf_path(&p) {
         return Err(user_error::coded("error", tr!("file:not_a_pdf_file")));
@@ -496,6 +501,7 @@ pub async fn read_pdf_file(path: String) -> Result<tauri::ipc::Response, String>
             tr!("file:pdf_too_large_limit_200_mb"),
         ));
     }
+    state.read_stamps.remember(&path);
     let bytes = tokio::fs::read(&p)
         .await
         .map_err(|e| user_error::coded("error", tr!("ipc:could_not_read_the_file_e", e = e)))?;
@@ -512,7 +518,10 @@ fn is_pdf_path(p: &std::path::Path) -> bool {
 /// (the webview gets only its path). Limited to image extensions and
 /// [`capture::MAX_IMAGE_FILE_BYTES`].
 #[tauri::command]
-pub async fn read_image_file(path: String) -> Result<tauri::ipc::Response, String> {
+pub async fn read_image_file(
+    path: String,
+    state: State<'_, AppState>,
+) -> Result<tauri::ipc::Response, String> {
     let p = std::path::PathBuf::from(&path);
     if !is_image_path(&p) {
         return Err(user_error::coded(
@@ -526,6 +535,7 @@ pub async fn read_image_file(path: String) -> Result<tauri::ipc::Response, Strin
     if len as usize > capture::MAX_IMAGE_FILE_BYTES {
         return Err(user_error::coded("error", image_too_large()));
     }
+    state.read_stamps.remember(&path);
     let bytes = tokio::fs::read(&p)
         .await
         .map_err(|e| user_error::coded("error", tr!("ipc:could_not_read_the_file_e", e = e)))?;

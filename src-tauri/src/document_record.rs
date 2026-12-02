@@ -49,6 +49,7 @@ impl DocumentRecords {
         doc: &DocumentRef,
         target: &str,
         result: &CaptureFlowResult,
+        read: Option<&str>,
     ) {
         if !settings.keep_history {
             return;
@@ -108,6 +109,7 @@ impl DocumentRecords {
             i64::from(doc.page),
             doc.turn,
             result,
+            read,
         );
     }
 }

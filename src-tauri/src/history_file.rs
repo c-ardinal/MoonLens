@@ -5,8 +5,11 @@
 //! （`file_subtitle`）の行はパスのみ（字幕は記録の時刻付き行）。再表示は再翻訳なし。
 //! ファイルの移動・削除・変更後、パスの無い旧行は対象外（履歴の文字のみ）。
 
+use std::collections::HashMap;
 use std::path::Path;
 use std::time::UNIX_EPOCH;
+
+use parking_lot::Mutex;
 
 use crate::pipeline::{history_kind, CaptureFlowResult};
 use crate::storage::{HistoryPage, Storage, SubtitleRecord};
@@ -23,7 +26,30 @@ pub fn stamp(path: &Path) -> Option<String> {
     Some(format!("{}:{modified}", meta.len()))
 }
 
-/// ページの翻訳結果を行 `id` へ保存（同一ページは置換）。失敗は記録のみ。
+/// ファイル翻訳で読み込んだファイルの読込時の同一性の目安（パス単位、最新の読込）。
+/// 翻訳の対象は読込時の内容のため、保存時は読込時の目安を使用。
+#[derive(Default)]
+pub struct ReadStamps {
+    stamps: Mutex<HashMap<String, String>>,
+}
+
+impl ReadStamps {
+    /// 読込の直前の目安を記録（読込中の変更は次回の読込まで検出不可）。
+    pub fn remember(&self, path: &str) {
+        if let Some(s) = stamp(Path::new(path)) {
+            self.stamps.lock().insert(path.to_string(), s);
+        }
+    }
+
+    /// パスの読込時の目安。
+    pub fn of(&self, path: &str) -> Option<String> {
+        self.stamps.lock().get(path).cloned()
+    }
+}
+
+/// ページの翻訳結果を行 `id` へ保存（同一ページは置換）。`read`：読込時の目安
+/// （読込後にファイルが変更済みの場合は保存なし：変更後の内容と結果の不一致を回避）。
+/// 失敗は記録のみ。
 pub fn keep_page(
     storage: &Storage,
     id: i64,
@@ -31,10 +57,14 @@ pub fn keep_page(
     page: i64,
     turn: i64,
     result: &CaptureFlowResult,
+    read: Option<&str>,
 ) {
     let Some(stamp) = stamp(path) else {
         return;
     };
+    if read.is_some_and(|r| r != stamp) {
+        return;
+    }
     let result = match serde_json::to_string(result) {
         Ok(json) => json,
         Err(e) => {
@@ -237,7 +267,11 @@ mod tests {
         let id = image_row(&s, &path);
         // No page kept yet: nothing to show without translating.
         assert!(reopen(&s, id).is_err());
-        keep_page(&s, id, &path, 0, 1, &result());
+        // Changed after it was read: the result is of the old content.
+        keep_page(&s, id, &path, 0, 1, &result(), Some("0:0"));
+        assert!(reopen(&s, id).is_err());
+        let read = stamp(&path).unwrap();
+        keep_page(&s, id, &path, 0, 1, &result(), Some(&read));
         match reopen(&s, id).unwrap() {
             Reopen::Sheet { path: p, pages } => {
                 assert_eq!(p, path.to_string_lossy());
