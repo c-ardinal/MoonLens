@@ -47,6 +47,7 @@
           title={t('file:switch_file')}
           label={name}
           items={files.items}
+          header={files.header}
           current={files.current}
           align="left"
           fill

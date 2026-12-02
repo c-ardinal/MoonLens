@@ -1,0 +1,1 @@
+- File translation: each file in the file list now has its own stop/resume and remove icon buttons, and stopping or resuming every file is a single icon button that shows only the action that applies. The stop and resume buttons on the file bar are icon buttons too.
