@@ -667,10 +667,6 @@
     align-items: start;
     gap: var(--ml-sp-6);
   }
-  .lead {
-    margin: 0;
-    color: var(--ml-px-cream);
-  }
   .muted {
     margin: 0;
     color: var(--ml-px-mid);
