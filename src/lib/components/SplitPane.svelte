@@ -136,7 +136,7 @@
     touch-action: none;
     outline: none;
   }
-  /* 境界線：通常は非表示、ポインター・フォーカス・ドラッグ中に強調 */
+  /* 境界線：通常は非表示、キー操作のフォーカス時のみ強調 */
   .handle::after {
     content: '';
     position: absolute;
@@ -148,12 +148,11 @@
     background: transparent;
     transition: background-color 80ms steps(2);
   }
-  .handle:hover::after,
-  .handle:focus-visible::after,
-  .resizing .handle::after {
+  /* 境界線：キー操作のフォーカス時のみ（ポインターはカーソル形状・つまみで表示） */
+  .handle:focus-visible::after {
     background: var(--ml-accent);
   }
-  /* つまみ：中央の 2 列 × 4 段のドット（ドラッグ可能の表示、1 ドット＝間隔の最小単位）。境界線の強調時はアクセント色 */
+  /* つまみ：中央の 2 列 × 4 段のドット（ドラッグ可能の表示）。ポインター・フォーカス・ドラッグ中はアクセント色 */
   .grip {
     --dot: var(--ml-ink-muted);
     /* 1 ドット：描画後 2px（枠線と同幅、本文の zoom の逆数で補正） */
