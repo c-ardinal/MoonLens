@@ -1636,13 +1636,50 @@ fn release_speech_model(app: &AppHandle) {
     }
 }
 
+/// ファイルの字幕生成の中止（`file` 指定：当該ファイルのみ、待機中の後続は継続。
+/// 未指定：処理中・待機中の全ファイル）。
 #[tauri::command]
 pub async fn cancel_file_subtitle(
+    file: Option<u64>,
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<crate::file_subtitle::Status, String> {
-    let status = state.file_subtitle.cancel();
-    release_speech_model(&app);
+    let status = match file {
+        Some(n) => state.file_subtitle.cancel_file(n),
+        None => state.file_subtitle.cancel(),
+    };
+    if status.phase != crate::file_subtitle::Phase::Running {
+        release_speech_model(&app);
+    }
+    Ok(status)
+}
+
+/// 中止・失敗のファイルの字幕生成の再開（先頭から、`file` 未指定：全件）。
+#[tauri::command]
+pub async fn resume_file_subtitle(
+    file: Option<u64>,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<crate::file_subtitle::Status, String> {
+    state.subtitle.preflight().await?;
+    let status = state.file_subtitle.resume(file);
+    if status.phase != crate::file_subtitle::Phase::Running {
+        release_speech_model(&app);
+    }
+    Ok(status)
+}
+
+/// ファイルの一覧からの除外（処理中は中止後に除外、待機中の後続は継続）。
+#[tauri::command]
+pub async fn remove_file_subtitle(
+    file: u64,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<crate::file_subtitle::Status, String> {
+    let status = state.file_subtitle.remove(file);
+    if status.phase != crate::file_subtitle::Phase::Running {
+        release_speech_model(&app);
+    }
     Ok(status)
 }
 

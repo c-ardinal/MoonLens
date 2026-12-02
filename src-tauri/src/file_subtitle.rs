@@ -7,10 +7,10 @@
 //! of 16 kHz mono) and blocks the decoder while a window is recognized
 //! and translated. What it keeps of a window afterwards is its text.
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 use std::time::Instant;
 
 use async_trait::async_trait;
@@ -490,11 +490,20 @@ pub struct Status {
     pub cues: usize,
     /// Why the job failed.
     pub error: Option<String>,
-    /// Names of the files waiting for their turn, in order.
-    pub queued: Vec<String>,
+    /// The files waiting for their turn, in order.
+    pub queued: Vec<Queued>,
     /// The files of this batch that have ended, oldest first: the
     /// ones that could not be opened among them.
     pub finished: Vec<Finished>,
+}
+
+/// A file waiting for its turn, as the page lists it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Queued {
+    /// The file's number, given as it joins the list: it keeps it while
+    /// it waits, runs and ends.
+    pub file: u64,
+    pub name: String,
 }
 
 /// A file of the batch that has ended.
@@ -502,9 +511,9 @@ pub struct Status {
 pub struct Finished {
     pub name: String,
     /// The file's number ([`Status::file`]): its subtitles stay for the
-    /// page to show and export again. `None` for a file that never
-    /// opened.
-    pub file: Option<u64>,
+    /// page to show and export again (none for a file that never opened
+    /// or was stopped before its turn).
+    pub file: u64,
     /// `Done`, `Cancelled` or `Failed`.
     pub phase: Phase,
     pub cues: usize,
@@ -515,13 +524,26 @@ pub struct Finished {
 
 impl Finished {
     /// A file that could not be opened.
-    fn refused(path: &Path, e: OpenError) -> Self {
+    fn refused(file: u64, path: &Path, error: String) -> Self {
         Self {
             name: file_name(path),
-            file: None,
+            file,
             phase: Phase::Failed,
             cues: 0,
-            error: Some(open_message(e)),
+            error: Some(error),
+            duration_ms: None,
+            done_ms: 0,
+        }
+    }
+
+    /// A waiting file stopped before its turn.
+    fn stopped(waiting: &Waiting) -> Self {
+        Self {
+            name: file_name(&waiting.path),
+            file: waiting.file,
+            phase: Phase::Cancelled,
+            cues: 0,
+            error: None,
             duration_ms: None,
             done_ms: 0,
         }
@@ -531,7 +553,7 @@ impl Finished {
     fn of(status: &Status) -> Self {
         Self {
             name: status.name.clone(),
-            file: Some(status.file),
+            file: status.file,
             phase: status.phase,
             cues: status.cues,
             error: status.error.clone(),
@@ -575,7 +597,15 @@ struct Inner {
     target_language: String,
     lines: Vec<SubtitleLine>,
     /// Files waiting for their turn.
-    queue: VecDeque<PathBuf>,
+    queue: VecDeque<Waiting>,
+    /// Numbers the files as they join the list.
+    files: u64,
+    /// The media file of each ended file that holds no subtitles (refused
+    /// or stopped before its turn): to start it again.
+    sources: HashMap<u64, PathBuf>,
+    /// Starts the job on a file, with the engine and the listener of the
+    /// latest start: stopping one file goes on with the next.
+    respawn: Option<Respawn>,
     /// The ended files before the job's file, by number.
     archive: Vec<Archived>,
     job: Option<JoinHandle<()>>,
@@ -585,6 +615,15 @@ struct Inner {
     /// Counts the files opened from history (numbered from [`OPENED_FILES`]).
     opened: u64,
 }
+
+/// A file waiting for its turn.
+struct Waiting {
+    file: u64,
+    path: PathBuf,
+}
+
+/// Runs the job from a file on (see [`Inner::respawn`]).
+type Respawn = Arc<dyn Fn(Begun) -> JoinHandle<()> + Send + Sync>;
 
 /// First number of the files opened from history: apart from the jobs'
 /// ([`Inner::run`]), within the integers the page holds exactly.
@@ -609,7 +648,80 @@ struct Entry<'a> {
 
 impl Inner {
     fn sync_queue(&mut self) {
-        self.status.queued = self.queue.iter().map(|p| file_name(p)).collect();
+        self.status.queued = self
+            .queue
+            .iter()
+            .map(|w| Queued {
+                file: w.file,
+                name: file_name(&w.path),
+            })
+            .collect();
+    }
+
+    /// Put `path` last in the queue under a new number.
+    fn enqueue(&mut self, path: PathBuf) {
+        self.files += 1;
+        let file = self.files;
+        self.queue.push_back(Waiting { file, path });
+    }
+
+    /// Stop the running job: its file ends as stopped, its subtitles so
+    /// far stay.
+    fn stop_current(&mut self) {
+        let Some(job) = self.job.take() else {
+            return;
+        };
+        job.abort();
+        // The abort lands at the job's next await; recognition still
+        // under way must not move the stopped status.
+        self.run += 1;
+        self.status.phase = Phase::Cancelled;
+        let ended = Finished::of(&self.status);
+        self.status.finished.push(ended);
+    }
+
+    /// Run the next file of the queue, if no job runs.
+    fn go_on(&mut self, store: &Arc<SettingsStore>, storage: &Arc<Storage>) {
+        if self.job.is_some() {
+            return;
+        }
+        let Some(respawn) = self.respawn.clone() else {
+            return;
+        };
+        if let Some(begun) = begin_next(self, store, storage) {
+            self.job = Some(respawn(begun));
+        }
+    }
+
+    /// The media file of ended file `file`.
+    fn source(&self, file: u64) -> Option<PathBuf> {
+        if let Some(path) = self.sources.get(&file) {
+            return Some(path.clone());
+        }
+        if file == self.status.file && self.status.phase != Phase::Idle {
+            return Some(self.path.clone());
+        }
+        self.archive
+            .iter()
+            .find(|a| a.file == file)
+            .map(|a| a.path.clone())
+    }
+
+    /// Take ended file `file` off the list, with its subtitles.
+    fn drop_ended(&mut self, file: u64) {
+        self.status.finished.retain(|f| f.file != file);
+        self.archive.retain(|a| a.file != file);
+        self.sources.remove(&file);
+        if file == self.status.file && self.status.phase != Phase::Running {
+            self.path = PathBuf::new();
+            self.target_language.clear();
+            self.lines.clear();
+            self.status = Status {
+                queued: std::mem::take(&mut self.status.queued),
+                finished: std::mem::take(&mut self.status.finished),
+                ..Default::default()
+            };
+        }
     }
 
     /// Move the job's file to the archive before another one starts.
@@ -662,7 +774,7 @@ impl Inner {
         let lines = record.lines.clone();
         self.status.finished.push(Finished {
             name: file_name(path),
-            file: Some(file),
+            file,
             phase: Phase::Done,
             cues: lines.len(),
             error: None,
@@ -683,6 +795,7 @@ impl Inner {
     /// waiting; otherwise the list empties.
     fn clear(&mut self) {
         self.archive.clear();
+        self.sources.clear();
         self.status.finished.clear();
         if self.status.phase == Phase::Running {
             return;
@@ -725,12 +838,16 @@ fn begin_next(
     store: &Arc<SettingsStore>,
     storage: &Arc<Storage>,
 ) -> Option<Begun> {
-    while let Some(path) = inner.queue.pop_front() {
+    while let Some(Waiting { file, path }) = inner.queue.pop_front() {
         let name = file_name(&path);
         let (duration_ms, rx) = match open(&path) {
             Ok(opened) => opened,
             Err(e) => {
-                inner.status.finished.push(Finished::refused(&path, e));
+                inner
+                    .status
+                    .finished
+                    .push(Finished::refused(file, &path, open_message(e)));
+                inner.sources.insert(file, path);
                 continue;
             }
         };
@@ -744,7 +861,7 @@ fn begin_next(
         inner.status = Status {
             phase: Phase::Running,
             name: name.clone(),
-            file: inner.run,
+            file,
             duration_ms,
             finished,
             ..Default::default()
@@ -771,108 +888,25 @@ fn begin_next(
     None
 }
 
-impl FileSubtitleService {
-    pub fn new(
-        settings: Arc<SettingsStore>,
-        pipeline: Arc<Pipeline>,
-        storage: Arc<Storage>,
-    ) -> Self {
-        Self {
-            settings,
-            pipeline,
-            storage,
-            inner: Default::default(),
-            burn: Default::default(),
-        }
-    }
-
-    pub fn status(&self) -> Status {
-        self.inner.lock().status.clone()
-    }
-
-    /// Start on `paths`, one after another; while a job runs they wait
-    /// after the files already waiting. Must run inside the async
-    /// runtime. `notify` hears every change, the last one included.
-    pub fn start(&self, paths: &[PathBuf], notify: Notify) -> Result<Status, String> {
-        let settings = self.settings.clone();
-        let pipeline = self.pipeline.clone();
-        self.start_with(
-            paths,
-            move || {
-                let s = settings.snapshot();
-                PipelineEngine {
-                    pipeline: pipeline.clone(),
-                    source_language: s.subtitle.source_language.clone(),
-                    target_language: s.subtitle.target_language.clone(),
-                }
-            },
-            notify,
-        )
-    }
-
-    /// [`Self::start`] with the recognition and translation `engine`
-    /// makes for each file. Files that cannot be used are refused: with
-    /// none left, nothing starts and the error says why; otherwise they
-    /// are listed in `finished`.
-    pub fn start_with<E: Engine + 'static>(
-        &self,
-        paths: &[PathBuf],
-        engine: impl Fn() -> E + Send + Sync + 'static,
-        notify: Notify,
-    ) -> Result<Status, String> {
-        // Only the headers are read here, before the lock: a running
-        // job is not held up.
-        let mut accepted = Vec::new();
-        let mut refused = Vec::new();
-        for path in paths {
-            match MediaAudio::open(path) {
-                Ok(_) => accepted.push(path.clone()),
-                Err(e) => refused.push(Finished::refused(path, e)),
-            }
-        }
-        if accepted.is_empty() {
-            let message = match refused.as_slice() {
-                [one] => one.error.clone().unwrap_or_default(),
-                all => all
-                    .iter()
-                    .map(|f| format!("{}: {}", f.name, f.error.as_deref().unwrap_or_default()))
-                    .collect::<Vec<_>>()
-                    .join("\n"),
+/// The job from file `first` on, one file after another: the files
+/// waiting are taken in turn until none is left.
+fn respawner<E: Engine + 'static>(
+    shared: Weak<Mutex<Inner>>,
+    store: Arc<SettingsStore>,
+    storage: Arc<Storage>,
+    engine: Arc<dyn Fn() -> E + Send + Sync>,
+    notify: Notify,
+) -> Respawn {
+    Arc::new(move |first: Begun| {
+        let shared = shared.clone();
+        let store = store.clone();
+        let storage = storage.clone();
+        let engine = engine.clone();
+        let notify = notify.clone();
+        tauri::async_runtime::spawn(async move {
+            let Some(shared) = shared.upgrade() else {
+                return;
             };
-            return Err(message);
-        }
-
-        let mut inner = self.inner.lock();
-        if inner.status.phase == Phase::Running {
-            inner.queue.extend(accepted);
-            inner.status.finished.extend(refused);
-            inner.sync_queue();
-            let status = inner.status.clone();
-            drop(inner);
-            notify(Update {
-                status: status.clone(),
-                cue: None,
-            });
-            return Ok(status);
-        }
-        // A new batch adds to the list: the ended files stay.
-        inner.queue = accepted.into();
-        let before = inner.status.finished.len();
-        inner.status.finished.extend(refused);
-        let Some(first) = begin_next(&mut inner, &self.settings, &self.storage) else {
-            // Every file failed between the check and here: none joins
-            // the list, as when every file is refused up front.
-            let failed = inner.status.finished.split_off(before);
-            return Err(failed
-                .iter()
-                .map(|f| format!("{}: {}", f.name, f.error.as_deref().unwrap_or_default()))
-                .collect::<Vec<_>>()
-                .join("\n"));
-        };
-        let shared = self.inner.clone();
-        let store = self.settings.clone();
-        let storage = self.storage.clone();
-        inner.job = Some(tauri::async_runtime::spawn(async move {
             let mut begun = first;
             loop {
                 let Begun {
@@ -950,25 +984,206 @@ impl FileSubtitleService {
                     None => return,
                 }
             }
-        }));
+        })
+    })
+}
+
+impl FileSubtitleService {
+    pub fn new(
+        settings: Arc<SettingsStore>,
+        pipeline: Arc<Pipeline>,
+        storage: Arc<Storage>,
+    ) -> Self {
+        Self {
+            settings,
+            pipeline,
+            storage,
+            inner: Default::default(),
+            burn: Default::default(),
+        }
+    }
+
+    pub fn status(&self) -> Status {
+        self.inner.lock().status.clone()
+    }
+
+    /// Start on `paths`, one after another; while a job runs they wait
+    /// after the files already waiting. Must run inside the async
+    /// runtime. `notify` hears every change, the last one included.
+    pub fn start(&self, paths: &[PathBuf], notify: Notify) -> Result<Status, String> {
+        let settings = self.settings.clone();
+        let pipeline = self.pipeline.clone();
+        self.start_with(
+            paths,
+            move || {
+                let s = settings.snapshot();
+                PipelineEngine {
+                    pipeline: pipeline.clone(),
+                    source_language: s.subtitle.source_language.clone(),
+                    target_language: s.subtitle.target_language.clone(),
+                }
+            },
+            notify,
+        )
+    }
+
+    /// [`Self::start`] with the recognition and translation `engine`
+    /// makes for each file. Files that cannot be used are refused: with
+    /// none left, nothing starts and the error says why; otherwise they
+    /// are listed in `finished`.
+    pub fn start_with<E: Engine + 'static>(
+        &self,
+        paths: &[PathBuf],
+        engine: impl Fn() -> E + Send + Sync + 'static,
+        notify: Notify,
+    ) -> Result<Status, String> {
+        // Only the headers are read here, before the lock: a running
+        // job is not held up.
+        let mut accepted = Vec::new();
+        let mut refused = Vec::new();
+        for path in paths {
+            match MediaAudio::open(path) {
+                Ok(_) => accepted.push(path.clone()),
+                Err(e) => refused.push((path.clone(), open_message(e))),
+            }
+        }
+        if accepted.is_empty() {
+            let message = match refused.as_slice() {
+                [(_, e)] => e.clone(),
+                all => all
+                    .iter()
+                    .map(|(p, e)| format!("{}: {e}", file_name(p)))
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+            };
+            return Err(message);
+        }
+
+        let mut inner = self.inner.lock();
+        // The latest start's engine and listener run every file from now.
+        inner.respawn = Some(respawner(
+            Arc::downgrade(&self.inner),
+            self.settings.clone(),
+            self.storage.clone(),
+            Arc::new(engine),
+            notify.clone(),
+        ));
+        let before = inner.status.finished.len();
+        for (path, e) in refused {
+            inner.files += 1;
+            let file = inner.files;
+            inner
+                .status
+                .finished
+                .push(Finished::refused(file, &path, e));
+            inner.sources.insert(file, path);
+        }
+        let waiting = inner.queue.len();
+        for path in accepted {
+            inner.enqueue(path);
+        }
+        if inner.status.phase == Phase::Running {
+            inner.sync_queue();
+            let status = inner.status.clone();
+            drop(inner);
+            notify(Update {
+                status: status.clone(),
+                cue: None,
+            });
+            return Ok(status);
+        }
+        // A new batch adds to the list: the ended files stay.
+        inner.go_on(&self.settings, &self.storage);
+        if inner.job.is_none() {
+            // Every file failed between the check and here: none joins
+            // the list, as when every file is refused up front.
+            inner.queue.truncate(waiting);
+            let failed = inner.status.finished.split_off(before);
+            for f in &failed {
+                inner.sources.remove(&f.file);
+            }
+            inner.sync_queue();
+            return Err(failed
+                .iter()
+                .map(|f| format!("{}: {}", f.name, f.error.as_deref().unwrap_or_default()))
+                .collect::<Vec<_>>()
+                .join("\n"));
+        }
         Ok(inner.status.clone())
     }
 
-    /// Stop the running job and drop the files waiting. Its subtitles
-    /// so far stay for export.
+    /// Stop every file: the running job and the files waiting end as
+    /// stopped, to start again with [`Self::resume`]. The subtitles so
+    /// far stay for export.
     pub fn cancel(&self) -> Status {
         let mut inner = self.inner.lock();
-        if let Some(job) = inner.job.take() {
-            job.abort();
-            // The abort lands at the job's next await; recognition
-            // still under way must not move the stopped status.
-            inner.run += 1;
-            inner.status.phase = Phase::Cancelled;
-            let ended = Finished::of(&inner.status);
+        inner.stop_current();
+        let waiting: Vec<_> = inner.queue.drain(..).collect();
+        for w in waiting {
+            let ended = Finished::stopped(&w);
             inner.status.finished.push(ended);
-            inner.queue.clear();
+            inner.sources.insert(w.file, w.path);
+        }
+        inner.sync_queue();
+        inner.status.clone()
+    }
+
+    /// Stop file `file` alone: running, it ends as stopped and the next
+    /// file waiting runs; waiting, it leaves the queue as stopped.
+    pub fn cancel_file(&self, file: u64) -> Status {
+        let mut inner = self.inner.lock();
+        if inner.status.phase == Phase::Running && inner.status.file == file {
+            inner.stop_current();
+            inner.go_on(&self.settings, &self.storage);
+        } else if let Some(at) = inner.queue.iter().position(|w| w.file == file) {
+            if let Some(w) = inner.queue.remove(at) {
+                let ended = Finished::stopped(&w);
+                inner.status.finished.push(ended);
+                inner.sources.insert(w.file, w.path);
+            }
             inner.sync_queue();
         }
+        inner.status.clone()
+    }
+
+    /// Start the stopped and failed files again from their beginning
+    /// (`Some`: that file alone), after the files already waiting; their
+    /// subtitles so far are dropped. They keep their numbers.
+    pub fn resume(&self, file: Option<u64>) -> Status {
+        let mut inner = self.inner.lock();
+        let again: Vec<u64> = inner
+            .status
+            .finished
+            .iter()
+            .filter(|f| matches!(f.phase, Phase::Cancelled | Phase::Failed))
+            .filter(|f| file.is_none_or(|n| f.file == n))
+            .map(|f| f.file)
+            .collect();
+        for n in again {
+            let Some(path) = inner.source(n) else {
+                continue;
+            };
+            inner.drop_ended(n);
+            inner.queue.push_back(Waiting { file: n, path });
+        }
+        inner.sync_queue();
+        inner.go_on(&self.settings, &self.storage);
+        inner.status.clone()
+    }
+
+    /// Take file `file` off the list: running, it stops first and the
+    /// next file waiting runs.
+    pub fn remove(&self, file: u64) -> Status {
+        let mut inner = self.inner.lock();
+        if inner.status.phase == Phase::Running && inner.status.file == file {
+            inner.stop_current();
+            inner.drop_ended(file);
+            inner.go_on(&self.settings, &self.storage);
+        } else {
+            inner.queue.retain(|w| w.file != file);
+            inner.drop_ended(file);
+        }
+        inner.sync_queue();
         inner.status.clone()
     }
 
@@ -1249,7 +1464,7 @@ mod tests {
         assert_eq!(inner.entry(None).unwrap().path, Path::new("/v/b.mp4"));
         assert!(inner.entry(Some(9)).is_none());
         let numbers: Vec<_> = inner.status.finished.iter().map(|f| f.file).collect();
-        assert_eq!(numbers, vec![Some(1), Some(2)]);
+        assert_eq!(numbers, vec![1, 2]);
     }
 
     #[test]
@@ -1286,7 +1501,7 @@ mod tests {
         let listed = inner.status.finished.last().unwrap();
         assert_eq!(
             (listed.name.as_str(), listed.file, listed.cues),
-            ("b.mp4", Some(file), 1)
+            ("b.mp4", file, 1)
         );
         assert_eq!(listed.done_ms, 1500);
         let entry = inner.entry(Some(file)).unwrap();
@@ -1317,7 +1532,7 @@ mod tests {
         inner.status.phase = Phase::Running;
         inner.status.file = 2;
         inner.path = PathBuf::from("/v/b.mp4");
-        inner.queue.push_back(PathBuf::from("/v/c.mp4"));
+        inner.enqueue(PathBuf::from("/v/c.mp4"));
         inner.clear();
         assert!(inner.status.finished.is_empty());
         assert!(inner.entry(Some(1)).is_none());

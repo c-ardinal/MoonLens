@@ -81,6 +81,11 @@ describe('statusOf', () => {
     expect(statusOf(status, 1)).toMatchObject({ phase: 'done', name: 'a.mp4', file: 1, cues: 3, done_ms: 60_000 });
   });
 
+  it('is the waiting state of a queued file', () => {
+    const waiting = { ...status, queued: [{ file: 3, name: 'c.mp4' }] };
+    expect(statusOf(waiting, 3)).toMatchObject({ phase: 'queued', name: 'c.mp4', file: 3, cues: 0, done_ms: 0 });
+  });
+
   it('is null for a file no longer listed or before any job', () => {
     expect(statusOf(status, 9)).toBeNull();
     expect(statusOf(IDLE, null)).toBeNull();

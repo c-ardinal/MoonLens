@@ -137,6 +137,8 @@ macro_rules! all_commands {
             ipc::pick_input_files,
             ipc::start_file_subtitle,
             ipc::cancel_file_subtitle,
+            ipc::resume_file_subtitle,
+            ipc::remove_file_subtitle,
             ipc::file_subtitle_status,
             ipc::export_file_subtitle,
             ipc::export_document_text,

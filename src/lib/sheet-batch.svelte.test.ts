@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { BatchReset, SheetBatch } from './sheet-batch.svelte';
 
 /** 翻訳の模擬：呼出し順を記録、`hold` の項目は解除まで保留。 */
-function fake(total: number, failing: number[] = []) {
+function fake(total: number, failing: number[] = [], skip?: (index: number) => boolean) {
   const calls: string[] = [];
   const turns = new Map<number, number>();
   const done = new Set<string>();
@@ -17,7 +17,8 @@ function fake(total: number, failing: number[] = []) {
       return `${index}-${target}`;
     },
     done: (index, target) => done.has(`${target}|${index}`),
-    variant: (index) => turns.get(index) ?? 0
+    variant: (index) => turns.get(index) ?? 0,
+    held: skip
   });
   batch.reset(total);
   return { batch, calls, done, hold, held, turns };
@@ -253,5 +254,68 @@ describe('SheetBatch', () => {
     await batch.request(0, 'ja', 1);
     await settle();
     expect([0, 1, 2].map((i) => batch.failedAt(i))).toEqual([false, true, false]);
+  });
+
+  it('skips held items but serves them when shown, and takes them up once released', async () => {
+    const skip = new Set([1, 2]);
+    const { batch, calls } = fake(4, [], (i) => skip.has(i));
+    await batch.request(0, 'ja', 1);
+    await settle();
+    expect(calls).toEqual(['0:ja:1', '3:ja:0']);
+    await batch.request(2, 'ja', 2);
+    await settle();
+    expect(calls).toEqual(['0:ja:1', '3:ja:0', '2:ja:2']);
+    skip.clear();
+    batch.retry(1, 2);
+    await settle();
+    expect(calls.at(-1)).toBe('1:ja:0');
+    expect(batch.finished).toBe(4);
+  });
+
+  it('retries the failures of one range only', async () => {
+    const failing = [0, 2];
+    const { batch, calls } = fake(3, failing);
+    await batch.request(1, 'ja', 1);
+    await settle();
+    expect(batch.failed).toBe(2);
+    failing.length = 0;
+    batch.retry(0, 1);
+    await settle();
+    expect(calls.at(-1)).toBe('0:ja:0');
+    expect(batch.failedAt(0)).toBe(false);
+    expect(batch.failedAt(2)).toBe(true);
+    expect(batch.failed).toBe(1);
+  });
+
+  it('drops a removed range and keeps the later items under their new numbers', async () => {
+    const names = ['a', 'b', 'c', 'd'];
+    const seen: string[] = [];
+    const done = new Set<string>();
+    const gates = new Map<string, () => void>();
+    const batch = new SheetBatch<string>({
+      translate: async (index) => {
+        const name = names[index];
+        seen.push(name);
+        if (name === 'b') await new Promise<void>((ok) => gates.set(name, ok));
+        done.add(name);
+        return name;
+      },
+      done: (index) => done.has(names[index])
+    });
+    batch.reset(4);
+    await batch.request(0, 'ja', 1);
+    await settle();
+    expect(seen).toEqual(['a', 'b']);
+    // b（処理中）・c を除外
+    const shown = batch.request(2, 'ja', 2);
+    names.splice(1, 2);
+    batch.remove(1, 3, 2);
+    await expect(shown).rejects.toBeInstanceOf(BatchReset);
+    gates.get('b')!();
+    await settle();
+    expect(seen).toEqual(['a', 'b', 'd']);
+    expect(batch.total).toBe(2);
+    expect(batch.finished).toBe(2);
+    expect(batch.failed).toBe(0);
   });
 });

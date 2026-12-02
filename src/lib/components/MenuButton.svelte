@@ -38,9 +38,14 @@
 
   const buttons = () => [...(list?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)') ?? [])];
 
+  /** メニューの最大高（ボタンの下端からウィンドウの下端まで、上限 60vh）。超過分はメニュー内のスクロール。 */
+  let maxHeight = $state<number | null>(null);
+
   async function toggle() {
     open = !open;
     if (!open) return;
+    const bottom = root?.getBoundingClientRect().bottom ?? 0;
+    maxHeight = Math.max(96, Math.min(window.innerHeight * 0.6, window.innerHeight - bottom - 12));
     await tick();
     buttons()[0]?.focus();
   }
@@ -94,7 +99,14 @@
     {/if}
   </button>
   {#if open}
-    <div class="menu text-sm" class:left={align === 'left'} role="menu" aria-label={title} bind:this={list}>
+    <div
+      class="menu text-sm"
+      class:left={align === 'left'}
+      style:max-height={maxHeight == null ? undefined : `${maxHeight}px`}
+      role="menu"
+      aria-label={title}
+      bind:this={list}
+    >
       {#each items as item (item.id)}
         {#if item.separator}<div class="sep" role="separator"></div>{/if}
         <button

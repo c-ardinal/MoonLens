@@ -3,7 +3,7 @@
  */
 import { timeLabel } from './subtitle-record';
 
-export type FileSubtitlePhase = 'idle' | 'running' | 'done' | 'cancelled' | 'failed';
+export type FileSubtitlePhase = 'idle' | 'queued' | 'running' | 'done' | 'cancelled' | 'failed';
 
 /** ジョブの状態（`file_subtitle::Status`）。 */
 export interface FileSubtitleStatus {
@@ -19,19 +19,25 @@ export interface FileSubtitleStatus {
   /** 生成済みの字幕数。 */
   cues: number;
   error: string | null;
-  /** 処理対象の通番。変化時は別ファイル（字幕は 0 件から）。 */
+  /** 処理対象の通番（一覧への追加時に採番、待機・処理・終了で不変）。変化時は別ファイル（字幕は 0 件から）。 */
   file: number;
-  /** 順番待ちのファイル名（処理順）。 */
-  queued: string[];
+  /** 順番待ちのファイル（処理順）。 */
+  queued: FileSubtitleQueued[];
   /** 一覧の終了済みのファイル（開始不可のファイルを含む、古い順）。 */
   finished: FileSubtitleFinished[];
+}
+
+/** 順番待ちのファイル（`file_subtitle::Queued`）。 */
+export interface FileSubtitleQueued {
+  file: number;
+  name: string;
 }
 
 /** 一覧の終了済みのファイル（`file_subtitle::Finished`）。 */
 export interface FileSubtitleFinished {
   name: string;
-  /** ファイルの通番（字幕の再表示・出力用）。開始不可のファイルは null。 */
-  file: number | null;
+  /** ファイルの通番（字幕の再表示・出力・再開用）。 */
+  file: number;
   phase: 'done' | 'cancelled' | 'failed';
   cues: number;
   error: string | null;
@@ -77,6 +83,20 @@ export const IDLE: FileSubtitleStatus = {
  */
 export function statusOf(status: FileSubtitleStatus, file: number | null): FileSubtitleJob | null {
   if (file == null || file === status.file) return isJob(status) ? status : null;
+  const waiting = status.queued.find((x) => x.file === file);
+  if (waiting) {
+    return {
+      ...status,
+      phase: 'queued',
+      name: waiting.name,
+      file,
+      duration_ms: null,
+      done_ms: 0,
+      ready_ms: 0,
+      cues: 0,
+      error: null
+    };
+  }
   const f = status.finished.find((x) => x.file === file);
   if (!f) return null;
   return {
@@ -121,6 +141,7 @@ export function applyUpdate(
 
 /** 状態の文言のキー ID。 */
 export const PHASE_LABELS: Record<Exclude<FileSubtitlePhase, 'idle'>, string> = {
+  queued: 'file-subtitle:queued',
   running: 'file-subtitle:phase_running',
   done: 'file-subtitle:phase_done',
   cancelled: 'file-subtitle:phase_cancelled',

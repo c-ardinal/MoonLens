@@ -850,8 +850,17 @@ export const pickInputFiles = () => safeInvoke<string[]>('pick_input_files', und
 export const startFileSubtitle = (paths: string[]) =>
   safeInvoke<import('./file-subtitle').FileSubtitleStatus>('start_file_subtitle', { paths });
 
-export const cancelFileSubtitle = () =>
-  safeInvoke<import('./file-subtitle').FileSubtitleStatus>('cancel_file_subtitle');
+/** 字幕生成の中止（`file`：当該ファイルのみ、待機中の後続は継続。省略時は全ファイル）。 */
+export const cancelFileSubtitle = (file: number | null = null) =>
+  safeInvoke<import('./file-subtitle').FileSubtitleStatus>('cancel_file_subtitle', { file });
+
+/** 中止・失敗のファイルの字幕生成の再開（先頭から、`file` 省略時は全ファイル）。 */
+export const resumeFileSubtitle = (file: number | null = null) =>
+  safeInvoke<import('./file-subtitle').FileSubtitleStatus>('resume_file_subtitle', { file });
+
+/** ファイルの一覧からの除外（処理中は中止後に除外）。 */
+export const removeFileSubtitle = (file: number) =>
+  safeInvoke<import('./file-subtitle').FileSubtitleStatus>('remove_file_subtitle', { file });
 
 export const fileSubtitleStatus = () =>
   safeInvoke<import('./file-subtitle').FileSubtitleStatus | null>('file_subtitle_status', undefined, null);

@@ -19,6 +19,7 @@
     "audit:player": "node scripts/ui-audit/player-check.mjs build",
     "audit:split": "node scripts/ui-audit/split-check.mjs build",
     "audit:pdf-view": "node scripts/ui-audit/pdf-view-check.mjs build",
+    "audit:file-control": "node scripts/ui-audit/file-control-check.mjs build",
     "audit:i18n": "node scripts/ui-audit/i18n-audit.mjs build --lang en && node scripts/ui-audit/i18n-audit.mjs build --lang ja",
     "lint": "eslint .",
     "lint:copy": "node scripts/copy-lint.mjs",
