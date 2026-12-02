@@ -17,11 +17,25 @@ export interface MenuAction {
   hidden?: boolean;
 }
 
+/** 行の補足の 1 区分（図標・数値、文字は最小限）。 */
+export interface MenuDetail {
+  icon?: typeof IconType;
+  text?: string;
+  /** 説明（ホバー表示・読上げ）。 */
+  title: string;
+  tone?: 'danger';
+  /** 継続中の状態の動き（処理中：回転、待機中：砂時計の反転、一時停止：点滅）。 */
+  motion?: 'spin' | 'wait' | 'blink';
+}
+
 export interface ContextItem {
   id: string;
   label: string;
-  /** 補足（状態等、右側へ淡色で表示。図標ボタンのメニューのみ）。 */
-  detail?: string;
+  /**
+   * 補足（状態等、名称の右側へ列単位で表示。図標ボタンのメニューのみ）。
+   * 全項目で同数の区分（`null`：空き枠）とし、列の位置を揃える。
+   */
+  detail?: (MenuDetail | null)[];
   /** 子項目付き（`children`）の項目は省略可（子メニューを展開）。 */
   run?: () => unknown;
   enabled?: boolean;

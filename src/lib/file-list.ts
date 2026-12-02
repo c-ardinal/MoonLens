@@ -3,7 +3,17 @@
  * 画像・PDF は画面側の一覧、音声・動画は本体側の字幕生成の状態から作成（Svelte・IPC へ非依存）。
  */
 import { t } from './i18n';
-import { PHASE_LABELS, isJob, type FileSubtitlePhase, type FileSubtitleStatus } from './file-subtitle';
+import { isJob, type FileSubtitlePhase, type FileSubtitleStatus } from './file-subtitle';
+
+/** 音声・動画の段階の図標（一時停止：表示なし）。 */
+export const MEDIA_MARKS: Record<FileSubtitlePhase, EntryMark | null> = {
+  idle: null,
+  queued: 'queued',
+  running: 'running',
+  done: 'done',
+  cancelled: null,
+  failed: 'failed'
+};
 import type { ContextItem, MenuAction } from './context-menu';
 
 /** 対象欄のファイル一覧（`FileBar`）：ファイル名のドロップダウンで切替。 */
@@ -33,30 +43,35 @@ export interface SheetFile {
   held?: boolean;
 }
 
+/** 項目の状態の図標（未指定：一時停止・未翻訳、表示なし）。 */
+export type EntryMark = 'done' | 'running' | 'queued' | 'failed';
+
+/** 項目の件数（翻訳済みのページ数・字幕の件数）。 */
+export type EntryCount = { kind: 'pages'; done: number; total: number } | { kind: 'cues'; n: number };
+
+/** 項目の状態（図標・件数、文字は失敗の理由のみ）。 */
+export interface EntryState {
+  mark: EntryMark | null;
+  count: EntryCount | null;
+  /** 失敗の内容（図標の説明）。 */
+  note?: string;
+  /** 一時停止（件数の点滅）。 */
+  paused?: boolean;
+}
+
 export type FileEntry =
-  | { id: string; kind: 'sheet'; name: string; state: string; file: SheetFile }
-  | { id: string; kind: 'media'; name: string; state: string; file: number; phase: FileSubtitlePhase };
+  | ({ id: string; kind: 'sheet'; name: string; file: SheetFile } & EntryState)
+  | ({ id: string; kind: 'media'; name: string; file: number; phase: FileSubtitlePhase } & EntryState);
 
 export const sheetEntryId = (path: string) => `sheet:${path}`;
 export const mediaEntryId = (file: number) => `media:${file}`;
 
-/** 画像・PDF の状態の表示。 */
-function sheetState(f: SheetFile): string {
-  // 中止：未翻訳のページの残存時のみ（全ページの翻訳後は完了の表示）
-  const stopped = f.held && f.translated < f.pages ? `・${t('file-subtitle:phase_cancelled')}` : '';
-  return sheetProgress(f) + stopped;
-}
-
-function sheetProgress(f: SheetFile): string {
-  if (f.pages > 1) {
-    const progress = t('file:batch_progress', {
-      done: f.translated,
-      total: f.pages
-    });
-    return f.failed > 0 ? `${progress}・${t('file:batch_failed', { n: f.failed })}` : progress;
-  }
-  if (f.translated > 0) return t('file:item_translated');
-  return f.failed > 0 ? t('file-subtitle:phase_failed') : t('file:item_untranslated');
+/** 画像・PDF の状態。 */
+export function sheetState(f: SheetFile): EntryState {
+  const count: EntryCount | null = f.pages > 1 ? { kind: 'pages', done: f.translated, total: f.pages } : null;
+  if (f.failed > 0) return { mark: 'failed', count, note: t('file:batch_failed', { n: f.failed }) };
+  if (f.translated >= f.pages) return { mark: 'done', count };
+  return f.held ? { mark: null, count, paused: true } : { mark: 'running', count };
 }
 
 /**
@@ -68,17 +83,20 @@ export function fileEntries(sheets: SheetFile[], status: FileSubtitleStatus): Fi
     id: sheetEntryId(f.path),
     kind: 'sheet',
     name: f.name,
-    state: sheetState(f),
+    ...sheetState(f),
     file: f
   }));
   status.finished.forEach((f) => {
-    const cues = t('file-subtitle:cues_n', { n: f.cues });
+    const count: EntryCount = { kind: 'cues', n: f.cues };
     out.push({
       id: mediaEntryId(f.file),
       kind: 'media',
       name: f.name,
-      // 開始不可（失敗・字幕なし）：理由（音声トラックなし等）を表示
-      state: f.phase === 'failed' && f.cues === 0 && f.error ? f.error : `${t(PHASE_LABELS[f.phase])}・${cues}`,
+      mark: MEDIA_MARKS[f.phase],
+      // 開始不可（失敗・字幕なし）：件数なし、理由（音声トラックなし等）は図標の説明
+      count: f.phase === 'failed' && f.cues === 0 ? null : count,
+      note: f.error ?? undefined,
+      paused: f.phase === 'cancelled',
       file: f.file,
       phase: f.phase
     });
@@ -88,7 +106,8 @@ export function fileEntries(sheets: SheetFile[], status: FileSubtitleStatus): Fi
       id: mediaEntryId(status.file),
       kind: 'media',
       name: status.name,
-      state: `${t(PHASE_LABELS.running)}・${t('file-subtitle:cues_n', { n: status.cues })}`,
+      mark: 'running',
+      count: { kind: 'cues', n: status.cues },
       file: status.file,
       phase: 'running'
     });
@@ -98,7 +117,8 @@ export function fileEntries(sheets: SheetFile[], status: FileSubtitleStatus): Fi
       id: mediaEntryId(q.file),
       kind: 'media',
       name: q.name,
-      state: t(PHASE_LABELS.queued),
+      mark: 'queued',
+      count: null,
       file: q.file,
       phase: 'queued'
     })

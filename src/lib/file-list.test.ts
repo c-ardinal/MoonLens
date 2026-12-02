@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { IDLE, type FileSubtitleStatus } from './file-subtitle';
 import { fileEntries, mediaEntryId, sheetEntryId, type FileEntry, type SheetFile } from './file-list';
 
-const entryLabel = (e: FileEntry) => `${e.name}・${e.state}`;
+const countLabel = (e: FileEntry) => (!e.count ? '' : e.count.kind === 'pages' ? `${e.count.done}/${e.count.total}` : `${e.count.n}`);
+const entryLabel = (e: FileEntry) => [e.name, e.mark ?? '-', countLabel(e)].join(' ');
 
 const sheet = (over: Partial<SheetFile>): SheetFile => ({
   path: '/d/a.png',
@@ -41,7 +42,8 @@ describe('fileEntries', () => {
     // 全項目を通番で識別（開始不可・待機中を含む）
     const media = list.filter((e) => e.kind === 'media');
     expect(media.map((e) => e.id)).toEqual([1, 2, 3, 4].map(mediaEntryId));
-    expect(media.map(entryLabel)[1]).toBe('bad.mp4・no audio');
+    expect(media.map(entryLabel)[1]).toBe('bad.mp4 failed ');
+    expect(media[1].note).toBe('no audio');
   });
 
   it('does not repeat the ended job file', () => {
@@ -72,14 +74,14 @@ describe('fileEntries', () => {
       IDLE
     );
     expect(list.map(entryLabel)).toEqual([
-      'a.png・未翻訳',
-      'b.png・翻訳済',
-      'c.png・失敗',
-      'd.pdf・翻訳 3／10・失敗 1'
+      'a.png running ',
+      'b.png done ',
+      'c.png failed ',
+      'd.pdf failed 3/10'
     ]);
   });
 
-  it('marks a stopped file until every page is translated', () => {
+  it('shows no mark for a paused file until every page is translated', () => {
     const list = fileEntries(
       [
         sheet({ held: true }),
@@ -88,7 +90,7 @@ describe('fileEntries', () => {
       ],
       IDLE
     );
-    expect(list.map(entryLabel)).toEqual(['a.png・未翻訳・中止', 'b.pdf・翻訳 2／4・中止', 'c.png・翻訳済']);
+    expect(list.map(entryLabel)).toEqual(['a.png - ', 'b.pdf - 2/4', 'c.png done ']);
   });
 
   it('shows why a media file could not open', () => {
@@ -99,7 +101,12 @@ describe('fileEntries', () => {
       file: 1,
       finished: [ended(1, 'a.mp4'), ended(2, 'bad.mp4', 'failed', true)]
     };
-    expect(fileEntries([], status).map(entryLabel)).toEqual(['a.mp4・完了・字幕 4 件', 'bad.mp4・no audio']);
+    expect(fileEntries([], status).map(entryLabel)).toEqual(['a.mp4 done 4', 'bad.mp4 failed ']);
+  });
+
+  it('shows no mark for a paused media file', () => {
+    const status: FileSubtitleStatus = { ...IDLE, phase: 'cancelled', name: 'a.mp4', file: 1, finished: [ended(1, 'a.mp4', 'cancelled')] };
+    expect(fileEntries([], status).map(entryLabel)).toEqual(['a.mp4 - 4']);
   });
 
   it('shows media states with their subtitle counts', () => {
@@ -113,9 +120,9 @@ describe('fileEntries', () => {
       queued: [{ file: 3, name: 'c.mp4' }]
     };
     expect(fileEntries([], status).map(entryLabel)).toEqual([
-      'a.mp4・完了・字幕 4 件',
-      'b.mp4・生成中・字幕 1 件',
-      'c.mp4・待機中'
+      'a.mp4 done 4',
+      'b.mp4 running 1',
+      'c.mp4 queued '
     ]);
   });
 });

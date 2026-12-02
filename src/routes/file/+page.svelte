@@ -7,7 +7,7 @@
   import { SvelteSet } from 'svelte/reactivity';
   import { goto, replaceState } from '$app/navigation';
   import { page as appPage } from '$app/state';
-  import { Captions, ChevronLeft, ChevronRight, Clapperboard, FileDown, FileText, FolderOpen, ImageIcon, Play, Square, Trash2, X } from 'lucide-svelte';
+  import { Captions, ChevronLeft, ChevronRight, Clapperboard, FileDown, FileText, FolderOpen, ImageIcon, Pause, Play, Square, Trash2, X } from 'lucide-svelte';
   import type { MenuAction } from '$lib/context-menu';
   import MenuButton from '$lib/components/MenuButton.svelte';
   import {
@@ -40,7 +40,9 @@
     type FileSubtitleCue,
     type FileSubtitleStatus
   } from '$lib/file-subtitle';
-  import { fileEntries, mediaEntryId, sheetEntryId, type FileChoice, type FileEntry, type SheetFile } from '$lib/file-list';
+  import { fileEntries, mediaEntryId, sheetEntryId, sheetState, type FileChoice, type FileEntry, type SheetFile } from '$lib/file-list';
+  import { entryDetail } from '$lib/file-status';
+  import StatusDetail from '$lib/components/StatusDetail.svelte';
   import { MAX_IMAGE_BYTES, baseName, firstImageFile } from '$lib/image-translate';
   import { fileKind, initialView, type FileView } from '$lib/file-open';
   import { errorText, parseError, type UiError } from '$lib/errors';
@@ -578,9 +580,9 @@
     view = 'idle';
   }
 
-  /** 行の状態の切替（処理中・待機中：中止、中止・失敗：再開、以外：空き枠）。 */
+  /** 行の状態の切替（処理中・待機中：一時停止、一時停止・失敗：再開、以外：空き枠）。 */
   function toggleOf(e: FileEntry): MenuAction {
-    const stop = (run: () => unknown): MenuAction => ({ id: 'toggle', icon: Square, label: t('common:cancel'), run });
+    const stop = (run: () => unknown): MenuAction => ({ id: 'toggle', icon: Pause, label: t('file-subtitle:pause'), run });
     const resume = (run: () => unknown): MenuAction => ({ id: 'toggle', icon: Play, label: t('subtitle:resume'), run });
     if (e.kind === 'sheet') {
       const f = e.file;
@@ -599,7 +601,7 @@
       items: entries.map((e) => ({
         id: e.id,
         label: e.name,
-        detail: e.state,
+        detail: entryDetail(e),
         run: () => select(e),
         // 状態の直後に状態の切替（中止・再開）、右端に間隔を空けて除外（誤操作の抑止）。
         // 切替の不要な行も空き枠で列の位置を維持
@@ -610,7 +612,7 @@
         label: t('file:all_files'),
         actions: [
           canStopAll
-            ? { id: 'stop-all', icon: Square, label: t('file:stop_all'), run: stopAll }
+            ? { id: 'stop-all', icon: Pause, label: t('file:stop_all'), run: stopAll }
             : { id: 'resume-all', icon: Play, label: t('file:resume_all'), hidden: !canResumeAll, run: resumeAll },
           { id: 'clear', icon: Trash2, label: t('file:clear_list'), danger: true, run: clearList }
         ]
@@ -1153,13 +1155,7 @@
 
 {#snippet batchStatus()}
   {#if sheetFile}
-    {#if sheetFile.pages > 1}
-      {t('file:batch_progress', { done: sheetFile.translated, total: sheetFile.pages })}
-    {:else}
-      {t(sheetFile.translated > 0 ? 'file:item_translated' : sheetFile.failed > 0 ? 'file-subtitle:phase_failed' : 'file:item_untranslated')}
-    {/if}
-    {#if sheetFile.pages > 1 && sheetFile.failed > 0}<span class="text-red-500">・{t('file:batch_failed', { n: sheetFile.failed })}</span>{/if}
-    {#if sheetFile.held && sheetFile.translated < sheetFile.pages}・{t('file-subtitle:phase_cancelled')}{/if}
+    {#each entryDetail(sheetState(sheetFile)) as part, i (i)}<StatusDetail detail={part} />{/each}
   {/if}
 {/snippet}
 
@@ -1167,8 +1163,8 @@
   <!-- 一括翻訳（複数の画像・ページ）：表示中のファイル単位の中止・再開（失敗の再試行を兼用）。全ファイルはファイル一覧から -->
   {#if sheetFile && sheets.length > 1}
     {#if !sheetFile.held && pending(sheetFile)}
-      <button class="sbtn icon neutral" title={t('common:cancel')} aria-label={t('common:cancel')} onclick={() => stopSheetFile(sheetFile.path)}>
-        <Square class="h-3.5 w-3.5" />
+      <button class="sbtn icon neutral" title={t('file-subtitle:pause')} aria-label={t('file-subtitle:pause')} onclick={() => stopSheetFile(sheetFile.path)}>
+        <Pause class="h-3.5 w-3.5" />
       </button>
     {:else if (sheetFile.held && sheetFile.translated < sheetFile.pages) || sheetFile.failed > 0}
       <button class="sbtn icon neutral" title={t('subtitle:resume')} aria-label={t('subtitle:resume')} onclick={() => resumeSheetFile(sheetFile)}>
@@ -1181,7 +1177,7 @@
   {/if}
   <!-- 翻訳済み PDF の出力：進行・中止（字幕合成と同形式） -->
   {#if pdfProgress}
-    <button class="sbtn" onclick={() => (pdfCancel = true)}>
+    <button class="sbtn" title={t('common:cancel')} onclick={() => (pdfCancel = true)}>
       <Square class="h-3.5 w-3.5" />{t('file:export_pdf_cancel', { n: Math.floor((pdfProgress.done / Math.max(1, pdfProgress.total)) * 100) })}
     </button>
   {/if}

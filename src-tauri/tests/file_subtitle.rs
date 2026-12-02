@@ -185,7 +185,7 @@ async fn job(path: &Path, configure: impl FnOnce(&mut Settings)) -> (Job, Status
         })
     };
     let started = service
-        .start_with(&[path.to_path_buf()], Stub::default, notify)
+        .start_with(&[path.to_path_buf()], |_: &_| Stub::default(), notify)
         .unwrap();
     assert_eq!(started.phase, Phase::Running);
     let last = done_rx.recv().await.unwrap();
@@ -262,7 +262,7 @@ async fn a_file_that_cannot_be_used_does_not_start_a_job() {
     let (job, _) = job(&fixture("jfk.mkv"), |_| {}).await;
     let refused = job.service.start_with(
         &[fixture("silent-video.mp4")],
-        Stub::default,
+        |_: &_| Stub::default(),
         Arc::new(|_| {}),
     );
     assert!(refused.is_err());
@@ -297,7 +297,7 @@ async fn files_given_together_are_done_one_after_another() {
                 fixture("silent-video.mp4"),
                 fixture("jfk.mkv"),
             ],
-            Stub::default,
+            |_: &_| Stub::default(),
             notify,
         )
         .unwrap();
@@ -369,7 +369,7 @@ async fn files_that_all_cannot_be_used_start_nothing() {
         .service
         .start_with(
             &[fixture("silent-video.mp4"), fixture("README.md")],
-            Stub::default,
+            |_: &_| Stub::default(),
             Arc::new(|_| {}),
         )
         .unwrap_err();
@@ -417,11 +417,17 @@ async fn a_stopped_job_keeps_its_subtitles_until_the_next_file() {
             let _ = cue_tx.send(());
         }
     });
-    job.service.start_with(&[long], || Slow, notify).unwrap();
+    job.service
+        .start_with(&[long], |_: &_| Slow, notify)
+        .unwrap();
     // A file given while one runs waits for its turn.
     let waiting = job
         .service
-        .start_with(&[fixture("jfk.mkv")], Stub::default, Arc::new(|_| {}))
+        .start_with(
+            &[fixture("jfk.mkv")],
+            |_: &_| Stub::default(),
+            Arc::new(|_| {}),
+        )
         .unwrap();
     assert_eq!(waiting.queued.len(), 1);
     assert_eq!(waiting.queued[0].name, "jfk.mkv");
@@ -460,7 +466,7 @@ async fn a_stopped_job_keeps_its_subtitles_until_the_next_file() {
         }
     });
     job.service
-        .start_with(&[fixture("jfk-1080p.mp4")], Stub::default, notify)
+        .start_with(&[fixture("jfk-1080p.mp4")], |_: &_| Stub::default(), notify)
         .unwrap();
     let last = done_rx.recv().await.unwrap();
     assert_eq!((last.cues, last.name.as_str()), (1, "jfk-1080p.mp4"));
@@ -486,7 +492,7 @@ async fn stopping_one_file_goes_on_with_the_next_and_it_starts_again() {
     });
     let long_file = job
         .service
-        .start_with(&[long], || Slow, notify)
+        .start_with(&[long], |_: &_| Slow, notify)
         .unwrap()
         .file;
     let (end_tx, mut end_rx) = tokio::sync::mpsc::unbounded_channel();
@@ -499,7 +505,7 @@ async fn stopping_one_file_goes_on_with_the_next_and_it_starts_again() {
         .service
         .start_with(
             &[fixture("jfk.mkv"), fixture("jfk-1080p.mp4")],
-            Stub::default,
+            |_: &_| Stub::default(),
             notify,
         )
         .unwrap();
@@ -531,6 +537,31 @@ async fn stopping_one_file_goes_on_with_the_next_and_it_starts_again() {
         (ended.file, ended.phase, ended.cues),
         (later, Phase::Done, 1)
     );
+
+    // A paused file goes on from where it stopped: its subtitles so far
+    // stay, the new ones follow them in the file's time.
+    let paused = going
+        .finished
+        .iter()
+        .find(|f| f.file == long_file)
+        .unwrap()
+        .clone();
+    let before = job.service.cues(Some(long_file));
+    let on = job.service.resume(Some(long_file));
+    assert_eq!((on.phase, on.file), (Phase::Running, long_file));
+    assert_eq!(on.cues, paused.cues);
+    assert!(on.done_ms > 0, "{on:?}");
+    for _ in 0..200 {
+        if job.service.status().cues > paused.cues {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    let again = job.service.cancel_file(long_file);
+    assert!(again.cues > paused.cues, "{again:?}");
+    let after = job.service.cues(Some(long_file));
+    assert_eq!(after[..before.len()], before[..]);
+    assert!(after[before.len()].start_ms >= before.last().unwrap().end_ms);
 
     // Taken off the list, a file's subtitles go with it.
     assert!(job.service.media(Some(long_file)).is_some());

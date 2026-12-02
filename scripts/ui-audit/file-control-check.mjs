@@ -50,7 +50,9 @@ await pg.goto(srv.url('/file/')); await wait(pg, 1000);
 
 const choice = pg.locator('[data-part="file-choice"]');
 const openList = async () => { if (await pg.getByRole('menu').count()) return; await choice.locator('button').first().click(); await pg.getByRole('menuitem').first().waitFor({ timeout: 2000 }); };
-const entryText = async (name) => (await pg.getByRole('menuitem').filter({ hasText: name }).first().innerText()).replace(/\s+/g, ' ');
+/** 要素の文字＋状態の図標の説明（aria-label）。 */
+const described = (loc) => loc.evaluate((el) => [el.innerText, ...[...el.querySelectorAll('[role=img][aria-label]')].map((x) => x.getAttribute('aria-label'))].join(' ').replace(/\s+/g, ' '));
+const entryText = async (name) => described(pg.getByRole('menuitem').filter({ hasText: name }).first());
 const bar = pg.locator('[data-part="file-bar"]');
 const row = (name) => pg.locator('[data-part="menu-row"]').filter({ hasText: name });
 const headerButton = (key) => pg.locator('[data-part="menu-header"]').getByRole('button', { name: l(key) });
@@ -58,17 +60,19 @@ const headerButton = (key) => pg.locator('[data-part="menu-header"]').getByRole(
 // 1. 表示中のファイル（alpha.pdf）の中止：残りのページは対象外、他のファイル（beta.pdf）は継続
 await pg.getByRole('button', { name: l('file:open_file') }).first().click();
 await pg.waitForFunction(() => window.__pages.length > 0, null, { timeout: 8000 });
-await bar.getByRole('button', { name: l('common:cancel'), exact: true }).click();
+await bar.getByRole('button', { name: l('file-subtitle:pause'), exact: true }).click();
 await pg.waitForFunction(() => window.__pages.filter((x) => x.startsWith('beta')).length === 3, null, { timeout: 8000 });
 await wait(pg, 700);
 const alpha = await pg.evaluate(() => window.__pages.filter((x) => x.startsWith('alpha')));
 expect(alpha.length < 3, `中止したファイルの残りのページは対象外（alpha の翻訳要求 ${alpha.join(', ')}）`);
 expect(await bar.getByRole('button', { name: l('subtitle:resume') }).count() === 1, '中止したファイルに再開ボタン');
-expect((await bar.innerText()).includes(l('file-subtitle:phase_cancelled')), '対象欄の状態に中止を表示');
+expect(!(await described(bar)).includes(l('file-subtitle:phase_running')), `一時停止のファイルは状態の図標なし（${await described(bar)}）`);
 await openList();
 const stoppedText = await entryText('alpha.pdf');
-expect(stoppedText.includes(l('file-subtitle:phase_cancelled')), `一覧の状態に中止を表示（${stoppedText}）`);
-expect((await entryText('beta.pdf')).includes('3／3'), `他のファイルは翻訳を継続（${await entryText('beta.pdf')}）`);
+const motionOf = (name) => pg.getByRole('menuitem').filter({ hasText: name }).first().evaluate((el) => [...el.querySelectorAll('[role=img]')].map((x) => x.className.split(' ').filter((c) => ['spin', 'wait', 'blink'].includes(c)).join('')).filter(Boolean));
+expect(JSON.stringify(await motionOf('alpha.pdf')) === '["blink"]', `一時停止のファイルは件数の点滅（${JSON.stringify(await motionOf('alpha.pdf'))}）`);
+expect(!stoppedText.includes(l('file-subtitle:phase_running')) && !stoppedText.includes(l('file-subtitle:phase_cancelled')), `一覧の一時停止のファイルは状態の文字・図標なし（${stoppedText}）`);
+expect((await entryText('beta.pdf')).includes('3/3'), `他のファイルは翻訳を継続（${await entryText('beta.pdf')}）`);
 if (out) await pg.screenshot({ path: `${out}/sheet-stopped.png` });
 await pg.keyboard.press('Escape');
 
@@ -85,6 +89,12 @@ await openList();
 // 行の配置：状態の直後に切替（全ページ翻訳済みは空き枠）、右端に除外
 const slots = await row('alpha.pdf').locator('button').evaluateAll((bs) => bs.map((b) => [b.dataset.action ?? 'main', getComputedStyle(b).visibility]));
 expect(JSON.stringify(slots) === JSON.stringify([['main', 'visible'], ['toggle', 'hidden'], ['remove', 'visible']]), `行の操作の配置（${JSON.stringify(slots)}）`);
+// 列の整列：全行の状態・件数・操作の列の左端が一致、区切り文字なし
+const columnsOf = () => pg.locator('[data-part="menu-row"]').evaluateAll((rows) => rows.map((r) => [...r.querySelectorAll('.detail, .act')].map((c) => Math.round(c.getBoundingClientRect().left))));
+const cols = await columnsOf();
+expect(cols.length > 1 && cols.every((c) => JSON.stringify(c) === JSON.stringify(cols[0])), `一覧の列の整列（${JSON.stringify(cols)}）`);
+const menuText = await pg.getByRole('menu').innerText();
+expect(!/[・·•]/.test(menuText + (await bar.innerText())), `区切り文字なし（${menuText.replace(/\s+/g, ' ')}）`);
 if (out) await pg.screenshot({ path: `${out}/list-rows.png` });
 await row('alpha.pdf').locator('[data-action="remove"]').click();
 await choice.filter({ hasText: 'beta.pdf' }).waitFor({ timeout: 3000 }).catch(() => {});
@@ -112,7 +122,7 @@ await pg.evaluate((u) => window.__emit('moonlens://file-subtitle', u), { status:
 await openList();
 await pg.getByRole('menuitem').filter({ hasText: 'talk.mp4' }).click();
 await choice.filter({ hasText: 'talk.mp4' }).waitFor({ timeout: 3000 });
-await bar.getByRole('button', { name: l('common:cancel'), exact: true }).click();
+await bar.getByRole('button', { name: l('file-subtitle:pause'), exact: true }).click();
 await pg.waitForFunction(() => window.__calls.length > 0, null, { timeout: 3000 });
 let calls = await pg.evaluate(() => window.__calls);
 expect(calls[0].cmd === 'cancel_file_subtitle' && calls[0].file === 1, `処理中のファイル単位の中止（${JSON.stringify(calls[0])}）`);
@@ -120,6 +130,7 @@ await wait(pg, 300);
 expect(await bar.getByRole('button', { name: l('subtitle:resume') }).count() === 1, '中止したファイルの表示を維持、再開ボタン');
 await openList();
 expect((await entryText('next.mp4')).includes(l('file-subtitle:phase_running')), `後続のファイルは処理を継続（${await entryText('next.mp4')}）`);
+expect((await motionOf('next.mp4')).includes('spin'), `処理中のファイルは図標の回転（${JSON.stringify(await motionOf('next.mp4'))}）`);
 if (out) await pg.screenshot({ path: `${out}/media-stopped.png` });
 expect(await headerButton('file:resume_all').count() === 0, '処理中は全ファイルの中止のみ表示');
 await headerButton('file:stop_all').click();
@@ -141,8 +152,8 @@ await pg.evaluate((u) => window.__emit('moonlens://file-subtitle', u), { status:
 await openList();
 await pg.getByRole('menuitem').filter({ hasText: 'next.mp4' }).click();
 await choice.filter({ hasText: 'next.mp4' }).waitFor({ timeout: 3000 });
-expect((await bar.innerText()).includes(l('file-subtitle:queued')), '待機中のファイルを表示');
-expect(await bar.getByRole('button', { name: l('common:cancel'), exact: true }).count() === 1, '待機中のファイルに中止ボタン');
+expect((await described(bar)).includes(l('file-subtitle:queued')), '待機中のファイルを表示');
+expect(await bar.getByRole('button', { name: l('file-subtitle:pause'), exact: true }).count() === 1, '待機中のファイルに一時停止ボタン');
 if (out) await pg.screenshot({ path: `${out}/media-queued.png` });
 
 // 他のファイル（処理中の talk.mp4）の行の中止：表示中のファイル（next.mp4）を維持

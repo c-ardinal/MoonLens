@@ -67,7 +67,7 @@ async fn main() -> anyhow::Result<()> {
 
     let started = Instant::now();
     let (duration_ms, rx) =
-        file_subtitle::open(&path).map_err(|e| anyhow::anyhow!("cannot open: {e:?}"))?;
+        file_subtitle::open(&path, 0).map_err(|e| anyhow::anyhow!("cannot open: {e:?}"))?;
     eprintln!("audio track: {duration_ms:?} ms");
     let lines = Mutex::new(Vec::new());
     let emit = |event: Event| match event {
