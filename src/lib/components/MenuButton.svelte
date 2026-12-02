@@ -153,6 +153,8 @@
     max-width: min(48rem, 90vw);
   }
   .menu button {
+    /* 最大高の超過時はメニュー内のスクロール（項目の縮小なし） */
+    flex-shrink: 0;
     overflow: hidden;
     text-overflow: ellipsis;
   }
