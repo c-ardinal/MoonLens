@@ -14,6 +14,9 @@ import { t } from './i18n';
 
 export type Feature = 'translate' | 'ocr' | 'assistant' | 'asr';
 
+/** 利用用途：業務用途は翻訳の推奨を商用利用可のモデルへ変更。 */
+export type Usage = 'personal' | 'business';
+
 /** 選択肢 1 件。取得・未取得は内部状態（表示はラジオ選択が主体）。 */
 export interface Choice {
   id: string;
@@ -118,13 +121,18 @@ function initial(choices: Choice[], recommended: string | undefined, current: st
   return choices[0]?.id ?? '';
 }
 
-/** 初回セットアップの機能別選択肢。初期選択は推奨モデル。 */
+/** 初回セットアップの機能別選択肢。初期選択は利用用途に応じた推奨モデル。 */
 export function buildFeatures(
   llm: LlmModels,
   asr: AsrModels,
   ocr: OcrModelsStatus,
-  rec: Recommendation | null
+  recommendation: Recommendation | null,
+  usage: Usage = 'personal'
 ): FeaturePlan[] {
+  const rec =
+    recommendation && usage === 'business'
+      ? { ...recommendation, translate: recommendation.translate_business }
+      : recommendation;
   const translate = llm.models.map(pick);
   const assistant = llm.models.filter((m) => m.style === 'chat_template').map(pick);
   const speech = asr.models.map(pick);

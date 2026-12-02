@@ -6,6 +6,7 @@
   import LicenseConsent from '$lib/components/LicenseConsent.svelte';
   import { LICENSES } from '$lib/licenses';
   import { slant } from '$lib/pixel/slant';
+  import { replay, wheelStep, type Effect } from '$lib/pixel/transition';
   import {
     cancelAsrDownload,
     cancelLlmDownload,
@@ -20,7 +21,11 @@
     onLlmProgress,
     onModelProgress,
     selectAsrModel,
-    selectLlmModel
+    selectLlmModel,
+    type AsrModels,
+    type LlmModels,
+    type OcrModelsStatus,
+    type Recommendation
   } from '$lib/ipc';
   import { systemProfile } from '$lib/system-profile.svelte';
   import {
@@ -32,23 +37,42 @@
     pendingConsents,
     totalBytes,
     type DownloadItem,
-    type FeaturePlan
+    type Feature,
+    type FeaturePlan,
+    type Usage
   } from '$lib/model-setup';
   import { errorText } from '$lib/errors';
   import { setupGate } from '$lib/setup-gate.svelte';
 
-  type Step = 'check' | 'select' | 'consent' | 'download';
+  /** plan（推奨構成）・custom（機能別の選択）は手順表示上「モデル選定」。 */
+  type Step = 'check' | 'plan' | 'custom' | 'consent' | 'download';
   type ItemState = 'wait' | 'run' | 'done' | 'error' | 'cancel';
 
   /** title は文言のキー ID（表示時に `t()` で取得）。 */
-  const STEPS: { id: Step; title: string }[] = [
+  const STEPS: { id: Exclude<Step, 'plan' | 'custom'> | 'select'; title: string }[] = [
     { id: 'check', title: 'setup:hardware_check' },
     { id: 'select', title: 'setup:choose_models' },
     { id: 'consent', title: 'setup:licence' },
     { id: 'download', title: 'setup:download' }
   ];
 
+  const USAGES: { id: Usage; title: string }[] = [
+    { id: 'personal', title: 'setup:personal_use' },
+    { id: 'business', title: 'setup:business_use' }
+  ];
+  /** 画面の並び順（切替アニメーションの方向判定）。 */
+  const ORDER: Step[] = ['check', 'plan', 'custom', 'consent', 'download'];
+
   let step = $state<Step>('check');
+  const shownStep = $derived(step === 'plan' || step === 'custom' ? 'select' : step);
+  /** 利用用途（診断中に選択、未選択では次へ不可）。 */
+  let usage = $state<Usage | null>(null);
+  /** カスタム画面の表示中の機能タブ。 */
+  let tab = $state<Feature>('translate');
+  /** 取得状況の一覧（用途の選択後に選択肢を構築）。 */
+  let lists: { llm: LlmModels; asr: AsrModels; ocr: OcrModelsStatus } | null = null;
+  /** 選択肢の構築時の用途（同一用途での再訪時は選択内容を保持）。 */
+  let builtFor: Usage | null = null;
   let loadError = $state<string | null>(null);
   let features = $state<FeaturePlan[]>([]);
   /** 同意済みのライセンス id（取得前の許諾確認の要否判定）。 */
@@ -81,17 +105,36 @@
   );
 
   const keyOf = (d: DownloadItem) => `${d.kind}:${d.id}`;
+  const choiceOf = (f: FeaturePlan) => f.choices.find((c) => c.id === f.selected);
+  const stepMotion = (a: Step, b: Step): Effect => (ORDER.indexOf(b) >= ORDER.indexOf(a) ? 'slide-left' : 'slide-right');
+  const tabMotion = (a: Feature, b: Feature): Effect =>
+    features.findIndex((f) => f.feature === b) >= features.findIndex((f) => f.feature === a) ? 'slide-left' : 'slide-right';
 
+  /** 取得状況の読込。用途の選択済みなら選択肢を再構築。 */
   async function load() {
     loadError = null;
     try {
       const [llm, asr, ocr] = await Promise.all([listLlmModels(), listAsrModels(), ocrModelsStatus()]);
       const r = await systemProfile.reload();
+      lists = { llm, asr, ocr };
       accepted = llm.accepted_licenses;
-      features = buildFeatures(llm, asr, ocr, r?.recommended ?? null);
+      if (usage) build(usage, r?.recommended ?? null);
     } catch (e) {
       loadError = errorText(e);
     }
+  }
+
+  function build(u: Usage, rec: Recommendation | null) {
+    if (!lists) return;
+    features = buildFeatures(lists.llm, lists.asr, lists.ocr, rec, u);
+    builtFor = u;
+  }
+
+  /** 機能別タブの移動（ホイール操作）。 */
+  function wheelTab(delta: 1 | -1) {
+    const i = features.findIndex((f) => f.feature === tab);
+    const next = features[i + delta];
+    if (next) tab = next.feature;
   }
 
   onMount(async () => {
@@ -168,10 +211,12 @@
     if (!pending.length) run();
   }
 
-  /** モデル選定へ移行：空き容量を再取得（診断後の容量変化を反映）。 */
-  async function toSelect() {
-    step = 'select';
-    await systemProfile.reload();
+  /** 推奨構成へ移行：空き容量を再取得（診断後の容量変化を反映）。用途の変更時のみ選択肢を再構築。 */
+  async function toPlan() {
+    if (!usage) return;
+    const r = await systemProfile.reload();
+    if (builtFor !== usage) build(usage, r?.recommended ?? null);
+    step = 'plan';
   }
 
   function cancel() {
@@ -184,7 +229,7 @@
   /** 取得失敗後のモデル選定への復帰：取得状況を再読込（取得済みの選択は反映済み）。 */
   async function backToSelect() {
     // 取得段階から先に離脱（キューの消去で「完了」表示・開始ボタンが一時的に出現するのを防止）。
-    step = 'select';
+    step = 'plan';
     reloading = true;
     queue = [];
     states = {};
@@ -214,69 +259,104 @@
     <div class="page-title"><PixelTitle text={t('common:setup')} tag="h1" height={40} fit /></div>
     <ol class="steps" aria-label={t('setup:steps')}>
       {#each STEPS as s, i (s.id)}
-        <li aria-current={step === s.id ? 'step' : undefined}>{i + 1} {t(s.title)}</li>
+        <li aria-current={shownStep === s.id ? 'step' : undefined}>{i + 1} {t(s.title)}</li>
       {/each}
     </ol>
   </header>
 
-  <main class="body scrollbar-minimal">
+  <main class="body scrollbar-minimal" class:framed={step === 'plan' || step === 'custom'} use:replay={{ key: step, effect: stepMotion }}>
     {#if loadError}
       <p class="px-win error" role="alert">{t('setup:could_not_load_loaderror', { loadError })}</p>
     {:else if step === 'check'}
-      <section class="px-win panel" aria-labelledby="hw-title">
-        <span class="px-win-title px-chip" data-tone="amber" id="hw-title" use:slant>{t('setup:this_pc')}</span>
-        {#if !report}
-          <p class="muted">{t('setup:checking')}</p>
-        {:else}
-          <dl class="hw">
-            {#each lines as l (l.label)}
-              <dt>{l.label}</dt>
-              <dd>{l.value}</dd>
-            {/each}
-          </dl>
-        {/if}
-      </section>
-      {#if report && !report.profile.cpu_supported}
-        <p class="px-win error" role="alert">{t('user-error:unsupported_cpu_avx2_and_fma_required')}</p>
-      {/if}
-      <p class="lead">
-        {t('setup:recommends_a_model_for_each_feature_from')}
-      </p>
-    {:else if step === 'select'}
-      <p class="lead">{t('setup:choose_a_model_for_each_feature_the')}</p>
-      {#each features as f (f.feature)}
-        <section class="px-win panel" aria-labelledby="f-{f.feature}">
-          <span class="px-win-title px-chip" data-tone="amber" id="f-{f.feature}" use:slant>{t(f.title)}</span>
-          <div class="fhead">
-            <p class="muted">{f.reason ? t('setup:why_recommended_reason', { reason: t(f.reason) }) : ''}</p>
-            {#if !f.required}
-              <label class="opt">
-                <input type="checkbox" bind:checked={f.enabled} />
-                {t('setup:download_now')}
-              </label>
-            {/if}
-          </div>
-          <div role="radiogroup" aria-labelledby="f-{f.feature}" class:off={!f.enabled}>
-            {#each f.choices as c (c.id)}
-              <button
-                class="spick choice"
-                role="radio"
-                aria-checked={f.selected === c.id}
-                disabled={!f.enabled}
-                onclick={() => (f.selected = c.id)}
-              >
+      <div class="check">
+        <section class="px-win panel" aria-labelledby="hw-title">
+          <span class="px-win-title px-chip" data-tone="amber" id="hw-title" use:slant>{t('setup:this_pc')}</span>
+          {#if !report}
+            <p class="muted">{t('setup:checking')}</p>
+          {:else}
+            <dl class="hw">
+              {#each lines as l (l.label)}
+                <dt>{l.label}</dt>
+                <dd>{l.value}</dd>
+              {/each}
+            </dl>
+          {/if}
+        </section>
+        <section class="px-win panel" aria-labelledby="use-title">
+          <span class="px-win-title px-chip" data-tone="amber" id="use-title" use:slant>{t('setup:usage')}</span>
+          <div role="radiogroup" aria-labelledby="use-title" class="usage">
+            {#each USAGES as u (u.id)}
+              <button class="spick choice" role="radio" aria-checked={usage === u.id} onclick={() => (usage = u.id)}>
                 <span class="sradio" aria-hidden="true"></span>
-                <span class="name">{c.label}</span>
-                {#if c.id === f.recommended}<span class="stag rec">{t('common:recommended')}</span>{/if}
-                <span class="size">{c.installed ? t('common:downloaded') : formatBytes(c.size)}</span>
+                <span class="name">{t(u.title)}</span>
               </button>
             {/each}
           </div>
-          {#if !f.enabled}
-            <p class="muted">{t('setup:you_can_download_it_later_from_the')}</p>
-          {/if}
         </section>
-      {/each}
+      </div>
+      {#if report && !report.profile.cpu_supported}
+        <p class="px-win error" role="alert">{t('user-error:unsupported_cpu_avx2_and_fma_required')}</p>
+      {/if}
+    {:else if step === 'plan'}
+      <section class="px-win panel plan-panel" aria-labelledby="plan-title">
+        <span class="px-win-title px-chip" data-tone="amber" id="plan-title" use:slant>{t('setup:recommended_setup')}</span>
+        <ul class="plan">
+          {#each features as f (f.feature)}
+            {@const c = choiceOf(f)}
+            <li class:off={!f.enabled}>
+              <span class="feat">{t(f.title)}</span>
+              <span class="name">{c?.label ?? ''}</span>
+              <span class="size">{c ? (c.installed ? t('common:downloaded') : formatBytes(c.size)) : ''}</span>
+            </li>
+          {/each}
+        </ul>
+      </section>
+    {:else if step === 'custom'}
+      {@const f = features.find((x) => x.feature === tab) ?? features[0]}
+      <section class="tabbed" aria-label={t('setup:choose_models')}>
+        <div class="frame" aria-hidden="true"></div>
+        <div class="subtabs" role="tablist" aria-label={t('setup:choose_models')} use:wheelStep={wheelTab}>
+          {#each features as x (x.feature)}
+            <button class="subtab" role="tab" aria-selected={x.feature === f?.feature} onclick={() => (tab = x.feature)}>
+              {t(x.title)}
+            </button>
+          {/each}
+        </div>
+        <div class="scroll scrollbar-minimal" role="tabpanel">
+          {#if f}
+            <div use:replay={{ key: f.feature, effect: tabMotion }}>
+              <div class="fhead">
+                <p class="muted">{f.reason ? t('setup:why_recommended_reason', { reason: t(f.reason) }) : ''}</p>
+                {#if !f.required}
+                  <label class="opt">
+                    <input type="checkbox" bind:checked={f.enabled} />
+                    {t('setup:download_now')}
+                  </label>
+                {/if}
+              </div>
+              <div role="radiogroup" aria-label={t(f.title)} class:off={!f.enabled}>
+                {#each f.choices as c (c.id)}
+                  <button
+                    class="spick choice"
+                    role="radio"
+                    aria-checked={f.selected === c.id}
+                    disabled={!f.enabled}
+                    onclick={() => (f.selected = c.id)}
+                  >
+                    <span class="sradio" aria-hidden="true"></span>
+                    <span class="name">{c.label}</span>
+                    {#if c.id === f.recommended}<span class="stag rec">{t('common:recommended')}</span>{/if}
+                    <span class="size">{c.installed ? t('common:downloaded') : formatBytes(c.size)}</span>
+                  </button>
+                {/each}
+              </div>
+              {#if !f.enabled}
+                <p class="muted">{t('setup:you_can_download_it_later_from_the')}</p>
+              {/if}
+            </div>
+          {/if}
+        </div>
+      </section>
     {:else if step === 'consent'}
       {#each pending as id (id)}
         <section class="px-win panel" aria-labelledby="lc-{id}">
@@ -285,7 +365,7 @@
             license={id}
             cancelLabel={t('setup:back')}
             onaccepted={() => onAccepted(id)}
-            oncancel={() => (step = 'select')}
+            oncancel={() => (step = 'plan')}
           />
         </section>
       {/each}
@@ -320,14 +400,17 @@
 
   <footer class="actions">
     {#if step === 'check'}
-      <button class="px-btn primary" disabled={(!report && !loadError) || report?.profile.cpu_supported === false} onclick={toSelect}>{t('setup:next')}</button>
-    {:else if step === 'select'}
+      <button class="px-btn primary" disabled={!report || !usage || report.profile.cpu_supported === false} onclick={toPlan}>{t('setup:next')}</button>
+    {:else if step === 'plan' || step === 'custom'}
       <p class="sum" class:warn={short}>
         {free != null
           ? t('setup:total_total_free_free', { total: formatBytes(total), free: formatBytes(free) })
           : t('setup:total_total', { total: formatBytes(total) })}{short ? t('setup:not_enough_free_space') : ''}
       </p>
-      <button class="px-btn" onclick={() => (step = 'check')}>{t('setup:back')}</button>
+      <button class="px-btn" onclick={() => (step = step === 'custom' ? 'plan' : 'check')}>{t('setup:back')}</button>
+      {#if step === 'plan'}
+        <button class="px-btn" onclick={() => (step = 'custom')}>{t('setup:customize')}</button>
+      {/if}
       <button class="px-btn primary" disabled={short || reloading} onclick={approve}>
         {planned.length ? t('setup:accept_and_download') : t('setup:apply')}
       </button>
@@ -392,6 +475,94 @@
   }
   .panel {
     padding-top: var(--ml-sp-7);
+  }
+  /* 推奨構成・カスタム：枠を固定し、内容のみスクロール（枠の見切れ防止） */
+  .body.framed {
+    overflow: hidden;
+  }
+  .plan {
+    display: grid;
+    grid-template-columns: max-content minmax(0, 1fr) max-content;
+    column-gap: var(--ml-sp-6);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .plan li {
+    display: grid;
+    grid-column: 1 / -1;
+    grid-template-columns: subgrid;
+    align-items: center;
+    min-height: var(--ml-sp-12);
+    border-bottom: 2px dotted var(--ml-px-dim);
+  }
+  .plan li:last-child {
+    border-bottom: 0;
+  }
+  .plan .feat {
+    color: var(--ml-px-amber);
+  }
+  .plan .name {
+    color: var(--ml-px-cream);
+  }
+  .plan .size {
+    color: var(--ml-px-mid);
+    text-align: right;
+    white-space: nowrap;
+  }
+  .tabbed {
+    position: relative;
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr);
+    flex: 1;
+    min-height: 0;
+    /* 枠線（.frame）の領域を確保：内部の余白を枠線の内側から計測 */
+    border: 2px solid transparent;
+  }
+  .frame {
+    position: absolute;
+    inset: -2px;
+    background: var(--ml-px-black);
+    border-top: 2px solid var(--ml-px-bone);
+    border-left: 2px solid var(--ml-px-bone);
+    border-right: 2px solid var(--ml-px-dim);
+    border-bottom: 2px solid var(--ml-px-dim);
+  }
+  .subtabs {
+    position: relative;
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--ml-sp-1);
+    padding: var(--ml-sp-3) var(--ml-sp-7) 0;
+    border-bottom: 2px solid var(--ml-px-dim);
+  }
+  .subtab {
+    padding: 0 var(--ml-sp-4);
+    line-height: var(--ml-sp-10);
+    color: var(--ml-px-mid);
+    white-space: nowrap;
+  }
+  .subtab:hover {
+    background: var(--ml-px-dim);
+    color: var(--ml-px-cream);
+  }
+  .subtab[aria-selected='true'] {
+    background: var(--ml-px-amber);
+    color: var(--ml-px-black);
+  }
+  .scroll {
+    position: relative;
+    min-height: 0;
+    overflow-x: hidden;
+    overflow-y: auto;
+    padding: var(--ml-sp-3) var(--ml-sp-7) var(--ml-sp-4);
+  }
+  /* 構成診断：診断結果と利用用途を横並び（既定寸法で本文のスクロールを回避） */
+  .check {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(max-content, 30%);
+    align-items: start;
+    gap: var(--ml-sp-6);
   }
   .lead {
     margin: 0;

@@ -83,6 +83,7 @@ const mockPlamoMissing = (ts, lang) => {
     accelerator: null,
     recommended: {
       translate: { model: 'plamo-3-translate-2b', reason: 'setup:high_quality_and_fast_runs_comfortably_on' },
+      translate_business: { model: 'hy-mt3-1.8b', reason: 'setup:commercial_use_allowed' },
       assistant: { model: 'gemma-4-e4b', reason: 'setup:high_quality_and_fast_runs_comfortably_on' },
       ocr: { model: 'ppocr', reason: '' },
       asr: { model: 'whisper-small', reason: '' }
@@ -249,7 +250,13 @@ export async function walkMain(browser, url, { textSize = 'medium', width = 1280
   const ctx2 = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: scale, reducedMotion: 'reduce' });
   await ctx2.addInitScript(init('main', mockPlamoMissing(textSize, lang)));
   pg = await ctx2.newPage(); await pg.goto(url('/setup/')); await wait(pg, 1200);
-  await reach('setup-select', async () => { await pg.getByRole('button', { name: l('setup:next') }).click({ timeout: 3000 }); await pg.getByRole('radiogroup').first().waitFor({ timeout: 3000 }); }); await visit(pg, 'setup-select');
+  await reach('setup-usage', async () => { await pg.getByRole('radio', { name: l('setup:personal_use') }).click({ timeout: 3000 }); }); await visit(pg, 'setup-usage');
+  await reach('setup-plan', async () => { await pg.getByRole('button', { name: l('setup:next') }).click({ timeout: 3000 }); await pg.getByRole('button', { name: l('setup:customize') }).waitFor({ timeout: 3000 }); }); await visit(pg, 'setup-plan');
+  // カスタム：機能別タブを全件巡回
+  await reach('setup-custom', async () => { await pg.getByRole('button', { name: l('setup:customize') }).click({ timeout: 3000 }); await pg.getByRole('tablist').waitFor({ timeout: 3000 }); }); await visit(pg, 'setup-custom');
+  for (const key of ['common:text_recognition', 'common:explain_summarize', 'common:speech_recognition']) {
+    await reach(`setup-custom-${key}`, async () => { await pg.getByRole('tab', { name: l(key) }).click({ timeout: 3000 }); }); await visit(pg, `setup-custom-${key}`);
+  }
   await reach('setup-consent', async () => { await pg.getByRole('button', { name: l('setup:accept_and_download') }).click({ timeout: 3000 }); await pg.getByRole('checkbox').waitFor({ timeout: 3000 }); }); await visit(pg, 'setup-consent');
   await pg.getByRole('checkbox').check(); await wait(pg, 200); await visit(pg, 'setup-consent-checked');
   await ctx2.close();
