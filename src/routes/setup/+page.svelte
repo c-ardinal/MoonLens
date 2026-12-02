@@ -89,7 +89,7 @@
   /** 取得失敗後の選定復帰で再読込中（確定操作を無効化）。 */
   let reloading = $state(false);
   let current = $state<DownloadItem | null>(null);
-  /** 待ち時間用パズルの浮動パネル（取得開始時に表示、閉じても再表示可）。 */
+  /** 待ち時間用パズルの浮動パネル（任意機能：利用者の操作時のみ表示）。 */
   let gameOpen = $state(false);
   const unlisteners: (() => void)[] = [];
 
@@ -186,7 +186,6 @@
       queue = planned;
       states = Object.fromEntries(queue.map((d) => [keyOf(d), 'wait' as ItemState]));
       step = 'download';
-      gameOpen = queue.length > 0;
     }
     running = true;
     // eslint-disable-next-line svelte/prefer-svelte-reactivity -- 再描画の対象外（内部管理用）
@@ -474,7 +473,8 @@
     {:else if step === 'consent'}
       <p class="sum">{t('setup:names_the_download_starts_once_you_agree', { names: pending.map((id) => (LICENSES[id] ? t(LICENSES[id].title) : id)).join(t('common:list_separator')) })}</p>
     {:else if running}
-      <button class="px-btn" onclick={() => (gameOpen = true)}>{t('setup:mini_game')}</button>
+      <!-- 任意機能：取得の操作（中止）から離して左端へ配置 -->
+      <button class="px-btn optional" onclick={() => (gameOpen = true)}>{t('setup:mini_game')}</button>
       <button class="px-btn" disabled={current?.kind === 'ocr'} onclick={cancel}>{t('common:cancel')}</button>
     {:else}
       {#if failed}
@@ -868,6 +868,9 @@
     border-color: var(--ml-px-amber);
     background: var(--ml-px-amber);
     color: var(--ml-px-black);
+  }
+  .px-btn.optional {
+    margin-right: auto;
   }
   .px-btn:disabled {
     opacity: 0.4;
