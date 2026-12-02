@@ -16,6 +16,8 @@ export interface BatchDeps<R> {
   done(index: number, target: string): boolean;
   /** 項目の現在の入力の識別（回転等）。識別の異なる処理中の翻訳は表示の要求と非共有。 */
   variant?(index: number): string | number;
+  /** 項目の保留（ファイル単位の中止）：一括翻訳の対象外、表示の要求のみ処理。 */
+  held?(index: number): boolean;
 }
 
 type Waiter<R> = { ok: (r: R) => void; fail: (e: unknown) => void };
@@ -137,6 +139,44 @@ export class SheetBatch<R> {
     this.stopped = true;
   }
 
+  /** 範囲（`from`〜`to` の前）の失敗の解除と処理の再開（ファイル単位の再開・再試行）。 */
+  retry(from: number, to: number) {
+    for (let i = from; i < to; i++) this.#failures.delete(i);
+    this.failed = this.#failures.size;
+    if (this.#target != null && !this.stopped) this.#kick();
+  }
+
+  /**
+   * 範囲（`from`〜`to` の前）の項目の一覧からの除外：当該項目の要求・失敗は破棄、
+   * 後続の項目の番号は詰めて維持（`total`：除外後の項目数）。
+   */
+  remove(from: number, to: number, total: number) {
+    const count = to - from;
+    const shift = (i: number) => (i >= to ? i - count : i);
+    const gone = (i: number) => i >= from && i < to;
+    this.#requests = this.#requests.filter((r) => {
+      if (!gone(r.index)) return true;
+      r.waiters.forEach((w) => w.fail(new BatchReset()));
+      return false;
+    });
+    for (const r of this.#requests) r.index = shift(r.index);
+    const cur = this.#current;
+    if (cur) {
+      if (gone(cur.index)) {
+        // 処理中の除外項目：結果は破棄（失敗の記録も対象外）
+        cur.waiters.forEach((w) => w.fail(new BatchReset()));
+        cur.waiters = [];
+        cur.index = -1;
+      } else cur.index = shift(cur.index);
+    }
+    const failures = [...this.#failures].filter((i) => !gone(i)).map(shift);
+    this.#failures.clear();
+    failures.forEach((i) => this.#failures.add(i));
+    this.failed = this.#failures.size;
+    this.total = total;
+    this.#count();
+  }
+
   /** 再開：未翻訳の項目を先頭から処理。 */
   resume() {
     this.stopped = false;
@@ -182,6 +222,7 @@ export class SheetBatch<R> {
     const target = this.#target;
     if (this.stopped || target == null) return null;
     for (let i = 0; i < this.total; i++) {
+      if (this.#deps.held?.(i)) continue;
       if (!this.#failures.has(i) && !this.#deps.done(i, target)) return { index: i, target, variant: this.#variant(i), run: 0, waiters: [] };
     }
     return null;
@@ -189,7 +230,7 @@ export class SheetBatch<R> {
 
   /** 失敗の記録（現在の訳文言語の要求のみ、切替前の言語の結果は対象外）。 */
   #settle(req: Request<R>, ok: boolean) {
-    if (req.target !== this.#target) return;
+    if (req.target !== this.#target || req.index < 0) return;
     if (ok) this.#failures.delete(req.index);
     else this.#failures.add(req.index);
   }
@@ -211,7 +252,7 @@ export class SheetBatch<R> {
           const r = await this.#deps.translate(req.index, req.target, req.run, req.bytes);
           if (generation !== this.#generation) return;
           // 未翻訳のブロックが残る結果（途中の失敗）は失敗扱い（表示は部分結果、再開時に再試行）
-          this.#settle(req, this.#deps.done(req.index, req.target));
+          this.#settle(req, req.index >= 0 && this.#deps.done(req.index, req.target));
           req.waiters.forEach((w) => w.ok(r));
         } catch (e) {
           if (generation !== this.#generation) return;

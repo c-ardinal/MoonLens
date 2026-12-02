@@ -48,4 +48,19 @@ describe('SheetCache', () => {
     cache.clear();
     expect(cache.size).toBe(0);
   });
+
+  it('drops the matching keys, including one still being made', async () => {
+    const cache = new SheetCache<string>(100, (v) => v.length);
+    await cache.get('0|/a.png', async () => 'aaaa');
+    await cache.get('0|/b.png', async () => 'bbbb');
+    let finish!: (v: string) => void;
+    const pending = cache.get('90|/a.png', () => new Promise<string>((ok) => (finish = ok)));
+    cache.drop((key) => key.endsWith('|/a.png'));
+    finish('cc');
+    await pending;
+    expect(cache.has('0|/a.png')).toBe(false);
+    expect(cache.has('90|/a.png')).toBe(false);
+    expect(cache.has('0|/b.png')).toBe(true);
+    expect(cache.size).toBe(1);
+  });
 });

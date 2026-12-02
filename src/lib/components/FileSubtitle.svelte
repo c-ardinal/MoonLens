@@ -4,7 +4,7 @@
   import PixelTitle from '$lib/components/PixelTitle.svelte';
   import MediaPlayer from '$lib/components/MediaPlayer.svelte';
   import { goto } from '$app/navigation';
-  import { FileDown, FolderOpen, Square } from 'lucide-svelte';
+  import { FileDown, FolderOpen, Play, Square } from 'lucide-svelte';
   import FileBar from '$lib/components/FileBar.svelte';
   import MenuButton from '$lib/components/MenuButton.svelte';
   import {
@@ -39,9 +39,10 @@
     dragging = false,
     files,
     onpick,
-    onstop
+    onstop,
+    onresume
   }: {
-    /** 表示対象のファイルの状態（処理中・終了済み）。 */
+    /** 表示対象のファイルの状態（待機中・処理中・終了済み）。 */
     status: FileSubtitleJob;
     /** 生成済みの字幕の全件（開始時刻の昇順）。 */
     cues: FileSubtitleCue[];
@@ -53,7 +54,10 @@
     /** 対象欄のファイル一覧（複数ファイルの切替）。 */
     files?: FileChoice;
     onpick: () => void;
+    /** 表示中のファイルの中止（待機中は待機の取消）。 */
     onstop: () => void;
+    /** 表示中の中止・失敗のファイルの再開（先頭から）。 */
+    onresume: () => void;
   } = $props();
 
   let content = $state<SubtitleExportContent>('translated');
@@ -232,9 +236,12 @@
         <Square class="h-3.5 w-3.5" />{t('file-burn:cancel', { n: burnPercent ?? 0 })}
       </button>
     {/if}
-    {#if running}
+    {#if running || status.phase === 'queued'}
       <button class="sbtn" onclick={onstop}><Square class="h-3.5 w-3.5" />{t('common:cancel')}</button>
     {:else}
+      {#if status.phase === 'cancelled' || status.phase === 'failed'}
+        <button class="sbtn" onclick={onresume}><Play class="h-3.5 w-3.5" />{t('subtitle:resume')}</button>
+      {/if}
       <MenuButton
         icon={FileDown}
         title={t('common:export')}

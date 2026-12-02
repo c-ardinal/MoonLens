@@ -302,7 +302,8 @@ async fn files_given_together_are_done_one_after_another() {
         )
         .unwrap();
     assert_eq!(started.name, "jfk-1080p.mp4");
-    assert_eq!(started.queued, vec!["jfk.mkv".to_string()]);
+    let queued: Vec<_> = started.queued.iter().map(|q| q.name.as_str()).collect();
+    assert_eq!(queued, vec!["jfk.mkv"]);
     // The earlier job stays listed; the file without audio is refused at
     // once, with its reason, after it.
     assert_eq!(started.finished.len(), 2);
@@ -422,13 +423,17 @@ async fn a_stopped_job_keeps_its_subtitles_until_the_next_file() {
         .service
         .start_with(&[fixture("jfk.mkv")], Stub::default, Arc::new(|_| {}))
         .unwrap();
-    assert_eq!(waiting.queued, vec!["jfk.mkv".to_string()]);
+    assert_eq!(waiting.queued.len(), 1);
+    assert_eq!(waiting.queued[0].name, "jfk.mkv");
+    let queued = waiting.queued[0].file;
     cue_rx.recv().await.unwrap();
     cue_rx.recv().await.unwrap();
     let stopped = job.service.cancel();
     assert_eq!(stopped.phase, Phase::Cancelled);
-    // Stopping also drops the files waiting.
+    // Stopping every file also stops the files waiting, to start again.
     assert!(stopped.queued.is_empty(), "{stopped:?}");
+    let last = stopped.finished.last().unwrap();
+    assert_eq!((last.file, last.phase), (queued, Phase::Cancelled));
     assert!(
         stopped.cues >= 2 && stopped.done_ms < 3_600_000,
         "{stopped:?}"
@@ -463,6 +468,75 @@ async fn a_stopped_job_keeps_its_subtitles_until_the_next_file() {
         .service
         .export(None, ExportFormat::Srt, ExportContent::Original);
     assert!(!export.text.contains("Slow"), "{}", export.text);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn stopping_one_file_goes_on_with_the_next_and_it_starts_again() {
+    let _alone = ALONE.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let long = long_wav(dir.path(), 3600);
+    // Any finished job gives the service to work with.
+    let (job, _) = job(&fixture("jfk.mkv"), |_| {}).await;
+
+    let (cue_tx, mut cue_rx) = tokio::sync::mpsc::unbounded_channel();
+    let notify = Arc::new(move |update: Update| {
+        if update.cue.is_some() {
+            let _ = cue_tx.send(());
+        }
+    });
+    let long_file = job
+        .service
+        .start_with(&[long], || Slow, notify)
+        .unwrap()
+        .file;
+    let (end_tx, mut end_rx) = tokio::sync::mpsc::unbounded_channel();
+    let notify = Arc::new(move |update: Update| {
+        if update.status.phase != Phase::Running {
+            let _ = end_tx.send(update.status);
+        }
+    });
+    let waiting = job
+        .service
+        .start_with(
+            &[fixture("jfk.mkv"), fixture("jfk-1080p.mp4")],
+            Stub::default,
+            notify,
+        )
+        .unwrap();
+    let (next, later) = (waiting.queued[0].file, waiting.queued[1].file);
+
+    // A waiting file stops before its turn; the others keep theirs.
+    let stopped = job.service.cancel_file(later);
+    assert_eq!(stopped.queued.len(), 1);
+    let last = stopped.finished.last().unwrap();
+    assert_eq!((last.file, last.phase), (later, Phase::Cancelled));
+
+    // The running file stops alone: the next one runs at once.
+    cue_rx.recv().await.unwrap();
+    let going = job.service.cancel_file(long_file);
+    assert_eq!((going.phase, going.file), (Phase::Running, next));
+    assert!(going
+        .finished
+        .iter()
+        .any(|f| f.file == long_file && f.phase == Phase::Cancelled && f.cues >= 1));
+    let ended = end_rx.recv().await.unwrap();
+    assert_eq!((ended.file, ended.phase), (next, Phase::Done));
+
+    // A stopped file starts again from its beginning, under its number.
+    let again = job.service.resume(Some(later));
+    assert_eq!((again.phase, again.file), (Phase::Running, later));
+    assert!(!again.finished.iter().any(|f| f.file == later));
+    let ended = end_rx.recv().await.unwrap();
+    assert_eq!(
+        (ended.file, ended.phase, ended.cues),
+        (later, Phase::Done, 1)
+    );
+
+    // Taken off the list, a file's subtitles go with it.
+    assert!(job.service.media(Some(long_file)).is_some());
+    let left = job.service.remove(long_file);
+    assert!(!left.finished.iter().any(|f| f.file == long_file));
+    assert!(job.service.media(Some(long_file)).is_none());
 }
 
 /// A WAV file of `seconds` of an audible tone (8 kHz, 8 bit, mono),

@@ -4,12 +4,15 @@
   import ImageTranslate, { type ImageInput } from '$lib/components/ImageTranslate.svelte';
   import FileSubtitle from '$lib/components/FileSubtitle.svelte';
   import { onDestroy, onMount, untrack } from 'svelte';
+  import { SvelteSet } from 'svelte/reactivity';
   import { goto, replaceState } from '$app/navigation';
   import { page as appPage } from '$app/state';
   import { Captions, ChevronLeft, ChevronRight, Clapperboard, FileDown, FileText, FolderOpen, ImageIcon, Play, Square } from 'lucide-svelte';
   import MenuButton from '$lib/components/MenuButton.svelte';
   import {
     cancelFileSubtitle,
+    removeFileSubtitle,
+    resumeFileSubtitle,
     clearFileSubtitle,
     fileSubtitleCues,
     fileSubtitleMediaUrl,
@@ -75,6 +78,8 @@
   type Sheet = { path: string; page: number | null; pages: number };
   let sheets = $state<Sheet[]>([]);
   let sheetAt = $state(0);
+  /** 利用者の中止（ファイル単位）：一括翻訳の対象外のファイルのパス。 */
+  const heldPaths = new SvelteSet<string>();
   /** 開いた PDF 文書（ファイルの追加で追記、一覧の消去で破棄）。 */
   // eslint-disable-next-line svelte/prefer-svelte-reactivity -- 再描画の対象外（内部管理用）
   let docs = new Map<string, PdfDocument>();
@@ -86,6 +91,9 @@
   // eslint-disable-next-line svelte/prefer-svelte-reactivity -- 再描画の対象外（内部管理用）
   let turns = new Map<string, number>();
   const sheetKey = (path: string, page: number | null) => `${page ?? 0}|${path}`;
+  /** ファイル単位の除外の世代（除外前の処理中の翻訳による結果・回転の再登録を抑止）。 */
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- 再描画の対象外（内部管理用）
+  const removals = new Map<string, number>();
   /** ペースト画像（回転時の再表示用、一覧外）。 */
   let pasted = $state.raw<{ bytes: Uint8Array; name: string } | null>(null);
   const PASTED = 'pasted';
@@ -184,13 +192,15 @@
     const item = sheets[index];
     if (!item) throw new Error('sheet unavailable');
     const key = sheetKey(item.path, item.page);
+    const removal = removals.get(item.path) ?? 0;
+    const live = () => (removals.get(item.path) ?? 0) === removal;
     let turn = turns.get(key) ?? 0;
     let result: CaptureFlowResult;
     const doc = item.page == null ? null : docs.get(item.path);
     if (doc && item.page != null) {
       const { rendered } = await loadSheet(item);
       if (!rendered) throw new Error('page unavailable');
-      turns.set(key, rendered.turn);
+      if (live()) turns.set(key, rendered.turn);
       turn = rendered.turn;
       const before = sheetKey(item.path, item.page - 1);
       const earlier = results.get(resultKey(target, turns.get(before) ?? 0, before))?.blocks ?? [];
@@ -208,7 +218,7 @@
       const image = bytes ?? (await loadSheet(item, turn)).bytes;
       result = await translateImage(image, run, target, { path: item.path, turn });
     }
-    if (isComplete(result)) results.set(resultKey(target, turn, key), result);
+    if (isComplete(result) && live()) results.set(resultKey(target, turn, key), result);
     return result;
   }
 
@@ -222,6 +232,10 @@
     variant: (index) => {
       const item = sheets[index];
       return item ? (turns.get(sheetKey(item.path, item.page)) ?? 0) : 0;
+    },
+    held: (index) => {
+      const item = sheets[index];
+      return !!item && heldPaths.has(item.path);
     }
   });
 
@@ -261,9 +275,14 @@
   async function translateAllForExport(from: number, to: number): Promise<boolean> {
     if (exportWaiting || pdfProgress) return false;
     const list = sheets;
+    // 出力対象のファイルの中止を解除（出力前に翻訳）
+    const path = sheets[from]?.path;
+    if (path != null) heldPaths.delete(path);
     exportWaiting = true;
     try {
       if (!(await batch.drain()) || sheets !== list) return false;
+      // 出力待機中の当該ファイルの中止（ファイル単位・全ファイル）：出力を取消
+      if (path != null && heldPaths.has(path)) return false;
     } finally {
       exportWaiting = false;
     }
@@ -389,7 +408,15 @@
     sheets.forEach((item, i) => {
       let f = out.at(-1);
       if (!f || f.path !== item.path) {
-        f = { path: item.path, name: baseName(item.path), first: i, pages: 0, translated: 0, failed: 0 };
+        f = {
+          path: item.path,
+          name: baseName(item.path),
+          first: i,
+          pages: 0,
+          translated: 0,
+          failed: 0,
+          held: heldPaths.has(item.path)
+        };
         out.push(f);
       }
       f.pages++;
@@ -410,20 +437,145 @@
         : null
   );
 
-  /** 対象欄のファイル一覧（全形式共通）：ファイル名のドロップダウンで切替、末尾に一覧の消去。 */
+  /** 画像・PDF のファイルの未翻訳のページの残存（失敗を除外）。 */
+  const pending = (f: SheetFile) => f.translated + f.failed < f.pages;
+
+  /** 全ファイルの中止の可否：翻訳待ちの画像・PDF、処理中・待機中の音声・動画の存在。 */
+  const canStopAll = $derived(
+    sheetFiles.some((f) => !f.held && pending(f)) || status.phase === 'running' || status.queued.length > 0
+  );
+  /** 全ファイルの再開の可否：中止・失敗のファイルの存在。 */
+  const canResumeAll = $derived(
+    sheetFiles.some((f) => (f.held && f.translated < f.pages) || f.failed > 0) ||
+      status.finished.some((f) => f.phase === 'cancelled' || f.phase === 'failed')
+  );
+
+  /** 全ファイルの翻訳の中止（画像・PDF：処理中の項目の完了後、音声・動画：即時）。 */
+  async function stopAll() {
+    for (const f of sheetFiles) if (pending(f)) heldPaths.add(f.path);
+    if (status.phase !== 'running' && status.queued.length === 0) return;
+    try {
+      status = await cancelFileSubtitle();
+    } catch (e) {
+      error = parseError(e);
+    }
+  }
+
+  /** 全ファイルの翻訳の再開（中止・失敗のファイル、音声・動画は先頭から）。 */
+  async function resumeAll() {
+    heldPaths.clear();
+    batch.resume();
+    if (!status.finished.some((f) => f.phase === 'cancelled' || f.phase === 'failed')) return;
+    await resumeMedia(null);
+  }
+
+  /** 表示中の画像・PDF のファイルの中止：一括翻訳の対象外（処理中のページは完了まで継続）。 */
+  function stopSheetFile(path: string) {
+    heldPaths.add(path);
+  }
+
+  /** 表示中の画像・PDF のファイルの再開：未翻訳・失敗のページを翻訳。 */
+  function resumeSheetFile(f: SheetFile) {
+    heldPaths.delete(f.path);
+    batch.retry(f.first, f.first + f.pages);
+  }
+
+  /** 音声・動画のファイルの中止（`file`：当該ファイル、待機中は待機の取消）。表示は当該ファイルを維持。 */
+  async function stopMedia(file: number) {
+    try {
+      status = await cancelFileSubtitle(file);
+      await showMedia(file);
+    } catch (e) {
+      error = parseError(e);
+    }
+  }
+
+  /** 音声・動画の中止・失敗のファイルの再開（先頭から、`file` 未指定：全ファイル）。 */
+  async function resumeMedia(file: number | null) {
+    try {
+      status = await resumeFileSubtitle(file);
+      // 再開したファイル、または処理対象へ追従中の表示（全ファイルの再開による処理対象の変化）を更新
+      if (file != null) await showMedia(file);
+      else if (mediaFile == null && view === 'media') await showMedia(null);
+    } catch (e) {
+      error = parseError(e);
+    }
+  }
+
+  /**
+   * 表示中のファイルの一覧からの除外（処理中は中止後に除外）。除外後は同じ位置の項目
+   * （末尾の場合は直前の項目）を表示、一覧の空の場合はファイル選択の画面。
+   */
+  async function removeCurrent() {
+    const before = fileEntries(sheetFiles, status);
+    const at = before.findIndex((e) => e.id === currentEntry);
+    const entry = before[at];
+    if (!entry) return;
+    error = null;
+    if (entry.kind === 'sheet') removeSheets(entry.file);
+    else {
+      try {
+        status = await removeFileSubtitle(entry.file);
+      } catch (e) {
+        error = parseError(e);
+        return;
+      }
+    }
+    const after = fileEntries(sheetFiles, status);
+    const next = after[Math.min(at, after.length - 1)];
+    if (next) await select(next);
+    else showNothing();
+  }
+
+  /** 画像・PDF のファイルの一覧からの除外（後続の項目の番号は詰めて維持）。 */
+  function removeSheets(f: SheetFile) {
+    const { path, first, pages } = f;
+    const end = first + pages;
+    shows++;
+    pendingAt = null;
+    heldPaths.delete(path);
+    lastPage.delete(path);
+    for (const [p, i] of lastPage) if (i >= end) lastPage.set(p, i - pages);
+    docs.get(path)?.close().catch(() => {});
+    docs.delete(path);
+    // 表示画像・翻訳結果・回転の破棄（同一パスの再取込時は変更後の内容で再作成）
+    removals.set(path, (removals.get(path) ?? 0) + 1);
+    const ofPath = (key: string) => key.endsWith(`|${path}`);
+    loaded.drop(ofPath);
+    for (const key of [...results.keys()]) if (ofPath(key)) results.delete(key);
+    for (const key of [...turns.keys()]) if (ofPath(key)) turns.delete(key);
+    prefetches++;
+    sheets = [...sheets.slice(0, first), ...sheets.slice(end)];
+    batch.remove(first, end, sheets.length);
+    sheetAt = Math.min(first, Math.max(0, sheets.length - 1));
+  }
+
+  /** 一覧の空の表示（ファイル選択の画面）。 */
+  function showNothing() {
+    image = null;
+    mediaFile = null;
+    cues = [];
+    media = null;
+    view = 'idle';
+  }
+
+  /** 対象欄のファイル一覧（全形式共通）：ファイル名のドロップダウンで切替、末尾に一覧の操作。 */
   const choice = $derived.by((): FileChoice => {
     const entries = fileEntries(sheetFiles, status);
     const at = entries.findIndex((e) => e.id === currentEntry);
     return {
       items: [
-        ...entries.map((e) => ({
-          id: e.id,
-          label: e.name,
-          detail: e.state,
-          enabled: e.kind === 'sheet' || e.selectable,
-          run: () => select(e)
-        })),
-        { id: 'clear', label: t('file:clear_list'), separator: true, danger: true, run: clearList }
+        ...entries.map((e) => ({ id: e.id, label: e.name, detail: e.state, run: () => select(e) })),
+        {
+          id: 'remove',
+          label: t('file:remove_from_list'),
+          separator: true,
+          enabled: currentEntry != null,
+          run: removeCurrent
+        },
+        { id: 'stop-all', label: t('file:stop_all'), enabled: canStopAll, run: stopAll },
+        { id: 'resume-all', label: t('file:resume_all'), enabled: canResumeAll, run: resumeAll },
+        { id: 'clear', label: t('file:clear_list'), danger: true, run: clearList }
       ],
       current: currentEntry ?? undefined,
       at: at >= 0 ? at + 1 : undefined,
@@ -556,6 +708,7 @@
     loaded.clear();
     prefetches++;
     pasted = null;
+    heldPaths.clear();
     batch.reset(0);
   }
 
@@ -727,7 +880,7 @@
   /** 一覧の項目の表示（画像・PDF：最後に表示のページ、音声・動画：字幕・再生画面）。 */
   async function select(entry: FileEntry) {
     if (entry.kind === 'media') {
-      if (entry.selectable) await showMedia(entry.file);
+      await showMedia(entry.file);
       return;
     }
     const { first, pages, path } = entry.file;
@@ -755,20 +908,7 @@
     if (seq !== shows) return;
     image = null;
     if (isJob(status)) await showMedia(null);
-    else {
-      mediaFile = null;
-      cues = [];
-      media = null;
-      view = 'idle';
-    }
-  }
-
-  async function stop() {
-    try {
-      status = await cancelFileSubtitle();
-    } catch (e) {
-      error = parseError(e);
-    }
+    else showNothing();
   }
 
   async function onPaste(e: ClipboardEvent) {
@@ -800,8 +940,10 @@
           const newFile = isJob(status) && update.status.file !== status.file;
           status = update.status;
           if (mediaFile != null) {
+            // 表示中の待機中・終了済みのファイルの開始（再開を含む）：処理対象として追従
+            if (status.phase === 'running' && status.file === mediaFile) void showMedia(mediaFile);
             // 終了済みのファイルの表示中：一覧から消去済みの場合は処理対象へ復帰
-            if (!statusOf(status, mediaFile)) void showMedia(null);
+            else if (!statusOf(status, mediaFile)) void showMedia(null);
             return;
           }
           if (newFile) {
@@ -863,7 +1005,17 @@
   >
   </ImageTranslate>
 {:else if view === 'media' && shownJob}
-  <FileSubtitle status={shownJob} {cues} {media} notice={error} {dragging} files={choice} onpick={pick} onstop={stop} />
+  <FileSubtitle
+    status={shownJob}
+    {cues}
+    {media}
+    notice={error}
+    {dragging}
+    files={choice}
+    onpick={pick}
+    onstop={() => stopMedia(shownJob.file)}
+    onresume={() => resumeMedia(shownJob.file)}
+  />
 {:else}
   <main class="px-body mx-auto flex max-w-6xl flex-col gap-4 px-4 py-6 sm:px-6">
     <header class="flex flex-wrap items-end justify-between gap-3">
@@ -966,15 +1118,18 @@
       {t(sheetFile.translated > 0 ? 'file:item_translated' : sheetFile.failed > 0 ? 'file-subtitle:phase_failed' : 'file:item_untranslated')}
     {/if}
     {#if sheetFile.pages > 1 && sheetFile.failed > 0}<span class="text-red-500">・{t('file:batch_failed', { n: sheetFile.failed })}</span>{/if}
+    {#if sheetFile.held && sheetFile.translated < sheetFile.pages}・{t('file-subtitle:phase_cancelled')}{/if}
   {/if}
 {/snippet}
 
 {#snippet actions()}
-  <!-- 一括翻訳（複数の画像・ページ）：中止・再開 -->
-  {#if sheets.length > 1 && batch.running && !batch.stopped}
-    <button class="sbtn" onclick={() => batch.stop()}><Square class="h-3.5 w-3.5" />{t('common:cancel')}</button>
-  {:else if sheets.length > 1 && !batch.running && batch.finished < batch.total}
-    <button class="sbtn" onclick={() => batch.resume()}><Play class="h-3.5 w-3.5" />{t('subtitle:resume')}</button>
+  <!-- 一括翻訳（複数の画像・ページ）：表示中のファイル単位の中止・再開（失敗の再試行を兼用）。全ファイルはファイル一覧から -->
+  {#if sheetFile && sheets.length > 1}
+    {#if !sheetFile.held && pending(sheetFile)}
+      <button class="sbtn" onclick={() => stopSheetFile(sheetFile.path)}><Square class="h-3.5 w-3.5" />{t('common:cancel')}</button>
+    {:else if (sheetFile.held && sheetFile.translated < sheetFile.pages) || sheetFile.failed > 0}
+      <button class="sbtn" onclick={() => resumeSheetFile(sheetFile)}><Play class="h-3.5 w-3.5" />{t('subtitle:resume')}</button>
+    {/if}
   {/if}
   {#if exportWaiting}
     <span class="text-sm text-ink-muted" role="status">{t('file:waiting_to_export')}</span>

@@ -27,24 +27,25 @@ export interface SheetFile {
   translated: number;
   /** 翻訳に失敗したページ数。 */
   failed: number;
+  /** 利用者の中止（一括翻訳の対象外、表示中のページのみ翻訳）。 */
+  held?: boolean;
 }
 
 export type FileEntry =
   | { id: string; kind: 'sheet'; name: string; state: string; file: SheetFile }
-  | {
-      id: string;
-      kind: 'media';
-      name: string;
-      state: string;
-      file: number | null;
-      selectable: boolean;
-    };
+  | { id: string; kind: 'media'; name: string; state: string; file: number };
 
 export const sheetEntryId = (path: string) => `sheet:${path}`;
 export const mediaEntryId = (file: number) => `media:${file}`;
 
 /** 画像・PDF の状態の表示。 */
 function sheetState(f: SheetFile): string {
+  // 中止：未翻訳のページの残存時のみ（全ページの翻訳後は完了の表示）
+  const stopped = f.held && f.translated < f.pages ? `・${t('file-subtitle:phase_cancelled')}` : '';
+  return sheetProgress(f) + stopped;
+}
+
+function sheetProgress(f: SheetFile): string {
   if (f.pages > 1) {
     const progress = t('file:batch_progress', {
       done: f.translated,
@@ -58,7 +59,7 @@ function sheetState(f: SheetFile): string {
 
 /**
  * 一覧の項目：画像・PDF（取込順）、音声・動画（終了済み、処理中、待機中の順）。
- * 開始不可・待機中のファイルは選択不可（表示対象の字幕なし）。
+ * 全項目を選択可（開始不可・待機中のファイルは状態と操作のみ表示）。
  */
 export function fileEntries(sheets: SheetFile[], status: FileSubtitleStatus): FileEntry[] {
   const out: FileEntry[] = sheets.map((f) => ({
@@ -68,16 +69,15 @@ export function fileEntries(sheets: SheetFile[], status: FileSubtitleStatus): Fi
     state: sheetState(f),
     file: f
   }));
-  status.finished.forEach((f, i) => {
+  status.finished.forEach((f) => {
     const cues = t('file-subtitle:cues_n', { n: f.cues });
     out.push({
-      id: f.file != null ? mediaEntryId(f.file) : `media:refused:${i}`,
+      id: mediaEntryId(f.file),
       kind: 'media',
       name: f.name,
-      // 開始不可：理由（音声トラックなし等）を表示
-      state: f.file != null ? `${t(PHASE_LABELS[f.phase])}・${cues}` : (f.error ?? t(PHASE_LABELS[f.phase])),
-      file: f.file,
-      selectable: f.file != null
+      // 開始不可（失敗・字幕なし）：理由（音声トラックなし等）を表示
+      state: f.phase === 'failed' && f.cues === 0 && f.error ? f.error : `${t(PHASE_LABELS[f.phase])}・${cues}`,
+      file: f.file
     });
   });
   if (isJob(status) && status.phase === 'running') {
@@ -86,19 +86,11 @@ export function fileEntries(sheets: SheetFile[], status: FileSubtitleStatus): Fi
       kind: 'media',
       name: status.name,
       state: `${t(PHASE_LABELS.running)}・${t('file-subtitle:cues_n', { n: status.cues })}`,
-      file: status.file,
-      selectable: true
+      file: status.file
     });
   }
-  status.queued.forEach((name, i) =>
-    out.push({
-      id: `media:queued:${i}`,
-      kind: 'media',
-      name,
-      state: t('file-subtitle:queued'),
-      file: null,
-      selectable: false
-    })
+  status.queued.forEach((q) =>
+    out.push({ id: mediaEntryId(q.file), kind: 'media', name: q.name, state: t(PHASE_LABELS.queued), file: q.file })
   );
   return out;
 }

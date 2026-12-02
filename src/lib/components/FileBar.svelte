@@ -39,7 +39,8 @@
   data-part="file-bar"
 >
   <div class="flex flex-wrap items-center gap-x-4 gap-y-2">
-    {#if files && (files.count > 1 || (files.at == null && files.count > 0))}
+    <!-- 1 件のみの一覧もドロップダウン（一覧の操作：除外・中止・再開・消去） -->
+    {#if files && files.count > 0}
       <div class="name flex items-center gap-2" data-part="file-choice">
         <MenuButton
           icon={ChevronDown}
@@ -51,7 +52,7 @@
           fill
           buttonClass="choice inline-flex max-w-full items-center gap-1 text-base font-medium"
         />
-        {#if files.at != null}
+        {#if files.at != null && files.count > 1}
           <span class="shrink-0 text-sm tabular-nums text-ink-muted">{t('file:file_position', { at: files.at, count: files.count })}</span>
         {/if}
       </div>

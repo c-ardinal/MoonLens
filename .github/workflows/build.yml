@@ -148,6 +148,11 @@ jobs:
       - name: UI viewer check (file translation)
         run: npm run audit:pdf-view
 
+      # File translation controls: per-file stop and resume (images, PDFs,
+      # audio and video), stop and resume of every file, removal of a file.
+      - name: UI control check (file translation)
+        run: npm run audit:file-control
+
       # English display: no window may still show a Japanese source string.
       - name: UI i18n audit (English)
         run: npm run audit:i18n
