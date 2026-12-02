@@ -398,6 +398,10 @@ fn join_text(left: &str, right: &str) -> String {
 pub fn feed(mut audio: MediaAudio, tx: mpsc::Sender<Vec<i16>>, mut skip: u64) {
     while let Some(mut block) = audio.read() {
         if skip > 0 {
+            // Stopped again while skipping: no more decoding.
+            if tx.is_closed() {
+                break;
+            }
             let n = skip.min(block.len() as u64);
             skip -= n;
             block.drain(..n as usize);
@@ -991,7 +995,7 @@ fn respawner<E: Engine + 'static>(
     shared: Weak<Mutex<Inner>>,
     store: Arc<SettingsStore>,
     storage: Arc<Storage>,
-    engine: Arc<dyn Fn() -> E + Send + Sync>,
+    engine: Arc<dyn Fn(&SubtitleSettings) -> E + Send + Sync>,
     notify: Notify,
 ) -> Respawn {
     Arc::new(move |first: Begun| {
@@ -1052,7 +1056,8 @@ fn respawner<E: Engine + 'static>(
                     drop(inner);
                     notify(Update { status, cue });
                 };
-                let result = run_from(rx, from_ms, &engine(), &settings, &emit).await;
+                // The file's own languages (a paused file keeps those it started with).
+                let result = run_from(rx, from_ms, &engine(&settings), &settings, &emit).await;
                 drop(recorder);
                 // One change per turn: the next file running, or the
                 // batch at its end (the last file's outcome).
@@ -1109,17 +1114,13 @@ impl FileSubtitleService {
     /// after the files already waiting. Must run inside the async
     /// runtime. `notify` hears every change, the last one included.
     pub fn start(&self, paths: &[PathBuf], notify: Notify) -> Result<Status, String> {
-        let settings = self.settings.clone();
         let pipeline = self.pipeline.clone();
         self.start_with(
             paths,
-            move || {
-                let s = settings.snapshot();
-                PipelineEngine {
-                    pipeline: pipeline.clone(),
-                    source_language: s.subtitle.source_language.clone(),
-                    target_language: s.subtitle.target_language.clone(),
-                }
+            move |s: &SubtitleSettings| PipelineEngine {
+                pipeline: pipeline.clone(),
+                source_language: s.source_language.clone(),
+                target_language: s.target_language.clone(),
             },
             notify,
         )
@@ -1132,7 +1133,7 @@ impl FileSubtitleService {
     pub fn start_with<E: Engine + 'static>(
         &self,
         paths: &[PathBuf],
-        engine: impl Fn() -> E + Send + Sync + 'static,
+        engine: impl Fn(&SubtitleSettings) -> E + Send + Sync + 'static,
         notify: Notify,
     ) -> Result<Status, String> {
         // Only the headers are read here, before the lock: a running
