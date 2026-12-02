@@ -107,13 +107,25 @@ pub enum Event {
 /// `Err` is a recognition failure (the cues emitted so far stand).
 /// Dropping the future cancels the run.
 pub async fn run(
+    rx: mpsc::Receiver<Vec<i16>>,
+    engine: &impl Engine,
+    settings: &SubtitleSettings,
+    emit: &(impl Fn(Event) + Sync),
+) -> Result<(), String> {
+    run_from(rx, 0, engine, settings, emit).await
+}
+
+/// [`run`] on audio that starts `from_ms` into the file (a paused file
+/// going on): cue times stay those of the file.
+pub async fn run_from(
     mut rx: mpsc::Receiver<Vec<i16>>,
+    from_ms: u64,
     engine: &impl Engine,
     settings: &SubtitleSettings,
     emit: &(impl Fn(Event) + Sync),
 ) -> Result<(), String> {
     let mut window: Vec<i16> = Vec::with_capacity(WINDOW + RATE);
-    let mut window_start = 0u64;
+    let mut window_start = ms_samples(from_ms);
     let mut ended = false;
     let mut stock = StockFilter::default();
     let mut joiner = Joiner::default();
@@ -252,6 +264,10 @@ fn samples_ms(samples: u64) -> u64 {
     samples * 1000 / RATE as u64
 }
 
+fn ms_samples(ms: u64) -> u64 {
+    ms * RATE as u64 / 1000
+}
+
 /// Whether the end of a window of `chunk_ms` may have cut a sentence
 /// short: the last of `segments` (start, end, text; times in the
 /// window) ends where the window does. Returns how many segments to
@@ -377,21 +393,35 @@ fn join_text(left: &str, right: &str) -> String {
 /// Decode `audio` on the calling thread into `tx` until the track ends
 /// or the receiver is gone. Blocks while the queue is full: the reader
 /// of a long file waits for recognition instead of piling audio up.
-pub fn feed(mut audio: MediaAudio, tx: mpsc::Sender<Vec<i16>>) {
-    while let Some(block) = audio.read() {
+/// The first `skip` samples are decoded and dropped (a paused file
+/// going on from where it stopped).
+pub fn feed(mut audio: MediaAudio, tx: mpsc::Sender<Vec<i16>>, mut skip: u64) {
+    while let Some(mut block) = audio.read() {
+        if skip > 0 {
+            let n = skip.min(block.len() as u64);
+            skip -= n;
+            block.drain(..n as usize);
+            if block.is_empty() {
+                continue;
+            }
+        }
         if tx.blocking_send(block).is_err() {
             break;
         }
     }
 }
 
-/// Start decoding `path` on a blocking thread. Returns the length of
-/// its audio track, when the container states it, and the blocks.
-pub fn open(path: &Path) -> Result<(Option<u64>, mpsc::Receiver<Vec<i16>>), OpenError> {
+/// Start decoding `path` from `from_ms` on, on a blocking thread.
+/// Returns the length of its audio track, when the container states
+/// it, and the blocks.
+pub fn open(
+    path: &Path,
+    from_ms: u64,
+) -> Result<(Option<u64>, mpsc::Receiver<Vec<i16>>), OpenError> {
     let audio = MediaAudio::open(path)?;
     let duration_ms = audio.duration_ms();
     let (tx, rx) = mpsc::channel(QUEUE);
-    tokio::task::spawn_blocking(move || feed(audio, tx));
+    tokio::task::spawn_blocking(move || feed(audio, tx, ms_samples(from_ms)));
     Ok((duration_ms, rx))
 }
 
@@ -614,6 +644,21 @@ struct Inner {
     run: u64,
     /// Counts the files opened from history (numbered from [`OPENED_FILES`]).
     opened: u64,
+    /// The languages and the history record of the job's file: kept by
+    /// a pause, for the file to go on in the same record.
+    current: Option<(SubtitleSettings, Arc<Recorder>)>,
+    /// The paused files, by number: [`FileSubtitleService::resume`] goes
+    /// on from where they stopped.
+    paused: HashMap<u64, Paused>,
+}
+
+/// Where a paused file goes on.
+struct Paused {
+    /// Every subtitle before here is out (the sentence still open at
+    /// the pause is recognized again).
+    from_ms: u64,
+    settings: SubtitleSettings,
+    recorder: Arc<Recorder>,
 }
 
 /// A file waiting for its turn.
@@ -665,8 +710,8 @@ impl Inner {
         self.queue.push_back(Waiting { file, path });
     }
 
-    /// Stop the running job: its file ends as stopped, its subtitles so
-    /// far stay.
+    /// Pause the running job: its file ends as paused, its subtitles so
+    /// far stay, and [`FileSubtitleService::resume`] goes on from there.
     fn stop_current(&mut self) {
         let Some(job) = self.job.take() else {
             return;
@@ -676,8 +721,31 @@ impl Inner {
         // under way must not move the stopped status.
         self.run += 1;
         self.status.phase = Phase::Cancelled;
+        if let Some((settings, recorder)) = self.current.take() {
+            let last_end = self.lines.last().map_or(0, |l| l.end_ms.max(0) as u64);
+            self.paused.insert(
+                self.status.file,
+                Paused {
+                    from_ms: self.status.ready_ms.max(last_end),
+                    settings,
+                    recorder,
+                },
+            );
+        }
         let ended = Finished::of(&self.status);
         self.status.finished.push(ended);
+    }
+
+    /// A waiting file leaves the queue as paused: a file paused before
+    /// keeps its subtitles so far.
+    fn stop_waiting(&mut self, w: Waiting) {
+        let mut ended = Finished::stopped(&w);
+        if let Some(p) = self.paused.get(&w.file) {
+            ended.cues = self.entry(Some(w.file)).map_or(0, |e| e.lines.len());
+            ended.done_ms = p.from_ms;
+        }
+        self.status.finished.push(ended);
+        self.sources.insert(w.file, w.path);
     }
 
     /// Run the next file of the queue, if no job runs.
@@ -709,6 +777,7 @@ impl Inner {
 
     /// Take ended file `file` off the list, with its subtitles.
     fn drop_ended(&mut self, file: u64) {
+        self.paused.remove(&file);
         self.status.finished.retain(|f| f.file != file);
         self.archive.retain(|a| a.file != file);
         self.sources.remove(&file);
@@ -796,6 +865,7 @@ impl Inner {
     fn clear(&mut self) {
         self.archive.clear();
         self.sources.clear();
+        self.paused.clear();
         self.status.finished.clear();
         if self.status.phase == Phase::Running {
             return;
@@ -826,9 +896,11 @@ fn open_message(e: OpenError) -> String {
 /// A file made the job's file: its audio and what records it.
 struct Begun {
     rx: mpsc::Receiver<Vec<i16>>,
+    /// Where the audio of `rx` starts in the file.
+    from_ms: u64,
     run_id: u64,
     settings: SubtitleSettings,
-    recorder: Recorder,
+    recorder: Arc<Recorder>,
 }
 
 /// Take the next file of the queue that opens and make it the job's
@@ -840,7 +912,8 @@ fn begin_next(
 ) -> Option<Begun> {
     while let Some(Waiting { file, path }) = inner.queue.pop_front() {
         let name = file_name(&path);
-        let (duration_ms, rx) = match open(&path) {
+        let from_ms = inner.paused.get(&file).map_or(0, |p| p.from_ms);
+        let (duration_ms, rx) = match open(&path, from_ms) {
             Ok(opened) => opened,
             Err(e) => {
                 inner
@@ -852,33 +925,57 @@ fn begin_next(
             }
         };
         inner.archive_current();
-        let subtitle = store.snapshot().subtitle.clone();
+        // A paused file goes on with its subtitles, languages and record.
+        let resumed = inner.paused.remove(&file).map(|p| {
+            let at = inner.archive.iter().position(|a| a.file == file);
+            let archived = at.map(|at| inner.archive.remove(at));
+            (p, archived)
+        });
         inner.run += 1;
         inner.path = path;
-        inner.target_language = subtitle.target_language.clone();
-        inner.lines = Vec::new();
+        let (subtitle, recorder) = match resumed {
+            Some((p, archived)) => {
+                let (target, lines) = archived
+                    .map(|a| (a.target_language, a.lines))
+                    .unwrap_or_else(|| (p.settings.target_language.clone(), Vec::new()));
+                inner.target_language = target;
+                inner.lines = lines;
+                (p.settings, p.recorder)
+            }
+            None => {
+                let subtitle = store.snapshot().subtitle.clone();
+                inner.target_language = subtitle.target_language.clone();
+                inner.lines = Vec::new();
+                // The file translates with the languages it started with;
+                // so does its record, whatever the settings become meanwhile.
+                let recorder = Recorder::new(storage.clone(), store.clone())
+                    .kind(crate::pipeline::history_kind::FILE_SUBTITLE)
+                    .path(&inner.path.to_string_lossy())
+                    .languages_fixed(&subtitle.source_language, &subtitle.target_language);
+                recorder.observe(&SubtitleEvent::Started {
+                    device: name.clone(),
+                    source: crate::audio::AudioSource::System,
+                });
+                (subtitle, Arc::new(recorder))
+            }
+        };
         let finished = std::mem::take(&mut inner.status.finished);
         inner.status = Status {
             phase: Phase::Running,
-            name: name.clone(),
+            name,
             file,
             duration_ms,
+            done_ms: from_ms,
+            ready_ms: from_ms,
+            cues: inner.lines.len(),
             finished,
             ..Default::default()
         };
+        inner.current = Some((subtitle.clone(), recorder.clone()));
         inner.sync_queue();
-        // The file translates with the languages it started with; so
-        // does its record, whatever the settings become meanwhile.
-        let recorder = Recorder::new(storage.clone(), store.clone())
-            .kind(crate::pipeline::history_kind::FILE_SUBTITLE)
-            .path(&inner.path.to_string_lossy())
-            .languages_fixed(&subtitle.source_language, &subtitle.target_language);
-        recorder.observe(&SubtitleEvent::Started {
-            device: name,
-            source: crate::audio::AudioSource::System,
-        });
         return Some(Begun {
             rx,
+            from_ms,
             run_id: inner.run,
             settings: subtitle,
             recorder,
@@ -911,6 +1008,7 @@ fn respawner<E: Engine + 'static>(
             loop {
                 let Begun {
                     rx,
+                    from_ms,
                     run_id,
                     settings,
                     recorder,
@@ -954,7 +1052,7 @@ fn respawner<E: Engine + 'static>(
                     drop(inner);
                     notify(Update { status, cue });
                 };
-                let result = run(rx, &engine(), &settings, &emit).await;
+                let result = run_from(rx, from_ms, &engine(), &settings, &emit).await;
                 drop(recorder);
                 // One change per turn: the next file running, or the
                 // batch at its end (the last file's outcome).
@@ -1120,9 +1218,7 @@ impl FileSubtitleService {
         inner.stop_current();
         let waiting: Vec<_> = inner.queue.drain(..).collect();
         for w in waiting {
-            let ended = Finished::stopped(&w);
-            inner.status.finished.push(ended);
-            inner.sources.insert(w.file, w.path);
+            inner.stop_waiting(w);
         }
         inner.sync_queue();
         inner.status.clone()
@@ -1137,18 +1233,17 @@ impl FileSubtitleService {
             inner.go_on(&self.settings, &self.storage);
         } else if let Some(at) = inner.queue.iter().position(|w| w.file == file) {
             if let Some(w) = inner.queue.remove(at) {
-                let ended = Finished::stopped(&w);
-                inner.status.finished.push(ended);
-                inner.sources.insert(w.file, w.path);
+                inner.stop_waiting(w);
             }
             inner.sync_queue();
         }
         inner.status.clone()
     }
 
-    /// Start the stopped and failed files again from their beginning
-    /// (`Some`: that file alone), after the files already waiting; their
-    /// subtitles so far are dropped. They keep their numbers.
+    /// Go on with the paused files from where they stopped, with their
+    /// subtitles so far, and start the failed ones (and the files paused
+    /// before their turn) again from their beginning (`Some`: that file
+    /// alone), after the files already waiting. They keep their numbers.
     pub fn resume(&self, file: Option<u64>) -> Status {
         let mut inner = self.inner.lock();
         let again: Vec<u64> = inner
@@ -1163,7 +1258,13 @@ impl FileSubtitleService {
             let Some(path) = inner.source(n) else {
                 continue;
             };
-            inner.drop_ended(n);
+            if inner.paused.contains_key(&n) {
+                // Goes on from the pause: the subtitles so far stay.
+                inner.status.finished.retain(|f| f.file != n);
+                inner.sources.remove(&n);
+            } else {
+                inner.drop_ended(n);
+            }
             inner.queue.push_back(Waiting { file: n, path });
         }
         inner.sync_queue();
@@ -1613,6 +1714,34 @@ mod tests {
                 _ => None,
             })
             .collect()
+    }
+
+    #[tokio::test]
+    async fn a_paused_file_goes_on_with_the_times_of_the_file() {
+        let engine = Stub::default();
+        let (tx, rx) = mpsc::channel(QUEUE);
+        let feeder = tokio::spawn(async move {
+            for block in vec![tone(RATE); 10] {
+                if tx.send(block).await.is_err() {
+                    break;
+                }
+            }
+        });
+        let events = Mutex::new(Vec::new());
+        let emit = |e: Event| events.lock().push(e);
+        run_from(rx, 30_000, &engine, &SubtitleSettings::default(), &emit)
+            .await
+            .unwrap();
+        feeder.abort();
+        let events = events.into_inner();
+        assert_eq!(cues(&events)[0].start_ms, 30_000 + 1000);
+        assert_eq!(
+            events.last(),
+            Some(&Event::Progress {
+                done_ms: 40_000,
+                ready_ms: 40_000
+            })
+        );
     }
 
     #[tokio::test]

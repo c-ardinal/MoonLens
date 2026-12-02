@@ -5,6 +5,7 @@
   import { tick } from 'svelte';
   import type { Icon as IconType } from 'lucide-svelte';
   import type { ContextItem, MenuAction } from '$lib/context-menu';
+  import StatusDetail from '$lib/components/StatusDetail.svelte';
 
   let {
     icon: Icon,
@@ -36,6 +37,12 @@
   } = $props();
 
   let open = $state(false);
+
+  /** 表形式（補足・行の操作あり）：名称・補足・操作を列で整列（行の状態に依存しない位置）。 */
+  const details = $derived(Math.max(0, ...items.map((i) => i.detail?.length ?? 0)));
+  const acts = $derived(Math.max(0, header?.actions.length ?? 0, ...items.map((i) => i.actions?.length ?? 0)));
+  const table = $derived(details + acts > 0);
+  const columns = $derived(`minmax(0, max-content)${' max-content'.repeat(details + acts)}`);
   let root = $state<HTMLDivElement | null>(null);
   let list = $state<HTMLDivElement | null>(null);
 
@@ -111,6 +118,9 @@
     <div
       class="menu text-sm"
       class:left={align === 'left'}
+      class:table
+      style:grid-template-columns={table ? columns : undefined}
+      style:--main-span={1 + details}
       style:max-height={maxHeight == null ? undefined : `${maxHeight}px`}
       role="menu"
       aria-label={title}
@@ -137,8 +147,11 @@
             disabled={item.enabled === false}
             onclick={() => run(item)}
           >
-            {#if item.detail}
-              <span class="truncate">{item.label}</span><span class="detail">{item.detail}</span>
+            {#if table}
+              <span class="truncate">{item.label}</span>
+              {#each Array.from({ length: details }, (_, i) => i) as i (i)}
+                <span class="detail"><StatusDetail detail={item.detail?.[i] ?? null} /></span>
+              {/each}
             {:else}
               {item.label}
             {/if}
@@ -250,16 +263,34 @@
     overflow: hidden;
     text-overflow: ellipsis;
   }
-  .menu button:has(.detail) {
-    display: flex;
-    gap: var(--ml-sp-3);
+  /* 表形式：行・見出し・区切線は全列へ、名称と補足は親の列を共用（subgrid） */
+  .menu.table {
+    display: grid;
+    column-gap: var(--ml-sp-4);
   }
-  /* 状態は省略なし、超過時は名称側の省略 */
+  .menu.table > * {
+    grid-column: 1 / -1;
+  }
+  .menu.table > .row,
+  .menu.table > .head {
+    display: grid;
+    grid-template-columns: subgrid;
+  }
+  .menu.table > .row > button:first-child,
+  .menu.table > .head > span {
+    grid-column: 1 / span var(--main-span);
+  }
+  .menu.table > .row > button:first-child,
+  .menu.table > button {
+    display: grid;
+    grid-template-columns: subgrid;
+    align-items: center;
+  }
+  .menu.table > button > .truncate {
+    grid-column: 1 / -1;
+  }
   .menu .detail {
-    flex-shrink: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    margin-left: auto;
+    display: inline-flex;
     color: var(--ml-ink-muted);
   }
   .menu button.current {

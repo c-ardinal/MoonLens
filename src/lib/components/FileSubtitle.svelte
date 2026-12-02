@@ -4,7 +4,10 @@
   import PixelTitle from '$lib/components/PixelTitle.svelte';
   import MediaPlayer from '$lib/components/MediaPlayer.svelte';
   import { goto } from '$app/navigation';
-  import { FileDown, FolderOpen, Play, Square } from 'lucide-svelte';
+  import { FileDown, FolderOpen, Pause, Play, Square } from 'lucide-svelte';
+  import StatusDetail from '$lib/components/StatusDetail.svelte';
+  import { MEDIA_MARKS } from '$lib/file-list';
+  import { countDetail, markDetail } from '$lib/file-status';
   import FileBar from '$lib/components/FileBar.svelte';
   import MenuButton from '$lib/components/MenuButton.svelte';
   import {
@@ -14,7 +17,6 @@
     type SubtitleExportFormat
   } from '$lib/ipc';
   import {
-    PHASE_LABELS,
     positionLabel,
     progressRatio,
     type FileSubtitleCue,
@@ -227,18 +229,21 @@
 {/snippet}
 
   {#snippet jobState()}
-    {t(PHASE_LABELS[status.phase])}・{positionLabel(status)}・{t('file-subtitle:cues_n', { n: status.cues })}
+    <StatusDetail detail={markDetail(MEDIA_MARKS[status.phase], status.error ?? undefined)} />
+    <!-- 一時停止：位置・件数の点滅（再生機器の一時停止表示） -->
+    <StatusDetail detail={{ text: positionLabel(status), title: t('file-subtitle:progress'), motion: status.phase === 'cancelled' ? 'blink' : undefined }} />
+    <StatusDetail detail={countDetail({ kind: 'cues', n: status.cues }, status.phase === 'cancelled')} />
   {/snippet}
   {#snippet jobActions()}
     <!-- 合成は文字起こしと独立：別ファイルの処理中も中止可能 -->
     {#if burning}
-      <button class="sbtn" onclick={() => cancelBurnFileSubtitle()}>
+      <button class="sbtn" title={t('common:cancel')} onclick={() => cancelBurnFileSubtitle()}>
         <Square class="h-3.5 w-3.5" />{t('file-burn:cancel', { n: burnPercent ?? 0 })}
       </button>
     {/if}
     {#if running || status.phase === 'queued'}
-      <button class="sbtn icon neutral" title={t('common:cancel')} aria-label={t('common:cancel')} onclick={onstop}>
-        <Square class="h-3.5 w-3.5" />
+      <button class="sbtn icon neutral" title={t('file-subtitle:pause')} aria-label={t('file-subtitle:pause')} onclick={onstop}>
+        <Pause class="h-3.5 w-3.5" />
       </button>
     {:else}
       {#if status.phase === 'cancelled' || status.phase === 'failed'}

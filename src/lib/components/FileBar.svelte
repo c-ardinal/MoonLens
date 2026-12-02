@@ -61,7 +61,8 @@
       <p class="name truncate text-base font-medium" title={name}>{name}</p>
     {/if}
     {#if status}
-      <p class="text-sm tabular-nums text-ink-muted" role="status">{@render status()}</p>
+      <!-- 状態：区分（図標・数値）の間隔で区分、区切り文字なし -->
+      <p class="flex items-center gap-3 text-sm tabular-nums text-ink-muted" role="status">{@render status()}</p>
     {/if}
     {#if actions}
       <div class="ml-auto flex flex-wrap items-center gap-2">{@render actions()}</div>

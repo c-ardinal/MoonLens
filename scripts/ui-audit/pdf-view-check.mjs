@@ -132,7 +132,7 @@ expect((await at()) === '2', '入力欄の操作中は対象外');
 await pg.locator('.pager-at').blur();
 
 // 5. 一括翻訳：全ページを順次翻訳、テキスト出力
-await pg.getByText(l('file:batch_progress').replace('{done}', '3').replace('{total}', '3')).waitFor({ timeout: 8000 });
+await pg.locator('[data-part="file-bar"]').getByRole('img', { name: l('file:batch_progress').replace('{done}', '3').replace('{total}', '3') }).waitFor({ timeout: 8000 });
 await wait(pg, 500);
 const translated = (await pg.evaluate(() => window.__pages.length)) - pagesBefore;
 expect(translated === 3, `全 3 ページを 1 回ずつ翻訳（翻訳要求 ${translated} 件）`);

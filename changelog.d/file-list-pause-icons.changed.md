@@ -1,0 +1,2 @@
+- File translation: stopping a file now pauses it. Audio and video files resume from where they were paused and keep their subtitles, as images and PDFs already did. The stop buttons show a pause icon.
+- File translation: the file list and the file bar show each file's state as icons and numbers in aligned columns, with no separator characters and no "Stopped" label.
