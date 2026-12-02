@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onDestroy, onMount } from 'svelte';
   import type { UnlistenFn } from '@tauri-apps/api/event';
-  import { Play, Save, Trash2 } from 'lucide-svelte';
+  import { Magnet, Play, Save, SquareStack, Trash2 } from 'lucide-svelte';
   import {
     deleteLayoutSet,
     listLayoutSets,
@@ -102,6 +102,7 @@
   </div>
 </SettingRow>
 {#each sets as set (set.id)}
+  {@const sum = setSummary(set)}
   <SettingRow id="layout:{set.id}" help={setHelp(set)}>
     <div class="srow set">
       <span class="row-label name">
@@ -113,7 +114,12 @@
           onchange={(e) => rename(set, (e.currentTarget as HTMLInputElement).value)}
           onkeydown={(e) => e.key === 'Enter' && (e.currentTarget as HTMLInputElement).blur()}
         />
-        <span class="row-value summary">{setSummary(set)}</span>
+        <span class="row-value summary">
+          <span class="seg" title={t('layout-sets:n_windows', { n: sum.count })}><SquareStack class="h-4 w-4" aria-hidden="true" />{sum.count}</span>
+          {#if sum.app}
+            <span class="seg" title={t('layout-sets:attach_app', { name: sum.app })}><Magnet class="h-4 w-4" aria-hidden="true" />{sum.app}</span>
+          {/if}
+        </span>
       </span>
       <span class="row-ctl">
         {#if set.app}
@@ -196,5 +202,16 @@
   .name-input:focus {
     border-bottom-color: currentColor;
     outline: none;
+  }
+  .summary {
+    display: flex;
+    flex-wrap: wrap;
+    column-gap: var(--ml-sp-6);
+  }
+  .seg {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--ml-sp-2);
+    min-width: 0;
   }
 </style>

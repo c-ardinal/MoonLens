@@ -55,7 +55,7 @@
     <span class="row-ctl">
       <span class="row-value">
         {#if usage}
-          {t('translation-cache-usage:n_entries_size', { n: usage.entries.toLocaleString(), size: cacheSize(usage.bytes) })}
+          <span class="parts"><span>{t('translation-cache-usage:n_entries', { n: usage.entries.toLocaleString() })}</span><span>{cacheSize(usage.bytes)}</span></span>
         {:else if error}
           {t('common:unavailable')}
         {:else}
@@ -82,7 +82,7 @@
     <div class="srow">
       <span class="row-label" title={scopeLabel(s.scope)}>{t('translation-cache-usage:breakdown_scope', { scope: scopeLabel(s.scope) })}</span>
       <span class="row-ctl">
-        <span class="row-value">{t('translation-cache-usage:n_entries_size', { n: s.entries.toLocaleString(), size: cacheSize(s.bytes) })}</span>
+        <span class="row-value parts"><span>{t('translation-cache-usage:n_entries', { n: s.entries.toLocaleString() })}</span><span>{cacheSize(s.bytes)}</span></span>
         <button
           class="sbtn icon"
           title={t('common:clear')}
@@ -98,3 +98,10 @@
 {#if error}
   <div class="srow error"><p class="row-label">{error}</p></div>
 {/if}
+
+<style>
+  .parts {
+    display: inline-flex;
+    column-gap: var(--ml-sp-6);
+  }
+</style>

@@ -1,6 +1,8 @@
 <script lang="ts">
   import type { Settings } from '$lib/ipc';
   import { t } from '$lib/i18n';
+  import { Pause } from 'lucide-svelte';
+  import StatusDetail from '$lib/components/StatusDetail.svelte';
   import { tooltip } from '$lib/tooltip';
   import { markTransparentWindow } from '$lib/transparent-window';
   import { onDestroy, onMount, tick, untrack } from 'svelte';
@@ -989,7 +991,14 @@
     {/if}
 
     {#if status && (chromeShown || statusKept)}
-      <div class="status" class:error={statusError}>{status}</div>
+      {#if pauseStatus}
+        <!-- 一時停止：図標の点滅＋再開のキー（説明はホバー表示・読上げ） -->
+        <div class="status paused">
+          <StatusDetail detail={{ icon: Pause, motion: 'blink', title: pauseStatus }} />{#if pauseKey}<kbd>{pauseKey}</kbd>{/if}
+        </div>
+      {:else}
+        <div class="status" class:error={statusError}>{status}</div>
+      {/if}
     {/if}
     {#key snapped}
       {#if snapped}<div class="snap" aria-hidden="true"></div>{/if}
@@ -1143,6 +1152,18 @@
     padding: 4px 8px;
     font-size: 11px;
     background: rgba(24, 24, 28, 0.85);
+  }
+  .status.paused {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .status kbd {
+    font: inherit;
+    padding: 0 4px;
+    border: 1px solid currentColor;
+    border-radius: 3px;
+    opacity: 0.8;
   }
   .status.error {
     color: #fca5a5;

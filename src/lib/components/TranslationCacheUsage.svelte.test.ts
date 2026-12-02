@@ -22,12 +22,14 @@ describe('<TranslationCacheUsage>', () => {
       .mockResolvedValue(empty);
     ipc.clearTranslationCache.mockResolvedValue(1234);
     const { findByText, getByLabelText, queryByText } = render(TranslationCacheUsage);
-    expect(await findByText('1,234 件・2.0 MB')).toBeInTheDocument();
+    expect(await findByText('1,234 件')).toBeInTheDocument();
+    expect(await findByText('2.0 MB')).toBeInTheDocument();
     // 共通分のみ：内訳行は非表示
     expect(queryByText(/内訳/)).toBeNull();
     await fireEvent.click(getByLabelText('訳文キャッシュを全消去'));
     await waitFor(() => expect(ipc.clearTranslationCache).toHaveBeenCalledWith(undefined));
-    expect(await findByText('0 件・0 KB')).toBeInTheDocument();
+    expect(await findByText('0 件')).toBeInTheDocument();
+    expect(await findByText('0 KB')).toBeInTheDocument();
     expect(getByLabelText('訳文キャッシュを全消去')).toBeDisabled();
   });
 

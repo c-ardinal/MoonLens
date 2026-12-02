@@ -10,6 +10,8 @@
 
 <script lang="ts">
   import { t } from '$lib/i18n';
+  import StatusDetail from '$lib/components/StatusDetail.svelte';
+  import { statusMark } from '$lib/status';
   import { holdMotion } from '$lib/pixel/motion.svelte';
   import PixelTitle from '$lib/components/PixelTitle.svelte';
   import InfoButton from '$lib/components/InfoButton.svelte';
@@ -714,7 +716,7 @@
             {:else if b.translation != null}
               <p class="mt-1 break-words whitespace-pre-wrap select-text">{#if al}<AlignedText alignment={al} side="target" />{:else}{b.translation}{/if}</p>
             {:else}
-              <p class="mt-1 text-xs text-ink-faint">{t('image:waiting_to_translate')}</p>
+              <p class="mt-1 text-xs text-ink-faint"><StatusDetail detail={statusMark('queued', t('image:waiting_to_translate'))} /></p>
             {/if}
           </li>
         {:else}

@@ -1,4 +1,6 @@
 <script lang="ts">
+  import StatusDetail from '$lib/components/StatusDetail.svelte';
+  import { statusMark } from '$lib/status';
   import { t } from '$lib/i18n';
   import { onDestroy, onMount } from 'svelte';
   import { goto } from '$app/navigation';
@@ -202,10 +204,12 @@
     goto('/');
   }
 
-  const stateText = (d: DownloadItem) => {
-    const s = states[keyOf(d)];
-    if (s === 'run') return `${Math.round((fractions[keyOf(d)] ?? 0) * 100)}%`;
-    return t({ wait: 'setup:waiting', done: 'setup:done', error: 'setup:failed', cancel: 'common:cancel' }[s ?? 'wait'] ?? '');
+  /** 取得状況の図標（取得中：回転と割合、待機：砂時計、完了・失敗・取消）。 */
+  const stateMark = (d: DownloadItem) => {
+    const s = states[keyOf(d)] ?? 'wait';
+    if (s === 'run') return statusMark('running', t('engine-status:downloading'), `${Math.round((fractions[keyOf(d)] ?? 0) * 100)}%`);
+    const [kind, key] = ({ wait: ['queued', 'setup:waiting'], done: ['done', 'setup:done'], error: ['failed', 'setup:failed'], cancel: ['cancelled', 'common:cancel'] } as const)[s];
+    return statusMark(kind, t(key));
   };
 </script>
 
@@ -231,7 +235,13 @@
           <dl class="hw">
             {#each lines as l (l.label)}
               <dt>{l.label}</dt>
-              <dd>{l.value}</dd>
+              <dd>
+                {#each l.items as parts, i (i)}
+                  <span class="parts">
+                    {#each parts as part, j (j)}<span class:sub={j > 0}>{part}</span>{/each}
+                  </span>
+                {/each}
+              </dd>
             {/each}
           </dl>
         {/if}
@@ -268,7 +278,7 @@
                 <span class="sradio" aria-hidden="true"></span>
                 <span class="name">{c.label}</span>
                 {#if c.id === f.recommended}<span class="stag rec">{t('common:recommended')}</span>{/if}
-                <span class="size">{c.installed ? t('common:downloaded') : formatBytes(c.size)}</span>
+                <span class="size">{#if c.installed}<StatusDetail detail={statusMark('done', t('common:downloaded'))} />{:else}{formatBytes(c.size)}{/if}</span>
               </button>
             {/each}
           </div>
@@ -300,9 +310,9 @@
             {@const k = keyOf(d)}
             <li data-state={states[k]}>
               <span class="name">{d.label}</span>
-              <span class="muted">{d.features.map((x) => t(FEATURE_TITLES[x])).join(t('・'))}</span>
+              <span class="muted feats">{#each d.features as x (x)}<span>{t(FEATURE_TITLES[x])}</span>{/each}</span>
               <span class="size">{formatBytes(d.size)}</span>
-              <span class="st">{stateText(d)}</span>
+              <span class="st"><StatusDetail detail={stateMark(d)} /></span>
               {#if states[k] === 'run'}
                 <span class="pbar" aria-hidden="true"><span style="width: {((fractions[k] ?? 0) * 100).toFixed(1)}%"></span></span>
               {/if}
@@ -411,9 +421,20 @@
     color: var(--ml-px-amber);
   }
   .hw dd {
+    display: flex;
+    flex-direction: column;
+    gap: var(--ml-sp-1);
     margin: 0;
     color: var(--ml-px-cream);
     overflow-wrap: anywhere;
+  }
+  .hw .parts {
+    display: flex;
+    flex-wrap: wrap;
+    column-gap: var(--ml-sp-4);
+  }
+  .hw .sub {
+    color: var(--ml-px-mid);
   }
   .fhead {
     display: flex;
@@ -480,6 +501,10 @@
   }
   .dl .name {
     color: var(--ml-px-cream);
+  }
+  .dl .feats {
+    display: flex;
+    column-gap: var(--ml-sp-3);
   }
   .dl .size {
     margin-left: auto;
