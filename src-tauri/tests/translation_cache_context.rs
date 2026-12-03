@@ -59,6 +59,10 @@ impl Provider for Recorder {
 }
 
 fn pipeline(context: bool, seen: Seen) -> Pipeline {
+    pipeline_with(context, seen, false)
+}
+
+fn pipeline_with(context: bool, seen: Seen, developer: bool) -> Pipeline {
     let tmp = tempfile::tempdir().unwrap();
     let store = SettingsStore::load_from(tmp.path().join("config.toml")).unwrap();
     let mut s = Settings::default();
@@ -68,6 +72,7 @@ fn pipeline(context: bool, seen: Seen) -> Pipeline {
         ..TaskChain::default()
     };
     s.storage.keep_history = false;
+    s.developer.enabled = developer;
     store.save(s).unwrap();
     std::mem::forget(tmp);
     let mut providers: HashMap<String, ProviderHandle> = HashMap::new();
@@ -239,7 +244,7 @@ async fn a_translator_that_reads_no_context_keeps_one_translation_per_text() {
 #[tokio::test]
 async fn a_bypassed_cache_translates_every_block_again() {
     let seen: Seen = Arc::default();
-    let p = pipeline(false, seen.clone());
+    let p = pipeline_with(false, seen.clone(), true);
     let mut first = capture(&["Chapter 3", LINE], &[]);
     p.translate_capture_to(&mut first, "ja").await.unwrap();
     assert_eq!(seen.lock().len(), 1);
@@ -262,4 +267,14 @@ async fn a_bypassed_cache_translates_every_block_again() {
     p.translate_capture_to(&mut later, "ja").await.unwrap();
     assert!(later.blocks.iter().all(|b| b.from_cache));
     assert_eq!(seen.lock().len(), 2);
+}
+
+#[test]
+fn the_cache_is_bypassed_only_with_developer_features_on() {
+    let p = pipeline(false, Arc::default());
+    p.set_translation_cache_bypassed(true);
+    assert!(!p.translation_cache_bypassed());
+    let p = pipeline_with(false, Arc::default(), true);
+    p.set_translation_cache_bypassed(true);
+    assert!(p.translation_cache_bypassed());
 }

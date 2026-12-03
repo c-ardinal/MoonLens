@@ -1,0 +1,1 @@
+- Developer settings: a switch to bypass the translation cache, so every paragraph goes to the translator (for measuring it). Not saved; it ends when developer features are switched off or the app restarts. While it is on, the refresh button of a translation window translates every paragraph again.

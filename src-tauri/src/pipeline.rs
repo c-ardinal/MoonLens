@@ -237,9 +237,11 @@ impl Pipeline {
     }
 
     /// Developer setting: translate every paragraph, without reading or
-    /// writing the translation cache (until the next launch).
+    /// writing the translation cache (until the next launch). Only while
+    /// developer features are on; switching them off ends it too.
     pub fn set_translation_cache_bypassed(&self, on: bool) {
-        self.cache.set_bypassed(on);
+        self.cache
+            .set_bypassed(on && self.settings.snapshot().developer.enabled);
     }
 
     pub fn translation_cache_bypassed(&self) -> bool {

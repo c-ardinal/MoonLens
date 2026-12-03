@@ -13,10 +13,20 @@
     label: 'settings:translation_cache_bypass',
     help: 'settings:translation_cache_bypass_help'
   };
+  interface Props {
+    /** 開発者機能（developer.enabled）。OFF 中は操作不可、本体側も不使用を解除。 */
+    enabled: boolean;
+  }
+  let { enabled }: Props = $props();
   let on = $state(false);
 
   onMount(async () => {
     on = await translationCacheBypassed();
+  });
+
+  // 一括 OFF の保存後、本体側の解除済み状態を再取得
+  $effect(() => {
+    if (!enabled) on = false;
   });
 
   async function change(v: unknown) {
@@ -28,5 +38,13 @@
 </script>
 
 <SettingRow id={field.path} help={field.help ? t(field.help) : null}>
-  <SettingField {field} compact value={on} defaultValue={false} onChange={change} />
+  <div class="gate" class:off={!enabled} inert={!enabled}>
+    <SettingField {field} compact value={on && enabled} defaultValue={false} onChange={change} />
+  </div>
 </SettingRow>
+
+<style>
+  .gate.off {
+    opacity: 0.4;
+  }
+</style>

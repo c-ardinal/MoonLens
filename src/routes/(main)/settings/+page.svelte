@@ -500,7 +500,7 @@
               {/if}
             {/each}
             {#if shown.section.id === 'developer'}
-              <TranslationCacheBypass />
+              <TranslationCacheBypass enabled={!!getPath(draft, 'developer.enabled')} />
             {/if}
           {/if}
           </div>

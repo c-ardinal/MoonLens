@@ -598,7 +598,10 @@ mod tests {
         assert_eq!(c.get(at("", "ja", "Kept", "f")).unwrap().text, "保持");
         assert!(c.get(at("", "ja", "New", "f")).is_none());
         c.clear_memory();
-        assert!(c.get(at("", "ja", "New", "f")).is_none(), "stored on disk while bypassed");
+        assert!(
+            c.get(at("", "ja", "New", "f")).is_none(),
+            "stored on disk while bypassed"
+        );
     }
 
     #[test]
