@@ -192,7 +192,9 @@ jobs:
       - name: Build the release app
         if: always() && steps.on.outputs.run == 'true'
         working-directory: src-tauri
-        run: cargo build --release --locked --bin moonlens
+        # `custom-protocol` embeds the built frontend; without it Tauri
+        # runs in development mode and points at the absent dev server.
+        run: cargo build --release --locked --bin moonlens --features tauri/custom-protocol
 
       # Start the release binary, let it warm up, keep a screenshot of
       # the desktop and require a non-empty log with the start line.
