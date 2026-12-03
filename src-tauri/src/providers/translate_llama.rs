@@ -834,7 +834,7 @@ mod engine {
             _ => params.n_gpu_layers,
         };
         let mut on_gpu = layers > 0 && !crate::gpu::offload_devices().is_empty();
-        let before = crate::perf::process_bytes();
+        let measure = crate::perf::Measure::start();
         let model = match load(layers) {
             Ok(m) => Ok(m),
             // Not enough GPU memory after all, or a driver that cannot
@@ -870,7 +870,7 @@ mod engine {
             cpu_bound,
             template,
             warmed: false,
-            _footprint: crate::perf::Footprint::since(before),
+            _footprint: measure.finish(),
             model: Box::new(model),
         });
         Ok(())

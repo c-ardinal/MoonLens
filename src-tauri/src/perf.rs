@@ -24,13 +24,6 @@ static MODEL_BYTES: AtomicU64 = AtomicU64::new(0);
 pub struct Footprint(u64);
 
 impl Footprint {
-    /// What this process grew by since `before` ([`process_bytes`]
-    /// taken just ahead of the load). Weights on the GPU do not count:
-    /// they are not in this process's memory.
-    pub fn since(before: u64) -> Self {
-        Self::of(process_bytes().saturating_sub(before))
-    }
-
     pub fn of(bytes: u64) -> Self {
         MODEL_BYTES.fetch_add(bytes, Ordering::Relaxed);
         Self(bytes)
@@ -41,6 +34,52 @@ impl Drop for Footprint {
     fn drop(&mut self) {
         MODEL_BYTES.fetch_sub(self.0, Ordering::Relaxed);
     }
+}
+
+/// Claims made so far and the process memory at the last one.
+static LAST_CLAIM: Mutex<(u64, u64)> = Mutex::new((0, 0));
+
+/// What one model load added to this process: started just ahead of
+/// the load, finished once the model is in memory. Weights on the GPU
+/// do not count: they are not in this process's memory.
+///
+/// Loads may overlap (the translation and text-recognition models are
+/// preloaded together). Growth another load already claimed is not
+/// claimed twice: a load that sees a claim made after it started counts
+/// only from that claim on. The sum over the loads stays the growth of
+/// the process; only the split between overlapping loads is approximate.
+pub struct Measure {
+    before: u64,
+    claims: u64,
+}
+
+impl Measure {
+    pub fn start() -> Self {
+        let claims = LAST_CLAIM.lock().0;
+        Self {
+            before: process_bytes(),
+            claims,
+        }
+    }
+
+    pub fn finish(self) -> Footprint {
+        let mut last = LAST_CLAIM.lock();
+        let now = process_bytes();
+        let bytes = claim(self.before, self.claims, *last, now);
+        *last = (last.0 + 1, now);
+        Footprint::of(bytes)
+    }
+}
+
+/// Bytes a load claims: growth since `before`, or since the latest
+/// claim when one was made during the load (`last.0 != claims_at_start`).
+fn claim(before: u64, claims_at_start: u64, last: (u64, u64), now: u64) -> u64 {
+    let base = if last.0 != claims_at_start {
+        before.max(last.1)
+    } else {
+        before
+    };
+    now.saturating_sub(base)
 }
 
 /// Memory of the loaded models, in bytes.
@@ -314,6 +353,19 @@ mod tests {
         assert_eq!(model_bytes(), base + 200);
         drop(b);
         assert_eq!(model_bytes(), base);
+    }
+
+    #[test]
+    fn overlapping_loads_do_not_claim_growth_twice() {
+        // A and B start at 1000; A finishes at 1500, B at 1800.
+        let a = claim(1000, 0, (0, 0), 1500);
+        let b = claim(1000, 0, (1, 1500), 1800);
+        assert_eq!((a, b), (500, 300));
+        assert_eq!(a + b, 800);
+        // No claim during the load: growth since its start.
+        assert_eq!(claim(1200, 1, (1, 1800), 1700), 500);
+        // The process shrank: nothing claimed.
+        assert_eq!(claim(1000, 0, (0, 0), 900), 0);
     }
 
     #[test]

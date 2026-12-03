@@ -4,6 +4,7 @@
   // 開発者向けの特殊な文脈：図標でなく文言で明示（通常画面の非言語方針の対象外）。
   // マウス操作は透過：下層の画面操作を阻害しない。非表示中は計測自体を停止。
   import { onDestroy, onMount } from 'svelte';
+  import { getCurrentWindow } from '@tauri-apps/api/window';
   import { t } from '$lib/i18n';
   import { getSettings, onSettingsChanged, perfSample, type PerfSample, type Settings } from '$lib/ipc';
   import { PERF_INTERVAL_MS, perfBytes, perfPercent, perfRows, type PerfRowKind } from '$lib/perf-overlay';
@@ -34,6 +35,17 @@
     }
   });
 
+  /** メインウィンドウの表示中（非表示・最小化以外）。状態の取得失敗時は表示中と判定。 */
+  async function shown(): Promise<boolean> {
+    if (document.hidden) return false;
+    try {
+      const win = getCurrentWindow();
+      return (await win.isVisible()) !== false && (await win.isMinimized()) !== true;
+    } catch {
+      return true;
+    }
+  }
+
   // 表示中のみ計測（前回の取得完了後に次回を予約：遅延時の多重実行を回避）
   $effect(() => {
     if (!enabled) {
@@ -43,8 +55,11 @@
     let live = true;
     const tick = async () => {
       try {
-        const s = await perfSample();
-        if (live) sample = s;
+        // トレイ格納（非表示）・最小化中は計測を省略：確認のみ継続し、再表示時に再開
+        if (await shown()) {
+          const s = await perfSample();
+          if (live) sample = s;
+        }
       } catch {
         /* 一時的な取得失敗：前回値を維持 */
       }

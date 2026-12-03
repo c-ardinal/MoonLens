@@ -213,6 +213,7 @@ pub fn build() -> Result<()> {
             tracing::info!("second launch redirected to the running instance");
             show_main_window(app);
         }))
+        .plugin(crate::app_icon::plugin())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_dialog::init())
@@ -656,11 +657,17 @@ fn build_tray(app: &AppHandle) -> Result<()> {
     TrayIconBuilder::with_id("moonlens-tray")
         .tooltip("MoonLens")
         .menu(&menu)
-        .icon(app.default_window_icon().cloned().unwrap_or_else(|| {
-            // Fall back to a 1x1 so the tray still appears on platforms
-            // that require a non-null icon.
-            tauri::image::Image::new_owned(vec![0, 0, 0, 0], 1, 1)
-        }))
+        .icon(
+            // The small-size entry: the default window icon is the large one,
+            // which the shell would shrink and blur (`app_icon`).
+            crate::app_icon::small_image()
+                .or_else(|| app.default_window_icon().cloned())
+                .unwrap_or_else(|| {
+                    // Fall back to a 1x1 so the tray still appears on platforms
+                    // that require a non-null icon.
+                    tauri::image::Image::new_owned(vec![0, 0, 0, 0], 1, 1)
+                }),
+        )
         .on_menu_event(move |app, event| {
             if let Some(action) = TrayAction::parse(event.id.as_ref()) {
                 action.run(app);

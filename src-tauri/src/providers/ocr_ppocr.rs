@@ -1145,14 +1145,9 @@ pub mod engine {
         }
         // Free the old engine before loading its replacement.
         *guard = None;
-        let before = crate::perf::process_bytes();
+        let measure = crate::perf::Measure::start();
         let e = Arc::new(load_remembering(dir, want, &key)?);
-        *guard = Some((
-            key,
-            e.clone(),
-            std::time::Instant::now(),
-            crate::perf::Footprint::since(before),
-        ));
+        *guard = Some((key, e.clone(), std::time::Instant::now(), measure.finish()));
         Ok(e)
     }
 
