@@ -46,7 +46,7 @@ export function engineRows(llm: LlmModels, ocr: OcrModelsStatus, asr: AsrModels)
     {
       id: 'ocr',
       label: t('engine-status:ocr_engine'),
-      model: ocr.ppocr ? (ocr.current ? 'PP-OCRv6' : 'PP-OCRv5') : ocr.ocrs ? t('engine-status:ocrs_english_only') : 'PP-OCRv6',
+      model: ocr.ppocr ? 'PP-OCRv6' : ocr.ocrs ? t('engine-status:ocrs_english_only') : 'PP-OCRv6',
       state: ocr.ppocr || ocr.ocrs ? 'ready' : 'missing'
     },
     modelRow('asr', 'engine-status:speech_engine', asr.selected, asr.models)

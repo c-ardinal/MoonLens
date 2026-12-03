@@ -22,10 +22,6 @@
 //! Japanese characters where v5 mobile misread 1.46 %, and read a
 //! little faster. Lines in scripts these models do not know go to the
 //! models of [`super::ocr_scripts`].
-//!
-//! An install made by an earlier version holds PP-OCRv5 mobile
-//! instead. It keeps working ([`Generation::V5`]) until the user
-//! fetches the OCR models again, which replaces it.
 
 use std::path::{Path, PathBuf};
 
@@ -54,91 +50,13 @@ pub static MODELS: [Remote; 2] = [
 /// The recognition model's characters, one per line in class order.
 const DICT: &str = include_str!("ocr_dicts/ppocrv6.txt");
 
-/// PP-OCRv5 mobile as earlier versions installed it: the rten bundle,
-/// its dictionary, and the ONNX pair ONNX Runtime ran.
-const V5_RTEN: (&str, &str) = ("ppocrv5-det.rten", "ppocrv5-rec.rten");
-const V5_DICT: &str = "ppocrv5-dict.txt";
-const V5_ONNX: (&str, &str) = ("ppocrv5-det.onnx", "ppocrv5-rec.onnx");
-
-/// Which generation of the models a folder holds.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Generation {
-    /// PP-OCRv6 small: what this version installs.
-    V6,
-    /// PP-OCRv5 mobile, left by an earlier version.
-    V5,
-}
-
-fn present(path: &Path) -> bool {
-    std::fs::metadata(path)
-        .map(|m| m.is_file() && m.len() > 0)
-        .unwrap_or(false)
-}
-
-impl Generation {
-    /// The generation to run from `dir`: the current one when it is
-    /// there, else the earlier one.
-    pub fn on_disk(dir: &Path) -> Option<Self> {
-        if MODELS.iter().all(|m| m.present(dir)) {
-            Some(Self::V6)
-        } else if [V5_RTEN.0, V5_RTEN.1, V5_DICT]
-            .iter()
-            .all(|f| present(&dir.join(f)))
-        {
-            Some(Self::V5)
-        } else {
-            None
-        }
-    }
-
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::V6 => "PP-OCRv6 small",
-            Self::V5 => "PP-OCRv5 mobile",
-        }
-    }
-
-    /// `(detection, recognition)` files rten loads.
-    fn rten_files(self) -> (&'static str, &'static str) {
-        match self {
-            Self::V6 => (DET_FILE, REC_FILE),
-            Self::V5 => V5_RTEN,
-        }
-    }
-
-    /// `(detection, recognition)` files ONNX Runtime loads.
-    #[cfg(feature = "ocr-onnx")]
-    fn onnx_files(self) -> (&'static str, &'static str) {
-        match self {
-            Self::V6 => (DET_FILE, REC_FILE),
-            Self::V5 => V5_ONNX,
-        }
-    }
-
-    fn dict(self, dir: &Path) -> anyhow::Result<Vec<String>> {
-        use anyhow::Context;
-        Ok(match self {
-            Self::V6 => super::ocr_scripts::dict_lines(DICT),
-            Self::V5 => super::ocr_scripts::dict_lines(
-                &std::fs::read_to_string(dir.join(V5_DICT))
-                    .with_context(|| format!("read {V5_DICT}"))?,
-            ),
-        })
-    }
-}
-
 pub fn default_models_dir() -> Option<PathBuf> {
     super::ocr_ocrs::default_models_dir()
 }
 
-/// True when models of either generation are in `dir`: OCR works.
+/// True when the models are in `dir`: OCR works.
 pub fn models_installed(dir: &Path) -> bool {
-    Generation::on_disk(dir).is_some()
-}
-
-/// True when the models this version installs are in `dir`.
-pub fn models_current(dir: &Path) -> bool {
-    Generation::on_disk(dir) == Some(Generation::V6)
+    MODELS.iter().all(|m| m.present(dir))
 }
 
 /// Tunables, read from `[providers.configs.ppocr]`.
@@ -542,7 +460,7 @@ pub mod engine {
     use rten_tensor::prelude::*;
     use rten_tensor::{NdTensor, Tensor};
 
-    use super::{post, Backend, Generation, Params};
+    use super::{post, Backend, Params, DET_FILE, DICT, REC_FILE};
     use crate::providers::ocr_onnx::best_class::BestClasses;
     use crate::providers::ocr_scripts::{self, Script};
     use crate::providers::OcrLine;
@@ -693,8 +611,8 @@ pub mod engine {
     }
 
     impl RtenNetworks {
-        fn load(dir: &Path, generation: Generation) -> Result<Self> {
-            let (det, rec) = generation.rten_files();
+        fn load(dir: &Path) -> Result<Self> {
+            let (det, rec) = (DET_FILE, REC_FILE);
             Ok(Self {
                 det: rten::Model::load_file(dir.join(det))
                     .map_err(|e| anyhow!("load {det}: {e}"))?,
@@ -788,13 +706,8 @@ pub mod engine {
         /// recognition makes a call per line width: on an RTX 4080 the
         /// GPU alone took 40–60 ms a line and the CPU alone (6 threads)
         /// about 85 ms on wide lines. Together they share the lines.
-        fn load(
-            dir: &Path,
-            generation: Generation,
-            backend: Backend,
-            with_cpu: bool,
-        ) -> Result<Self> {
-            let (det, rec) = generation.onnx_files();
+        fn load(dir: &Path, backend: Backend, with_cpu: bool) -> Result<Self> {
+            let (det, rec) = (DET_FILE, REC_FILE);
             let (device, plan) = if backend == Backend::DirectMl {
                 (Device::DirectMl, Self::GPU_PLAN)
             } else {
@@ -888,10 +801,10 @@ pub mod engine {
     /// error, or the error of its first reading.
     #[cfg(test)]
     pub(super) fn unavailable(dir: &Path, backend: Backend) -> String {
-        let Some(generation) = Generation::on_disk(dir) else {
+        if !super::models_installed(dir) {
             return "no models".to_string();
-        };
-        match networks(dir, generation, backend) {
+        }
+        match networks(dir, backend) {
             Err(e) => format!("load: {e:#}"),
             Ok(n) => match n.det(vec![0.0; 3 * 320 * 480], 320, 480) {
                 Err(e) => format!("run: {e:#}"),
@@ -900,30 +813,25 @@ pub mod engine {
         }
     }
 
-    fn networks(dir: &Path, generation: Generation, backend: Backend) -> Result<Box<dyn Networks>> {
+    fn networks(dir: &Path, backend: Backend) -> Result<Box<dyn Networks>> {
         match backend {
-            Backend::Rten => Ok(Box::new(RtenNetworks::load(dir, generation)?)),
+            Backend::Rten => Ok(Box::new(RtenNetworks::load(dir)?)),
             #[cfg(feature = "ocr-onnx")]
-            Backend::DirectMl | Backend::OnnxCpu => Ok(Box::new(OnnxNetworks::load(
-                dir, generation, backend, false,
-            )?)),
+            Backend::DirectMl | Backend::OnnxCpu => {
+                Ok(Box::new(OnnxNetworks::load(dir, backend, false)?))
+            }
             other => Err(anyhow!("{} is not part of this build", other.name())),
         }
     }
 
     /// The ways `backend` can run the networks, each measured against
     /// the others: DirectML also with the CPU reading lines beside it.
-    fn arrangements(
-        dir: &Path,
-        generation: Generation,
-        backend: Backend,
-    ) -> Vec<Result<Box<dyn Networks>>> {
-        let mut list = vec![networks(dir, generation, backend)];
+    fn arrangements(dir: &Path, backend: Backend) -> Vec<Result<Box<dyn Networks>>> {
+        let mut list = vec![networks(dir, backend)];
         #[cfg(feature = "ocr-onnx")]
         if backend == Backend::DirectMl && list[0].is_ok() {
             list.push(
-                OnnxNetworks::load(dir, generation, backend, true)
-                    .map(|n| Box::new(n) as Box<dyn Networks>),
+                OnnxNetworks::load(dir, backend, true).map(|n| Box::new(n) as Box<dyn Networks>),
             );
         }
         list
@@ -1117,10 +1025,9 @@ pub mod engine {
     }
 
     /// What an engine was loaded for: the models directory, the wish
-    /// and what was installed then (ONNX Runtime, the generation of
-    /// the models, the script models): all of these can change while
-    /// the app runs.
-    type Loaded = (PathBuf, Want, bool, Option<Generation>, Vec<&'static str>);
+    /// and what was installed then (ONNX Runtime, the script models):
+    /// all of these can change while the app runs.
+    type Loaded = (PathBuf, Want, bool, Vec<&'static str>);
 
     /// The loaded engine and when it was last asked for.
     /// Also its entry in the list of loaded models.
@@ -1149,7 +1056,6 @@ pub mod engine {
             dir.to_path_buf(),
             want,
             crate::providers::ocr_onnx::installed(dir),
-            Generation::on_disk(dir),
             ocr_scripts::installed(dir).iter().map(|s| s.id).collect(),
         );
         let mut guard = CACHE.lock();
@@ -1164,7 +1070,7 @@ pub mod engine {
         let measure = crate::perf::Measure::start();
         let vram_before = want.gpu.then(crate::perf::gpu_memory_bytes).flatten();
         let e = Arc::new(load_remembering(dir, want, &key)?);
-        let model = listed(dir, key.3, e.backend(), vram_before);
+        let model = listed(dir, e.backend(), vram_before);
         *guard = Some((
             key,
             e.clone(),
@@ -1177,7 +1083,6 @@ pub mod engine {
     /// The engine as the list of loaded models shows it.
     fn listed(
         dir: &Path,
-        generation: Option<Generation>,
         backend: Backend,
         vram_before: Option<u64>,
     ) -> crate::loaded_models::Model {
@@ -1187,11 +1092,7 @@ pub mod engine {
             Backend::Rten => (Device::cpu(Some("rten")), None),
             Backend::OnnxCpu | Backend::Auto => (Device::cpu(Some("ONNX Runtime")), None),
         };
-        let name = match generation {
-            Some(Generation::V6) => "PP-OCRv6",
-            Some(Generation::V5) => "PP-OCRv5",
-            None => "PP-OCR",
-        };
+        let name = "PP-OCRv6";
         Model {
             kind: Kind::PpOcr,
             key: dir.to_path_buf(),
@@ -1319,9 +1220,10 @@ pub mod engine {
         /// on the CPU read lines about twice as fast wherever both were
         /// measured, and loading rten only to time it costs a second.
         pub fn load(dir: &Path, want: Want) -> Result<Self> {
-            let generation = Generation::on_disk(dir)
-                .ok_or_else(|| anyhow!("no PP-OCR models in the folder"))?;
-            let dict = generation.dict(dir)?;
+            if !super::models_installed(dir) {
+                return Err(anyhow!("no PP-OCR models in the folder"));
+            }
+            let dict = ocr_scripts::dict_lines(DICT);
             let engine = |networks| Self {
                 networks,
                 dict: dict.clone(),
@@ -1330,7 +1232,7 @@ pub mod engine {
             };
             let mut loaded: Vec<Self> = Vec::new();
             for backend in want.candidates() {
-                for n in arrangements(dir, generation, backend) {
+                for n in arrangements(dir, backend) {
                     match n {
                         Ok(n) => loaded.push(engine(n)),
                         Err(e) => {
@@ -1355,7 +1257,7 @@ pub mod engine {
                 .collect();
             let mut best = match timed.into_iter().min_by_key(|(_, t)| *t) {
                 Some((e, _)) => e,
-                None => engine(networks(dir, generation, Backend::Rten)?),
+                None => engine(networks(dir, Backend::Rten)?),
             };
             best.scripts = best.load_scripts(dir);
             let scripts: Vec<&str> = best.scripts.iter().map(|s| s.script.id).collect();
@@ -1367,7 +1269,7 @@ pub mod engine {
                 } else {
                     report.join(", ")
                 },
-                generation.name(),
+                "PP-OCRv6 small",
                 if scripts.is_empty() {
                     "none".to_string()
                 } else {
@@ -1407,8 +1309,7 @@ pub mod engine {
         /// does: what a GPU reads, where no GPU is at hand.
         #[cfg(all(test, feature = "ocr-onnx"))]
         pub(super) fn load_cpu_with_gpu_plan(dir: &Path) -> Result<Self> {
-            let generation = Generation::on_disk(dir).ok_or_else(|| anyhow!("no models"))?;
-            let mut networks = OnnxNetworks::load(dir, generation, Backend::OnnxCpu, false)?;
+            let mut networks = OnnxNetworks::load(dir, Backend::OnnxCpu, false)?;
             networks.plan = OnnxNetworks::GPU_PLAN;
             let mut engine = Self::load(
                 dir,
@@ -1426,10 +1327,9 @@ pub mod engine {
         #[cfg(all(test, feature = "ocr-onnx"))]
         pub(super) fn load_cpu_shared(dir: &Path) -> Result<Self> {
             let mut engine = Self::load_cpu_with_gpu_plan(dir)?;
-            let generation = Generation::on_disk(dir).ok_or_else(|| anyhow!("no models"))?;
-            let mut networks = OnnxNetworks::load(dir, generation, Backend::OnnxCpu, false)?;
+            let mut networks = OnnxNetworks::load(dir, Backend::OnnxCpu, false)?;
             networks.plan = OnnxNetworks::GPU_PLAN;
-            let (_, rec) = generation.onnx_files();
+            let rec = REC_FILE;
             let workers = cpu_rec_workers();
             networks.cpu = Some((
                 OnnxReader(Recognizer::load(dir, rec, Device::Cpu, workers)?),
@@ -2087,19 +1987,7 @@ pub async fn install_models_with_progress(
     for model in &MODELS {
         model.install(models_dir, progress).await?;
     }
-    remove_earlier_generation(models_dir);
     Ok(())
-}
-
-/// Delete the PP-OCRv5 files (about 43 MB) from a folder that holds
-/// the current models. Best effort: a file that stays is only unused.
-fn remove_earlier_generation(models_dir: &Path) {
-    if !models_current(models_dir) {
-        return;
-    }
-    for file in [V5_RTEN.0, V5_RTEN.1, V5_DICT, V5_ONNX.0, V5_ONNX.1] {
-        let _ = std::fs::remove_file(models_dir.join(file));
-    }
 }
 
 #[cfg(all(test, feature = "ocrs-engine"))]
@@ -2115,52 +2003,22 @@ mod tests {
     }
 
     #[test]
-    fn the_current_generation_is_used_when_both_are_on_disk() {
-        let v5 = [V5_RTEN.0, V5_RTEN.1, V5_DICT, V5_ONNX.0, V5_ONNX.1];
+    fn both_non_empty_files_make_an_install() {
         let none = folder(&[]);
-        assert_eq!(Generation::on_disk(none.path()), None);
         assert!(!models_installed(none.path()));
-
-        // An install by an earlier version: OCR works, on v5.
-        let earlier = folder(&v5);
-        assert_eq!(Generation::on_disk(earlier.path()), Some(Generation::V5));
-        assert!(models_installed(earlier.path()));
-        assert!(!models_current(earlier.path()));
-
-        // One of the two new files is not an install.
-        std::fs::write(earlier.path().join(DET_FILE), b"model").unwrap();
-        assert_eq!(Generation::on_disk(earlier.path()), Some(Generation::V5));
-        std::fs::write(earlier.path().join(REC_FILE), b"model").unwrap();
-        assert_eq!(Generation::on_disk(earlier.path()), Some(Generation::V6));
-        assert!(models_current(earlier.path()));
-
+        let one = folder(&[DET_FILE]);
+        assert!(!models_installed(one.path()));
+        std::fs::write(one.path().join(REC_FILE), b"model").unwrap();
+        assert!(models_installed(one.path()));
         // An empty file is a download that never finished.
         let empty = folder(&[DET_FILE]);
         std::fs::write(empty.path().join(REC_FILE), b"").unwrap();
-        assert_eq!(Generation::on_disk(empty.path()), None);
-    }
-
-    #[test]
-    fn the_earlier_generation_is_deleted_only_once_the_current_one_is_there() {
-        let v5 = [V5_RTEN.0, V5_RTEN.1, V5_DICT, V5_ONNX.0, V5_ONNX.1];
-        let dir = folder(&v5);
-        std::fs::write(dir.path().join(DET_FILE), b"model").unwrap();
-        remove_earlier_generation(dir.path());
-        assert_eq!(Generation::on_disk(dir.path()), Some(Generation::V5));
-
-        std::fs::write(dir.path().join(REC_FILE), b"model").unwrap();
-        std::fs::write(dir.path().join("text-detection.rten"), b"ocrs").unwrap();
-        remove_earlier_generation(dir.path());
-        for f in v5 {
-            assert!(!dir.path().join(f).exists(), "{f} is still there");
-        }
-        assert!(models_current(dir.path()));
-        assert!(dir.path().join("text-detection.rten").exists());
+        assert!(!models_installed(empty.path()));
     }
 
     #[test]
     fn the_dictionary_is_whole() {
-        let dict = Generation::V6.dict(Path::new("")).unwrap();
+        let dict = crate::providers::ocr_scripts::dict_lines(DICT);
         // The recognition model has 18710 classes: these, the blank
         // and the space.
         assert_eq!(dict.len(), 18708);
@@ -2181,7 +2039,7 @@ mod tests {
             let bytes = std::fs::read(from.join(model.file)).unwrap();
             crate::providers::ocr_onnx::verify_and_store(&bytes, model, dir.path()).unwrap();
         }
-        assert!(models_current(dir.path()));
+        assert!(models_installed(dir.path()));
         let engine = engine::PpOcr::load(dir.path(), engine::Want::default()).unwrap();
         // Nothing but the base models here: rten runs them.
         assert_eq!(engine.backend(), Backend::Rten);

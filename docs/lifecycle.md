@@ -154,16 +154,14 @@ MoonLens の導入〜削除の各段階で発生するケースと、期待動�
 | # | ケース | 期待動作 | 状態 | 確認 |
 | --- | --- | --- | --- | --- |
 | U-1 | 新版で既定値が変わる | 未変更の項目は新しい既定値に自動追従（変更値のみ保存のため） | 修正 | `overrides_toml` |
-| U-2 | 旧版の誤った既定値（3 秒タイムアウト・OCR チェーン・LLM チェーン・リバース画像検索・外部 whisper.cpp サーバーの音声認識チェーン）、削除済み翻訳プロバイダー（DeepL・Gemini・Ollama）の設定 | 旧既定値のままの項目だけ更新、ユーザー変更値は維持。削除済みプロバイダーの設定とチェーン内の ID は除去 | 修正 | `migrate` テスト |
 | U-3 | 一度だけ適用すべき移行（クラウド全体スイッチをオフ） | `config_version` で一度だけ適用。適用後にユーザーがオンにした値は維持 | 修正 | `current_files_keep_a_deliberate_cloud_switch` |
 | U-4 | 旧版のモデル保存先（`<データ>/moonlens/models`、Windows は移動プロファイルの `%APPDATA%`） | 初回起動時に新保存先へ移動（再ダウンロード不要）。別ボリュームで移動不可なら旧保存先を継続使用 | 修正 | `ocr_ocrs::tests::legacy_models_folder_is_moved_once` |
 | U-5 | カタログ外の旧モデルファイル | モデル欄に「旧モデル・不要ファイル」として容量付きで表示、個別削除可 | 修正 | `llm_models::tests::orphans_are_model_files_the_catalog_does_not_own` |
 | U-11 | 旧版で OCR モデル導入済み（高速実行部品なし） | 文字認識は従来の構成で動作を継続。設定のモデル欄で PP-OCRv5 に「高速実行部品が未取得」と表示し、取得操作で ONNX Runtime 本体（公式配布物、SHA-256 固定）（約 25 MB）のみ追加取得。取得後の次回読取から自動選択へ移行（再起動不要）。自動取得なし | 新規 | `model-setup.test.ts`、`ocr_onnx::tests` |
-| U-12 | 旧版で OCR モデル導入済み（PP-OCRv5） | 文字認識は PP-OCRv5 で動作を継続（ログ `models: PP-OCRv5 mobile`）。設定のモデル欄・ホームの状態表示へ旧世代での動作中を表示し、取得操作で PP-OCRv6（約 31 MB）のみ追加取得。取得完了後に旧モデル（約 43 MB）を自動削除し、次回読取から PP-OCRv6 へ移行（再起動不要）。自動取得なし | 新規 | `the_current_generation_is_used_when_both_are_on_disk`、`the_earlier_generation_is_deleted_only_once_the_current_one_is_there`、`model-setup.test.ts` |
 | U-6 | 履歴 DB のスキーマ変更 | `PRAGMA user_version` で版管理。新版の DB は読込せず退避・再作成（ダウングレード時） | 修正 | `storage::tests::newer_schema_is_refused` |
 | U-7 | 履歴 DB の破損 | 退避・再作成、通知。起動は継続（以前は起動失敗） | 修正 | `storage::tests::garbage_file_is_moved_aside_and_recreated` |
 | U-8 | ダウングレード（新版の設定を旧版で読む） | 旧版で未知の項目は無視、他は有効（本版以降）。未知の項目は警告に表示、修正（削除）は利用者の選択時のみ | 修正 | C-8 と同じ仕組み |
-| U-10 | 旧版の項目名・廃止項目・旧プロバイダー識別子（`paddle`、`embedded.llm` 等） | 宣言的規則（`settings/rules.rs`）で起動時に自動更新、退避と通知 | 修正 | `pre_release_file_is_upgraded_by_the_rules` |
+| U-10 | 公開版以降の項目名変更・廃止項目・プロバイダー識別子の変更 | 宣言的規則（`settings/rules.rs`、現在は規則なし）で起動時に自動更新、退避と通知。未公開版（rc.1 以前）の書式は対象外で、未知の項目として修正（削除）を提案 | 修正 | `rules_upgrade_an_old_file` |
 | U-9 | アプリ本体の更新確認 | 自動更新・更新確認なし（通信しない方針）。GitHub Releases から手動更新 | 既知 | 方針。必要なら任意設定として別途検討 |
 
 ## 6. 削除

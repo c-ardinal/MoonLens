@@ -32,7 +32,6 @@ export type TaskOutput =
   | { TextChunk: { delta: string; done: boolean } }
   | { Ocr: { lines: OcrLine[] } }
   | { Transcript: { segments: { start_s: number; end_s: number; text: string }[] } }
-  | { OpenedExternalUrl: string }
   | { Intent: Intent }
   | 'Empty';
 
@@ -183,8 +182,6 @@ export const installOcrModels = () => safeInvoke<string>('install_ocr_models');
 export interface OcrModelsStatus {
   /** PP-OCR (Japanese / Chinese / English), the default engine. */
   ppocr: boolean;
-  /** PP-OCR が現行世代（PP-OCRv6）。false：旧版で取得した PP-OCRv5 で動作中。 */
-  current: boolean;
   /** ocrs (Latin only), the fallback engine. */
   ocrs: boolean;
   /** PP-OCR の高速実行部品（ONNX Runtime）が取得済み、または当該環境で対象外。 */
@@ -194,7 +191,6 @@ export interface OcrModelsStatus {
 export const ocrModelsStatus = () =>
   safeInvoke<OcrModelsStatus>('ocr_models_status', undefined, {
     ppocr: false,
-    current: false,
     ocrs: false,
     fast: false,
     dir: ''

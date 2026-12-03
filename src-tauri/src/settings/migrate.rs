@@ -1,105 +1,18 @@
-//! In-memory upgrades for defaults that earlier builds seeded into the
-//! user's `config.toml`.
+//! In-memory repairs and one-shot upgrades of the user's `config.toml`.
 //!
-//! The store writes the full bundled `default.toml` to disk on first
-//! launch, so changing a default in the bundle alone never reaches
-//! existing installs. Each rule here rewrites a value **only when it
-//! still equals the exact old default** — anything the user changed by
-//! hand is left alone.
+//! Renamed and retired keys are declared in `rules.rs`; this module holds
+//! what a declaration cannot express.
 
 use super::schema::Settings;
 
-/// Translators removed from the app (DeepL, Gemini, Ollama server):
-/// anything still naming them in `config.toml` is dropped, so no setting
-/// refers to code that no longer exists.
-pub fn is_removed_provider(id: &str) -> bool {
-    id == "deepl" || id == "gemini" || id.starts_with("ollama.")
-}
-pub const LEGACY_TRANSLATE_TIMEOUT_MS: u32 = 3000;
-pub const TRANSLATE_TIMEOUT_MS: u32 = 15000;
-/// Reverse image search chain shipped up to v0.1.0: every entry opens a
-/// web search engine (Google first). MoonLens stays fully local, so the
-/// chain is emptied; plugins can still provide the capability.
-pub const LEGACY_REVERSE_IMAGE_SEARCH_CHAIN: [&str; 3] =
-    ["browser.google_images", "browser.bing", "browser.yandex"];
-
-/// Speech recognition chain shipped up to v0.1.0: an external whisper.cpp
-/// server that had to be started by hand. The engine is built in now.
-pub const LEGACY_ASR_CHAIN: [&str; 1] = ["whisper_cpp.large_v3_turbo"];
-pub const LEGACY_ASR_TIMEOUT_MS: u32 = 15000;
-pub const ASR_TIMEOUT_MS: u32 = 60000;
-
-/// Accent colour shipped as the default while the main window ignored the
-/// setting (its palette was fixed to amber). The setting now recolours the
-/// main window, so the old default would turn every install violet. The
-/// colour picker writes lower-case hex, so a violet the user picked on
-/// purpose does not match.
-pub const LEGACY_ACCENT: &str = "#8B5CF6";
-pub const ACCENT: &str = "#FFB547";
-
-/// Translation opacity shipped as the default while no window used the
-/// setting. The window translation now applies it, so the old default
-/// would make every install slightly see-through. The settings slider
-/// moves in 5% steps and cannot produce 0.92.
-pub const LEGACY_OVERLAY_OPACITY: f32 = 0.92;
-
-/// Apply every rule; returns true when anything changed.
-pub fn migrate_legacy_defaults(s: &mut Settings) -> bool {
-    let mut changed = false;
-    if s.appearance.accent == LEGACY_ACCENT {
-        s.appearance.accent = ACCENT.into();
-        changed = true;
-    }
-    if (s.overlay.opacity - LEGACY_OVERLAY_OPACITY).abs() < 1e-6 {
-        s.overlay.opacity = 1.0;
-        changed = true;
-    }
-    let before = s.providers.configs.len();
-    s.providers.configs.retain(|id, _| !is_removed_provider(id));
-    changed |= s.providers.configs.len() != before;
-    {
-        let p = &mut s.providers;
-        for chain in [
-            &mut p.translate,
-            &mut p.ocr,
-            &mut p.asr,
-            &mut p.explain,
-            &mut p.summarize,
-        ] {
-            let before = chain.chain.len();
-            chain.chain.retain(|id| !is_removed_provider(id));
-            changed |= chain.chain.len() != before;
-        }
-    }
-    if s.providers.translate.timeout_ms == LEGACY_TRANSLATE_TIMEOUT_MS {
-        s.providers.translate.timeout_ms = TRANSLATE_TIMEOUT_MS;
-        changed = true;
-    }
-    if s.providers.reverse_image_search.chain == LEGACY_REVERSE_IMAGE_SEARCH_CHAIN {
-        s.providers.reverse_image_search.chain.clear();
-        s.providers.reverse_image_search.allow_cloud = false;
-        s.providers.reverse_image_search.allow_network = false;
-        changed = true;
-    }
-    for id in LEGACY_REVERSE_IMAGE_SEARCH_CHAIN {
-        changed |= s.providers.configs.remove(id).is_some();
-    }
-    if s.providers.asr.chain == LEGACY_ASR_CHAIN {
-        s.providers.asr.chain = vec![crate::providers::asr_local::LOCAL_ASR_ID.to_string()];
-        changed = true;
-    }
-    if s.providers.asr.timeout_ms == LEGACY_ASR_TIMEOUT_MS {
-        s.providers.asr.timeout_ms = ASR_TIMEOUT_MS;
-        changed = true;
-    }
-    changed |= restore_empty_chains(s);
-    changed
+/// Apply every repair; returns true when anything changed.
+pub fn repair(s: &mut Settings) -> bool {
+    restore_empty_chains(s)
 }
 
-/// A feature with a built-in engine never works with an empty chain
-/// (pre-release builds wrote `chain = []` for speech recognition, which
-/// made live subtitles report "no provider" even with the model
-/// downloaded). Put the bundled default chain back.
+/// A feature with a built-in engine never works with an empty chain (a
+/// hand-edited `chain = []` makes it report "no provider" even with the
+/// model downloaded). Put the bundled default chain back.
 fn restore_empty_chains(s: &mut Settings) -> bool {
     let d = super::store::defaults().providers;
     let p = &mut s.providers;
@@ -124,131 +37,35 @@ fn restore_empty_chains(s: &mut Settings) -> bool {
 pub const CONFIG_VERSION: u32 = 1;
 
 /// One-shot upgrades for files older than [`CONFIG_VERSION`]. Unlike
-/// [`migrate_legacy_defaults`] these may change a value the user could
+/// [`repair`] these may change a value the user could
 /// also have chosen, so they run only once per file.
 pub fn migrate_versioned(s: &mut Settings, from: u32) -> bool {
-    let mut changed = false;
-    if from < 1 {
-        // Up to v0.1.0 every install got a full copy of the defaults, with
-        // the global cloud switch on and no screen offering it. MoonLens
-        // is fully local: turn it off once. Users may turn it back on.
-        if s.privacy.allow_cloud_globally {
-            s.privacy.allow_cloud_globally = false;
-            changed = true;
-        }
-    }
-    if s.config_version != CONFIG_VERSION {
-        s.config_version = CONFIG_VERSION;
-        changed = true;
-    }
-    changed
+    s.config_version = CONFIG_VERSION;
+    // A file without the current format number gets it written once.
+    from < CONFIG_VERSION
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn legacy() -> Settings {
-        let mut s: Settings = toml::from_str(include_str!("default.toml")).unwrap();
-        // Blocks of the removed translators earlier builds seeded into
-        // config.toml, and a chain a user extended with one of them.
-        for id in ["ollama.gemma4", "deepl", "gemini"] {
-            s.providers
-                .configs
-                .insert(id.into(), serde_json::json!({ "model": "m" }));
-        }
-        s.providers.translate.chain = vec!["llamacpp".into(), "deepl".into()];
-        s.providers.translate.timeout_ms = LEGACY_TRANSLATE_TIMEOUT_MS;
-        s.providers.reverse_image_search.chain = LEGACY_REVERSE_IMAGE_SEARCH_CHAIN
-            .iter()
-            .map(|x| x.to_string())
-            .collect();
-        s.privacy.allow_cloud_globally = true;
-        s.providers.asr.chain = LEGACY_ASR_CHAIN.iter().map(|x| x.to_string()).collect();
-        s.providers.asr.timeout_ms = LEGACY_ASR_TIMEOUT_MS;
-        s
-    }
-
-    #[test]
-    fn legacy_defaults_are_upgraded() {
-        let mut s = legacy();
-        assert!(migrate_legacy_defaults(&mut s));
-        assert!(!s.providers.configs.keys().any(|id| is_removed_provider(id)));
-        assert_eq!(s.providers.translate.chain, ["llamacpp"]);
-        assert_eq!(s.providers.translate.timeout_ms, TRANSLATE_TIMEOUT_MS);
-        assert!(s.providers.reverse_image_search.chain.is_empty());
-        assert_eq!(s.providers.asr.chain, ["whisper"]);
-        assert_eq!(s.providers.asr.timeout_ms, ASR_TIMEOUT_MS);
-        assert!(migrate_versioned(&mut s, 0));
-        assert!(!s.privacy.allow_cloud_globally);
-        assert_eq!(s.config_version, CONFIG_VERSION);
-        // Idempotent.
-        assert!(!migrate_versioned(&mut s, CONFIG_VERSION));
-        assert!(!migrate_legacy_defaults(&mut s));
-    }
-
-    #[test]
-    fn user_choices_are_left_alone() {
-        let mut s = legacy();
-        migrate_legacy_defaults(&mut s);
-        s.providers.translate.timeout_ms = 4000;
-        s.providers.reverse_image_search.chain = vec!["plugin.my_search".into()];
-        s.providers.asr.chain = vec!["whisper_cpp.large_v3_turbo".into(), "whisper".into()];
-        s.providers.asr.timeout_ms = 20000;
-        assert!(!migrate_legacy_defaults(&mut s));
-        assert_eq!(s.providers.translate.timeout_ms, 4000);
-        assert_eq!(s.providers.reverse_image_search.chain, ["plugin.my_search"]);
-    }
-
     #[test]
     fn empty_chains_of_built_in_features_get_the_default_back() {
         let mut s: Settings = toml::from_str(include_str!("default.toml")).unwrap();
         s.providers.asr.chain.clear();
         s.providers.translate.chain.clear();
-        s.providers.reverse_image_search.chain.clear();
-        assert!(migrate_legacy_defaults(&mut s));
+        assert!(repair(&mut s));
         assert_eq!(s.providers.asr.chain, ["whisper"]);
         assert_eq!(s.providers.translate.chain, ["llamacpp"]);
-        // No built-in engine: stays empty.
-        assert!(s.providers.reverse_image_search.chain.is_empty());
-        assert!(!migrate_legacy_defaults(&mut s));
+        assert!(!repair(&mut s));
     }
 
     #[test]
-    fn bundled_defaults_need_no_migration() {
+    fn the_format_version_is_written_once() {
         let mut s: Settings = toml::from_str(include_str!("default.toml")).unwrap();
-        assert!(!migrate_legacy_defaults(&mut s));
+        s.config_version = 0;
+        assert!(migrate_versioned(&mut s, 0));
+        assert_eq!(s.config_version, CONFIG_VERSION);
         assert!(!migrate_versioned(&mut s, CONFIG_VERSION));
-    }
-
-    #[test]
-    fn current_files_keep_a_deliberate_cloud_switch() {
-        let mut s: Settings = toml::from_str(include_str!("default.toml")).unwrap();
-        s.privacy.allow_cloud_globally = true;
-        migrate_versioned(&mut s, CONFIG_VERSION);
-        assert!(s.privacy.allow_cloud_globally);
-    }
-
-    #[test]
-    fn legacy_default_accent_becomes_amber_and_picked_colours_stay() {
-        let mut s = Settings::default();
-        s.appearance.accent = LEGACY_ACCENT.into();
-        assert!(migrate_legacy_defaults(&mut s));
-        assert_eq!(s.appearance.accent, ACCENT);
-        // The colour picker writes lower-case hex.
-        s.appearance.accent = "#8b5cf6".into();
-        assert!(!migrate_legacy_defaults(&mut s));
-        assert_eq!(s.appearance.accent, "#8b5cf6");
-    }
-
-    #[test]
-    fn legacy_default_opacity_becomes_opaque_and_picked_values_stay() {
-        let mut s = Settings::default();
-        s.overlay.opacity = LEGACY_OVERLAY_OPACITY;
-        assert!(migrate_legacy_defaults(&mut s));
-        assert_eq!(s.overlay.opacity, 1.0);
-        s.overlay.opacity = 0.9;
-        assert!(!migrate_legacy_defaults(&mut s));
-        assert_eq!(s.overlay.opacity, 0.9);
     }
 }

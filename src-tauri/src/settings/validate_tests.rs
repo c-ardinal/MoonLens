@@ -1,7 +1,78 @@
 use super::*;
-use crate::settings::{rules::RULES, store, SettingsStore};
+use crate::settings::{
+    rules::{ProviderAlias, Removed, Renamed, Rules, RULES},
+    store, SettingsStore,
+};
 
-const PRE_RELEASE: &str = include_str!("../../tests/fixtures/config/pre-release-full.toml");
+/// The upgrade mechanism, exercised with rules of the kind `rules.rs`
+/// holds (taken from pre-release builds).
+const TEST_RULES: Rules = Rules {
+    renamed: &[
+        // Pre-release builds kept the language pair under `translation`;
+        // the subtitle section owns it now and the home screen reads it.
+        Renamed {
+            from: "translation.default_source_language",
+            to: "subtitle.source_language",
+        },
+        Renamed {
+            from: "translation.default_target_language",
+            to: "subtitle.target_language",
+        },
+        // Log level is a developer setting now (hidden settings group).
+        Renamed {
+            from: "privacy.log_level",
+            to: "developer.log_level",
+        },
+        // The developer switch turns every developer feature on, not
+        // only the performance overlay it started as.
+        Renamed {
+            from: "developer.perf_overlay",
+            to: "developer.enabled",
+        },
+    ],
+    removed: &[
+        Removed {
+            path: "hotkeys.stop_all",
+            note: "pre-release panic shortcut, not carried over",
+        },
+        Removed {
+            path: "performance.lens_auto_poll_ms",
+            note: "pre-release lens polling, replaced by region_watcher_poll_ms",
+        },
+        Removed {
+            path: "performance.cache_ttl_seconds",
+            note: "cached translations no longer expire; they are replaced when the engine setup or a glossary term changes",
+        },
+        Removed {
+            path: "providers.user_tier",
+            note: "pre-release translation router tier",
+        },
+        Removed {
+            path: "providers.glossary_min_lines",
+            note: "pre-release lens glossary cut-off",
+        },
+    ],
+    provider_aliases: &[
+        // Pre-release OCR engine; PP-OCRv5 on rten replaced it.
+        ProviderAlias {
+            old: "paddle",
+            new: "ppocr",
+            tasks: &[],
+        },
+        // Pre-release embedded LLM; the built-in llama.cpp engine. Its
+        // general model serves explain / summarize (PLaMo only translates).
+        ProviderAlias {
+            old: "embedded.llm",
+            new: "llamacpp.assistant",
+            tasks: &["explain", "summarize"],
+        },
+        ProviderAlias {
+            old: "embedded.llm",
+            new: "llamacpp",
+            tasks: &[],
+        },
+    ],
+};
 
 fn table(raw: &str) -> toml::Table {
     raw.parse().unwrap()
@@ -27,14 +98,14 @@ fn bundled_defaults_have_no_issues() {
 }
 
 #[test]
-fn pre_release_file_is_upgraded_by_the_rules() {
-    let mut t = table(PRE_RELEASE);
-    // As shipped, the loader has to drop these and the chains name
-    // providers the current build does not register.
-    let (_, before) = store::resolve_table(&t);
-    assert!(!before.rejected.is_empty());
-
-    let done = migrate(&mut t, &RULES);
+fn rules_upgrade_an_old_file() {
+    let mut t = table(
+        "[hotkeys]\nstop_all = \"CommandOrControl+Shift+X\"\n\
+         [providers.ocr]\nchain = [\"paddle\"]\n\
+         [providers.translate]\nchain = [\"embedded.llm\"]\n\
+         [providers.configs.paddle]\nlang = \"japan\"\n",
+    );
+    let done = migrate(&mut t, &TEST_RULES);
     assert!(
         done.iter().any(|d| d.contains("paddle → ppocr")),
         "{done:?}"
@@ -51,12 +122,10 @@ fn pre_release_file_is_upgraded_by_the_rules() {
     assert!(after.rejected.is_empty(), "{:?}", after.rejected);
     assert_eq!(s.providers.ocr.chain, ["ppocr"]);
     assert_eq!(s.providers.translate.chain, ["llamacpp"]);
-    assert_eq!(s.subtitle.target_language, "ja");
     assert!(!s.providers.configs.contains_key("paddle"));
-    assert!(!s.providers.configs.contains_key("embedded.llm"));
 
     // Idempotent: a second load changes nothing.
-    assert!(migrate(&mut t, &RULES).is_empty());
+    assert!(migrate(&mut t, &TEST_RULES).is_empty());
 }
 
 #[test]
@@ -64,15 +133,15 @@ fn rename_keeps_a_value_the_file_already_sets() {
     let mut t = table(
         "[translation]\ndefault_target_language = \"en\"\n[subtitle]\ntarget_language = \"fr\"\n",
     );
-    migrate(&mut t, &RULES);
+    migrate(&mut t, &TEST_RULES);
     assert_eq!(t["subtitle"]["target_language"].as_str(), Some("fr"));
     assert!(t.get("translation").is_none(), "emptied section is pruned");
 }
 
 #[test]
 fn log_level_moves_to_the_developer_section() {
-    let mut t = table("[privacy]\nlog_level = \"debug\"\nallow_cloud_globally = false\n");
-    let done = migrate(&mut t, &RULES);
+    let mut t = table("[privacy]\nlog_level = \"debug\"\n");
+    let done = migrate(&mut t, &TEST_RULES);
     assert!(
         done.iter()
             .any(|d| d.contains("privacy.log_level → developer.log_level")),
@@ -85,13 +154,13 @@ fn log_level_moves_to_the_developer_section() {
         s.developer.log_level,
         crate::settings::schema::LogLevel::Debug
     ));
-    assert!(migrate(&mut t, &RULES).is_empty());
+    assert!(migrate(&mut t, &TEST_RULES).is_empty());
 }
 
 #[test]
 fn the_old_performance_overlay_switch_turns_on_the_developer_features() {
     let mut t = table("[developer]\nperf_overlay = true\n");
-    let done = migrate(&mut t, &RULES);
+    let done = migrate(&mut t, &TEST_RULES);
     assert!(!done.is_empty());
     assert_eq!(check_schema(&t, &schema()), vec![]);
     let (s, report) = store::resolve_table(&t);
@@ -105,7 +174,7 @@ fn alias_can_depend_on_the_task() {
         "[providers.translate]\nchain = [\"embedded.llm\"]\n\
          [providers.explain]\nchain = [\"embedded.llm\", \"deepl\"]\n",
     );
-    migrate(&mut t, &RULES);
+    migrate(&mut t, &TEST_RULES);
     let (s, _) = store::resolve_table(&t);
     assert_eq!(s.providers.translate.chain, ["llamacpp"]);
     assert_eq!(s.providers.explain.chain, ["llamacpp.assistant", "deepl"]);
@@ -114,7 +183,7 @@ fn alias_can_depend_on_the_task() {
 #[test]
 fn alias_does_not_duplicate_a_chain_entry() {
     let mut t = table("[providers.ocr]\nchain = [\"paddle\", \"ppocr\", \"ocrs\"]\n");
-    migrate(&mut t, &RULES);
+    migrate(&mut t, &TEST_RULES);
     let chain: Vec<_> = t["providers"]["ocr"]["chain"]
         .as_array()
         .unwrap()
@@ -133,9 +202,10 @@ acent = "#112233"
 [overlay]
 opacity = 1.5
 font_size_px = "big"
-max_width_px = 300.0
 [subtitle]
-vad_aggressiveness = 9
+font_size_px = 99
+[storage]
+retention_days = 300.0
 [providers.ocr]
 fallback_on = ["error", "sometimes"]
 timeout_ms = 50
@@ -171,12 +241,12 @@ fn schema_walk_finds_every_kind_of_problem() {
     assert_eq!(by("overlay.opacity").fix_label.as_deref(), Some("1 に補正"));
     assert!(by("overlay.font_size_px").problem.starts_with("型不一致"));
     assert_eq!(
-        by("overlay.max_width_px").fix_label.as_deref(),
+        by("storage.retention_days").fix_label.as_deref(),
         Some("整数 300 に補正")
     );
     assert_eq!(
-        by("subtitle.vad_aggressiveness").fix_label.as_deref(),
-        Some("3 に補正")
+        by("subtitle.font_size_px").fix_label.as_deref(),
+        Some("48 に補正")
     );
     assert_eq!(
         by("providers.ocr.fallback_on[1]").fix_label.as_deref(),
@@ -202,8 +272,8 @@ fn applying_the_fixes_leaves_a_clean_file_and_keeps_good_values() {
         s.appearance.theme,
         crate::settings::schema::Theme::Dark
     ));
-    assert_eq!(s.overlay.max_width_px, 300);
-    assert_eq!(s.subtitle.vad_aggressiveness, 3);
+    assert_eq!(s.storage.retention_days, 300);
+    assert_eq!(s.subtitle.font_size_px, 48);
     assert_eq!(s.providers.ocr.fallback_on.len(), 1);
     // Applying again is a no-op.
     assert_eq!(apply(&mut t, &fixes(&issues)), 0);
@@ -302,16 +372,10 @@ fn a_version_upgrade_keeps_values_the_loader_dropped() {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("config.toml");
-    std::fs::write(
-        &path,
-        "[appearance]\ntheme = \"Dark\"\n[privacy]\nallow_cloud_globally = true\n",
-    )
-    .unwrap();
-    let store = SettingsStore::load_from(path.clone()).unwrap();
-    assert!(!store.snapshot().privacy.allow_cloud_globally);
+    std::fs::write(&path, "[appearance]\ntheme = \"Dark\"\n").unwrap();
+    SettingsStore::load_from(path.clone()).unwrap();
     let t = table(&std::fs::read_to_string(&path).unwrap());
     assert_eq!(t["appearance"]["theme"].as_str(), Some("Dark"));
     assert_eq!(t["config_version"].as_integer(), Some(1));
-    assert_eq!(t["privacy"]["allow_cloud_globally"].as_bool(), Some(false));
     let _ = std::fs::remove_dir_all(&dir);
 }

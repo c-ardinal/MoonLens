@@ -6,7 +6,6 @@
 //! same trait so [`crate::pipeline`] does not care which is which.
 
 pub mod asr_local;
-pub mod asr_whisper;
 pub mod glossary;
 pub mod lang;
 pub mod llm_models;
@@ -19,7 +18,6 @@ pub mod ocr_vertical;
 #[cfg(windows)]
 pub mod ocr_windows;
 pub mod qr_rqrr;
-pub mod search_serpapi;
 pub mod translate_llama;
 pub mod whisper_models;
 
@@ -38,7 +36,6 @@ pub enum Capability {
     Asr,
     Explain,
     Summarize,
-    ReverseImageSearch,
     QrHandler,
     IntentClassifier,
 }
@@ -97,9 +94,6 @@ pub enum TaskInput {
     },
     Summarize {
         text: String,
-    },
-    ReverseImageSearch {
-        image_url: String,
     },
     QrHandler {
         payload: String,
@@ -161,7 +155,6 @@ pub enum TaskOutput {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         language: Option<String>,
     },
-    OpenedExternalUrl(String),
     Intent(Intent),
     Empty,
 }
@@ -195,8 +188,8 @@ pub trait Provider: Send + Sync {
     /// Unique id used inside chains, e.g. `llamacpp` or `plugin.<id>`.
     fn id(&self) -> &str;
     fn capabilities(&self) -> &[Capability];
-    /// True for providers that do not reach the network. Used by the privacy
-    /// indicator and `allow_cloud`/`allow_network` gates.
+    /// True for providers that do not reach the network. The pipeline
+    /// refuses every provider that is not.
     fn is_local(&self) -> bool;
     async fn run(&self, input: TaskInput) -> Result<TaskOutput, ProviderError>;
     /// Optional: load weights / open connections ahead of the first real

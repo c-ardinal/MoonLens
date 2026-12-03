@@ -207,7 +207,7 @@ async fn timeout_falls_through_to_next_provider() {
 }
 
 #[tokio::test]
-async fn cloud_provider_is_skipped_when_allow_cloud_is_false() {
+async fn non_local_provider_never_runs() {
     let local_calls = Arc::new(AtomicUsize::new(0));
     let cloud_calls = Arc::new(AtomicUsize::new(0));
     let mut providers = HashMap::new();
@@ -230,7 +230,6 @@ async fn cloud_provider_is_skipped_when_allow_cloud_is_false() {
 
     let chain = TaskChain {
         chain: vec!["local".into(), "cloud".into()],
-        allow_cloud: false,
         fallback_on: vec![FallbackCondition::Offline],
         timeout_ms: 1000,
         ..TaskChain::default()
@@ -248,7 +247,7 @@ async fn cloud_provider_is_skipped_when_allow_cloud_is_false() {
         )
         .await
         .unwrap_err();
-    // Cloud was denied, so fallback had no target left and we surface the
+    // A non-local provider is refused, so fallback had no target left and we surface the
     // aggregated failure.
     assert!(matches!(err, ProviderError::Other(_)));
     assert_eq!(cloud_calls.load(Ordering::Relaxed), 0);

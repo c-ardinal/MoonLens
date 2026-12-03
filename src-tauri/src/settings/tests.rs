@@ -72,7 +72,6 @@ fn empty_toml_produces_full_defaults() {
     // so the app can boot on a brand-new machine.
     let parsed: Settings = toml::from_str("").unwrap();
     assert_eq!(parsed.subtitle.target_language, "ja");
-    assert_eq!(parsed.overlay.max_width_px, 480);
     assert!(
         !parsed.providers.translate.chain.is_empty() || parsed.providers.translate.chain.is_empty()
     );

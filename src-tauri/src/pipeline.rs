@@ -17,8 +17,7 @@ use crate::{
     erase, intent, lang, layout, ocr_cleanup,
     plugins::PluginRegistry,
     providers::{
-        asr_whisper::WhisperCppProvider, glossary::TranslateOptions, ocr_ocrs::OcrsProvider,
-        qr_rqrr::RqrrProvider, search_serpapi::BrowserSearchProvider,
+        glossary::TranslateOptions, ocr_ocrs::OcrsProvider, qr_rqrr::RqrrProvider,
         translate_llama::LlamaTranslator, Capability, Intent, OcrLine, ProviderError,
         ProviderHandle, TaskInput, TaskOutput, TranslateContext,
     },
@@ -33,8 +32,7 @@ use crate::{
     translation_cache::{self, CachedTranslation, DiskCache, Lookup, TranslationCache},
 };
 
-/// Outcome reported to the UI per task attempt. `used_provider`/`via_cloud`
-/// power the privacy indicator and chain-visualization in the settings UI.
+/// Outcome reported to the UI per task attempt.
 #[derive(Debug, Clone, Serialize)]
 pub struct TaskResult {
     pub task: String,
@@ -349,7 +347,6 @@ impl Pipeline {
             Capability::Asr,
             Capability::Explain,
             Capability::Summarize,
-            Capability::ReverseImageSearch,
             Capability::QrHandler,
             Capability::IntentClassifier,
         ]
@@ -464,7 +461,7 @@ impl Pipeline {
         });
     }
 
-    /// Run a task through the configured chain, respecting privacy gates,
+    /// Run a task through the configured chain, refusing non-local providers,
     /// timeouts, fallback conditions, and session stickiness.
     pub async fn run(
         &self,
@@ -473,7 +470,6 @@ impl Pipeline {
     ) -> Result<TaskResult, ProviderError> {
         let s = self.settings.snapshot();
         let chain = pick_chain(&s, capability);
-        let allow_cloud_global = s.privacy.allow_cloud_globally;
         let providers = self.providers.read().clone();
         let mut reasons = Vec::new();
         // Providers that could not run because their model is missing.
@@ -487,15 +483,11 @@ impl Pipeline {
                 reasons.push(format!("{id}: not registered"));
                 continue;
             };
+            // Fully local: a provider that sends data off the device
+            // (only a plugin could be one) never runs.
             if !prov.is_local() {
-                if !chain.allow_cloud || !allow_cloud_global {
-                    reasons.push(format!("{id}: cloud disabled"));
-                    continue;
-                }
-                if !chain.allow_network {
-                    reasons.push(format!("{id}: network disabled"));
-                    continue;
-                }
+                reasons.push(format!("{id}: not local"));
+                continue;
             }
             let to = effective_timeout(chain.timeout_ms, &input, prov.is_local());
             let res = timeout(to, prov.run(input.clone())).await;
@@ -1464,9 +1456,7 @@ impl Pipeline {
             let Some(p) = providers.get(&id) else {
                 continue;
             };
-            if !p.is_local()
-                && (!chain.allow_cloud || !s.privacy.allow_cloud_globally || !chain.allow_network)
-            {
+            if !p.is_local() {
                 continue;
             }
             if let Some(takes) = p.takes_translation_context() {
@@ -1788,7 +1778,6 @@ fn builtin_provider(
         crate::providers::asr_local::LOCAL_ASR_ID => Arc::new(
             crate::providers::asr_local::LocalWhisperProvider::new(id, cfg, use_gpu),
         ),
-        id if id.starts_with("whisper_cpp.") => Arc::new(WhisperCppProvider::new(id, cfg)),
         "ocrs" => Arc::new(OcrsProvider::new(id, cfg)),
         "ppocr" => {
             Arc::new(crate::providers::ocr_ppocr::PpOcrProvider::new(id, cfg).with_gpu(use_gpu))
@@ -1798,21 +1787,13 @@ fn builtin_provider(
             id, cfg,
         )),
         "rqrr" => Arc::new(RqrrProvider::new(id, cfg)),
-        id if id.starts_with("browser.") => Arc::new(BrowserSearchProvider::new(id, cfg)),
         _ => return None,
     })
 }
 
-/// OCR chain shipped before PP-OCR existed. Config files are seeded with
-/// the defaults on first run, so existing users still carry it; treat it
-/// as the current default so they get multilingual OCR too.
-const LEGACY_DEFAULT_OCR_CHAIN: [&str; 2] = ["ocrs", "paddle"];
 const DEFAULT_OCR_CHAIN: [&str; 2] = ["ppocr", "ocrs"];
 
 fn upgrade_ocr_chain(mut chain: TaskChain) -> TaskChain {
-    if chain.chain == LEGACY_DEFAULT_OCR_CHAIN {
-        chain.chain = DEFAULT_OCR_CHAIN.iter().map(|s| s.to_string()).collect();
-    }
     // Windows: the OS's own OCR engine backs up PP-OCR before the
     // Latin-only ocrs, for configs still on the default chain.
     if cfg!(windows) && chain.chain == DEFAULT_OCR_CHAIN {
@@ -1832,23 +1813,6 @@ pub const BUILTIN_INTENT_ID: &str = "builtin.heuristic";
 /// Built-in llama.cpp provider running the general model used for
 /// explain / summarize (Gemma 4 by default).
 pub const LOCAL_ASSIST_ID: &str = "llamacpp.assistant";
-
-/// Before the built-in engine existed, LLM chains started with the
-/// Ollama provider and fell back to cloud services. Config files seeded
-/// with those defaults move to the fully local built-in engine (Ollama
-/// and the cloud providers stay usable for anyone who lists them in a
-/// chain of their own).
-const LEGACY_LLM_CHAINS: [&[&str]; 2] = [
-    &["ollama.gemma4", "deepl", "gemini"],
-    &["ollama.gemma4", "gemini"],
-];
-
-fn upgrade_llm_chain(mut chain: TaskChain, local_id: &str) -> TaskChain {
-    if LEGACY_LLM_CHAINS.iter().any(|c| chain.chain == *c) {
-        chain.chain = vec![local_id.to_string()];
-    }
-    chain
-}
 
 /// The built-in translation model (file and provider config) when the
 /// translate chain uses it.
@@ -1947,12 +1911,11 @@ fn engine_fingerprint(
 
 fn pick_chain(s: &crate::settings::schema::Settings, cap: Capability) -> TaskChain {
     match cap {
-        Capability::Translate => upgrade_llm_chain(s.providers.translate.clone(), LOCAL_LLM_ID),
+        Capability::Translate => s.providers.translate.clone(),
         Capability::Ocr => upgrade_ocr_chain(s.providers.ocr.clone()),
         Capability::Asr => s.providers.asr.clone(),
-        Capability::Explain => upgrade_llm_chain(s.providers.explain.clone(), LOCAL_ASSIST_ID),
-        Capability::Summarize => upgrade_llm_chain(s.providers.summarize.clone(), LOCAL_ASSIST_ID),
-        Capability::ReverseImageSearch => s.providers.reverse_image_search.clone(),
+        Capability::Explain => s.providers.explain.clone(),
+        Capability::Summarize => s.providers.summarize.clone(),
         Capability::QrHandler => s.providers.qr_handler.clone(),
         Capability::IntentClassifier => s.providers.intent_classifier.clone(),
     }
@@ -1964,18 +1927,6 @@ pub fn upgrade_ocr_chain_for_test(chain: Vec<String>) -> Vec<String> {
         chain,
         ..TaskChain::default()
     })
-    .chain
-}
-
-#[cfg(test)]
-pub fn upgrade_llm_chain_for_test(chain: Vec<String>, local_id: &str) -> Vec<String> {
-    upgrade_llm_chain(
-        TaskChain {
-            chain,
-            ..TaskChain::default()
-        },
-        local_id,
-    )
     .chain
 }
 

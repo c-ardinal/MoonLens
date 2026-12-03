@@ -10,7 +10,7 @@ MoonLens の構成・設定の仕組み・ビルド手順の一覧。利用方�
 - **QR**: `rqrr` crate
 - **翻訳 (local)**: 内蔵 llama.cpp（`llama-cpp-2`、静的リンク）で GGUF を実行。GPU は Windows / Linux が Vulkan（NVIDIA・AMD・Intel）、macOS が Metal。GPU がない環境では CPU で動く。翻訳の既定は PLaMo 3 Translate 2B（省メモリの 0.8B、高品質・低速の 8B も選択可）。業務利用向けに、登録不要の Apache-2.0 モデル Hy-MT3 1.8B も選択可（PLaMo の業務利用は開発元への事前登録が必要）。GPU メモリ不足時は一部の層のみ GPU へ配分、説明・要約は Gemma 4 E4B。モデルはアプリのホーム画面からダウンロード（SHA-256 検証・中断再開）
 - **翻訳（外部サービス）**: 無し（DeepL・Gemini・Ollama のプロバイダーは削除済み）
-- **ASR**: 内蔵 whisper.cpp（`src-tauri/vendor/whisper.cpp`、llama.cpp と ggml・GPU バックエンドを共有して静的リンク）。既定モデルは Whisper large-v3-turbo（small も選択可）。モデルは設定の「モデル」からダウンロード（SHA-256 検証・中断再開）。外部の whisper.cpp サーバーも任意のプロバイダーとして利用可
+- **ASR**: 内蔵 whisper.cpp（`src-tauri/vendor/whisper.cpp`、llama.cpp と ggml・GPU バックエンドを共有して静的リンク）。既定モデルは Whisper large-v3-turbo（small も選択可）。モデルは設定の「モデル」からダウンロード（SHA-256 検証・中断再開）
 - **画面キャプチャ**: `xcap` 0.9、**音声ループバック**: `cpal`
 - **履歴**: `rusqlite`（SQLite、bundled）
 - **プラグイン**: WebAssembly Component Model (`wasmtime`) と JSON-RPC サイドカー
@@ -52,13 +52,12 @@ MoonLens はハードコードされた挙動を極力排除。UI/挙動/プロ�
 ```toml
 [providers.translate]
 chain = ["llamacpp", "plugin.my_translator"]
-parallel_race = false
 fallback_on = ["timeout", "error", "offline"]
 timeout_ms = 15000
-allow_cloud = false
-allow_network = false
 sticky_session_ms = 30000
 ```
+
+ネットワークへ送信するプロバイダー（`is_local()` が false）は設定に関係なく実行しない。
 
 プロバイダ単位の設定は `[providers.configs."<id>"]` に任意キーで記述可能。
 未知のキーも保存対象のため、プラグインは独自スキーマで
@@ -81,7 +80,7 @@ sticky_session_ms = 30000
 ### 拡張ポイント
 
 `translator` / `ocr` / `asr` / `explain` / `summarize` /
-`reverse_image_search` / `qr_handler` / `intent_classifier` /
+`qr_handler` / `intent_classifier` /
 `action` / `pre_processor` / `post_processor` / `overlay_renderer` /
 `hotkey_handler` / `history_indexer`
 
