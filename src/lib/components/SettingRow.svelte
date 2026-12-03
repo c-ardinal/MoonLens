@@ -78,4 +78,11 @@
   .row.active :global(input[type='range']::-webkit-slider-runnable-track) {
     background: var(--ml-px-faint);
   }
+  /* 琥珀の帯上の進捗棒：淡色の充填は帯と同化するため、スライダーと同一の黒系へ反転 */
+  .row.active :global(.sprogress) {
+    background: var(--ml-px-faint);
+  }
+  .row.active :global(.sprogress > span) {
+    background: var(--ml-px-black);
+  }
 </style>
