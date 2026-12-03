@@ -41,6 +41,8 @@ pub trait PhraseAligner: Send + Sync {
 struct Loaded {
     aligner: Arc<dyn PhraseAligner>,
     used: Instant,
+    /// Memory the load added, for the performance overlay.
+    _footprint: crate::perf::Footprint,
 }
 
 fn slot() -> &'static Mutex<Option<Loaded>> {
@@ -67,10 +69,12 @@ fn aligner(models_dir: &Path) -> anyhow::Result<Option<Arc<dyn PhraseAligner>>> 
     {
         return Ok(None);
     }
+    let measure = crate::perf::Measure::start();
     let aligner = load(models_dir)?;
     *slot = Some(Loaded {
         aligner: aligner.clone(),
         used: Instant::now(),
+        _footprint: measure.finish(),
     });
     Ok(Some(aligner))
 }
@@ -242,6 +246,7 @@ mod tests {
         *slot().lock() = Some(Loaded {
             aligner: Arc::new(Fixed),
             used: Instant::now(),
+            _footprint: crate::perf::Footprint::of(0),
         });
         assert!(!unload_idle(Duration::from_secs(60)));
         assert!(unload_idle(Duration::ZERO));

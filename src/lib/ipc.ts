@@ -955,6 +955,24 @@ export const translationCacheUsage = () =>
 export const clearTranslationCache = (app?: string) =>
   safeInvoke<number>('clear_translation_cache', { app: app ?? null }, 0);
 
+/** 本アプリの使用状況（性能表示用、1 回分）。 */
+export interface PerfSample {
+  /** 本体プロセスの CPU 負荷（全論理 CPU 基準、0〜100）。 */
+  cpu_percent: number;
+  /** 本体プロセスのメモリ（モデル分を除外）。 */
+  app_bytes: number;
+  /** 読込済みモデルのメモリ。 */
+  model_bytes: number;
+  /** WebView（画面表示）のプロセス群のメモリ。 */
+  webview_bytes: number;
+  /** GPU 負荷（0〜100）。null：OS の非対応。 */
+  gpu_percent: number | null;
+  /** GPU 専用メモリの使用量。null：OS の非対応。 */
+  vram_bytes: number | null;
+}
+/** 使用状況の取得。性能表示の表示中のみ呼出し。 */
+export const perfSample = () => safeInvoke<PerfSample | null>('perf_sample', undefined, null);
+
 /* ------------------------------ lifecycle ------------------------------ */
 
 /** A problem found outside a user action (start-up, config file, hotkeys). */

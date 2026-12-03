@@ -1998,6 +1998,15 @@ pub async fn clear_history(state: State<'_, AppState>) -> Result<usize, String> 
     state.storage.clear_all().map_err(|e| e.to_string())
 }
 
+/// One reading of this app's CPU / memory / GPU usage for the
+/// performance overlay (`perf.rs`). Called only while it is shown.
+#[tauri::command]
+pub async fn perf_sample() -> Result<crate::perf::Sample, String> {
+    tokio::task::spawn_blocking(crate::perf::sample)
+        .await
+        .map_err(|e| e.to_string())
+}
+
 /// Size of the translation cache on disk, in total and per app.
 #[tauri::command]
 pub async fn translation_cache_usage(

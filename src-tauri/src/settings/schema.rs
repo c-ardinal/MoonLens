@@ -32,6 +32,7 @@ pub struct Settings {
     pub speech: SpeechSettings,
     pub providers: Providers,
     pub plugins: PluginSettings,
+    pub developer: DeveloperSettings,
     pub onboarding: OnboardingState,
     /// Active profile name; profiles are additional TOML files that overlay.
     pub active_profile: Option<String>,
@@ -624,6 +625,18 @@ impl Default for PerformanceSettings {
             model_idle_unload_minutes: 10,
         }
     }
+}
+
+/* -------------------------------- developer ------------------------------ */
+
+/// Developer settings: the settings screen lists them only for one exact
+/// search word.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct DeveloperSettings {
+    /// CPU / memory / GPU usage of the app, always on top at the
+    /// bottom-left of the main window (`perf.rs`).
+    pub perf_overlay: bool,
 }
 
 /* --------------------------------- startup ------------------------------- */
