@@ -151,6 +151,8 @@ launch_at_login = false
 [developer]
 # 開発者機能の一括 ON/OFF（メインウィンドウ左下の使用率表示等）。
 enabled = false
+# ウィンドウ翻訳へ段落枠と文字認識の行枠、信頼度を重畳表示（開発者機能 ON 時のみ）。
+ocr_boxes = false
 # ログの出力水準（error / warn / info / debug / trace）。
 log_level = "info"
 

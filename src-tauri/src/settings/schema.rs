@@ -636,6 +636,10 @@ pub struct DeveloperSettings {
     /// bottom-left of the main window (`perf.rs`). Was `perf_overlay`
     /// while the overlay was the only one (see `rules.rs`).
     pub enabled: bool,
+    /// Frames of the paragraphs and OCR readings (with confidence) over
+    /// every window translation, for looking into missed text and
+    /// paragraph grouping (`LensBlock::ocr`). Only while `enabled`.
+    pub ocr_boxes: bool,
     /// Log output filter (`apply_log_level`); `RUST_LOG` wins when set.
     pub log_level: LogLevel,
 }

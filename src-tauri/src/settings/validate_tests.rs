@@ -70,17 +70,6 @@ fn rename_keeps_a_value_the_file_already_sets() {
 }
 
 #[test]
-fn the_old_performance_overlay_switch_turns_on_the_developer_features() {
-    let mut t = table("[developer]\nperf_overlay = true\n");
-    let done = migrate(&mut t, &RULES);
-    assert!(!done.is_empty());
-    assert_eq!(check_schema(&t, &schema()), vec![]);
-    let (s, report) = store::resolve_table(&t);
-    assert!(report.rejected.is_empty(), "{:?}", report.rejected);
-    assert!(s.developer.enabled);
-}
-
-#[test]
 fn log_level_moves_to_the_developer_section() {
     let mut t = table("[privacy]\nlog_level = \"debug\"\nallow_cloud_globally = false\n");
     let done = migrate(&mut t, &RULES);
@@ -97,6 +86,17 @@ fn log_level_moves_to_the_developer_section() {
         crate::settings::schema::LogLevel::Debug
     ));
     assert!(migrate(&mut t, &RULES).is_empty());
+}
+
+#[test]
+fn the_old_performance_overlay_switch_turns_on_the_developer_features() {
+    let mut t = table("[developer]\nperf_overlay = true\n");
+    let done = migrate(&mut t, &RULES);
+    assert!(!done.is_empty());
+    assert_eq!(check_schema(&t, &schema()), vec![]);
+    let (s, report) = store::resolve_table(&t);
+    assert!(report.rejected.is_empty(), "{:?}", report.rejected);
+    assert!(s.developer.enabled);
 }
 
 #[test]

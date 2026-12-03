@@ -691,6 +691,12 @@ const ALL_SECTIONS: Section[] = [
         help: 'settings:developer_features_help'
       },
       {
+        kind: 'toggle',
+        path: 'developer.ocr_boxes',
+        label: 'settings:ocr_boxes',
+        help: 'settings:ocr_boxes_help'
+      },
+      {
         kind: 'select',
         path: 'developer.log_level',
         label: 'settings:log_level',

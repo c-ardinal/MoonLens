@@ -53,16 +53,16 @@ pub const RULES: Rules = Rules {
             from: "translation.default_target_language",
             to: "subtitle.target_language",
         },
+        // Log level is a developer setting now (hidden settings group).
+        Renamed {
+            from: "privacy.log_level",
+            to: "developer.log_level",
+        },
         // The developer switch turns every developer feature on, not
         // only the performance overlay it started as.
         Renamed {
             from: "developer.perf_overlay",
             to: "developer.enabled",
-        },
-        // Log level is a developer setting now (hidden settings group).
-        Renamed {
-            from: "privacy.log_level",
-            to: "developer.log_level",
         },
     ],
     removed: &[

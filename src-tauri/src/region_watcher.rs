@@ -809,6 +809,9 @@ impl Tracker {
                 for row in &mut block.lines {
                     *row = scroll::shifted(*row, step.dy);
                 }
+                for o in &mut block.ocr {
+                    o.bbox = scroll::shifted(o.bbox, step.dy);
+                }
             }
             if matches!(fate, scroll::Fate::Covered | scroll::Fate::Changed)
                 && !self.shown.stale.contains(&i)
@@ -1086,6 +1089,7 @@ mod tests {
 
     fn block(source: &str, bbox: [f32; 4]) -> LensBlock {
         LensBlock {
+            ocr: Vec::new(),
             bbox,
             line_height: 20.0,
             source: source.into(),
@@ -1105,6 +1109,7 @@ mod tests {
 
     fn erased(source: &str, bbox: [f32; 4]) -> LensBlock {
         LensBlock {
+            ocr: Vec::new(),
             erase: Some(crate::erase::ErasePatch {
                 rect: [0, 0, 1, 1],
                 image: String::new(),

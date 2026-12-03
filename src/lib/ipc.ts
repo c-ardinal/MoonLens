@@ -92,6 +92,14 @@ export interface LensBlock {
    * left, and `line_height` is the column width.
    */
   vertical?: boolean;
+  /** OCR readings of the block before rows were merged (developer setting `developer.ocr_boxes` only). */
+  ocr?: OcrBox[];
+}
+
+/** One OCR reading of a block: `bbox` in the block's pixels, `confidence` 0–1. */
+export interface OcrBox {
+  bbox: [number, number, number, number];
+  confidence: number;
 }
 
 /** Text-only erase picture of a block. */
