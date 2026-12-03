@@ -53,6 +53,11 @@ pub const RULES: Rules = Rules {
             from: "translation.default_target_language",
             to: "subtitle.target_language",
         },
+        // Log level is a developer setting now (hidden settings group).
+        Renamed {
+            from: "privacy.log_level",
+            to: "developer.log_level",
+        },
     ],
     removed: &[
         Removed {

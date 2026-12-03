@@ -118,7 +118,6 @@ app_glossaries = []
 allow_cloud_globally = false
 show_privacy_indicator = true
 notify_on_fallback_to_cloud = true
-log_level = "info"
 redact_sensitive_in_logs = true
 
 [storage]
@@ -152,6 +151,8 @@ launch_at_login = false
 [developer]
 # メインウィンドウ左下へ使用率（CPU・メモリ・GPU）を常時表示。
 perf_overlay = false
+# ログの出力水準（error / warn / info / debug / trace）。
+log_level = "info"
 
 # Read-aloud of translations with the voices installed in the OS (no
 # model, nothing sent anywhere). Each window has its own on/off switch.
