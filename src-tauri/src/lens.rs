@@ -1635,59 +1635,21 @@ pub fn grab(
     // The windows left out of the picture: what lies under them is read.
     let (captured, left_out) = captured;
     let (image, covered) = captured?;
-    let mut known = Vec::new();
-    let reported = match app_text {
-        true => known_text(app, &image, covered, &left_out),
+    // Lines of an earlier read whose pixels are still the same (see
+    // `screen_text::Ahead`).
+    let known = match app_text {
+        true => app
+            .try_state::<crate::screen_text::Handle>()
+            .map(|source| source.0.take(covered, &left_out, &image.to_rgba8()))
+            .unwrap_or_default(),
         false => Vec::new(),
     };
-    if !reported.is_empty() {
-        // The text was asked for after the picture was taken: a line
-        // that changed in between (typed, scrolled) belongs to another
-        // picture. Taken again, the lines whose pixels moved are left
-        // to OCR.
-        let again = match EXCLUDED_FROM_CAPTURE {
-            true => lens_shield::excluded(&left_out, hidden_from_captures(app), || {
-                capture::capture_global_rect_clipped(covered)
-            })
-            .ok(),
-            false => None,
-        };
-        if let Some((after, _)) = again.filter(|(_, at)| *at == covered) {
-            known = crate::screen_text::still(&image.to_rgba8(), &after.to_rgba8(), reported);
-        }
-    }
     Ok(Grab {
         image,
         observed,
         visible: scan_margin::visible_in(region, covered),
         known,
     })
-}
-
-/// The text the applications in `covered` (the screen rect `image`
-/// shows) report, as lines of `image`.
-fn known_text(
-    app: &AppHandle,
-    image: &DynamicImage,
-    covered: crate::capture::rect::GlobalRect,
-    left_out: &[lens_shield::Handle],
-) -> Vec<crate::screen_text::KnownLine> {
-    let Some(source) = app.try_state::<crate::screen_text::Handle>() else {
-        return Vec::new();
-    };
-    let started = std::time::Instant::now();
-    let lines = source.0.read(covered, left_out).unwrap_or_default();
-    if lines.is_empty() {
-        return Vec::new();
-    }
-    let known = crate::screen_text::known_lines(&image.to_rgba8(), (covered.x, covered.y), &lines);
-    tracing::info!(
-        "window translation: {} of {} reported lines drawn, {} ms",
-        known.len(),
-        lines.len(),
-        started.elapsed().as_millis()
-    );
-    known
 }
 
 /// Compute the observed rect and capture it without the lens window in

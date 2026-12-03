@@ -250,6 +250,278 @@ async fn fetch(
     Ok(buf)
 }
 
+/// The recognition network with its last step done on the device.
+///
+/// Recognition ends in a score for every character of the dictionary
+/// (some 18,000) at every step of the line; the decoder only keeps the
+/// best of them. Copying all of them back from the GPU and through
+/// memory cost more than reading the line. [`with_best_class`] adds a
+/// `TopK` (k = 1) behind that output, so the network itself returns
+/// the best class and its score per step.
+pub mod best_class {
+    use anyhow::{anyhow, bail, Result};
+
+    /// Outputs of the rewritten network, in this order.
+    pub const SCORE: &str = "moonlens_best_score";
+    pub const CLASS: &str = "moonlens_best_class";
+    const K: &str = "moonlens_k";
+
+    /// The best class and its score at every step of `n` lines, line
+    /// after line: what recognition hands the CTC decoder.
+    #[derive(Debug, Clone, PartialEq)]
+    pub struct BestClasses {
+        pub steps: usize,
+        pub class: Vec<u32>,
+        pub score: Vec<f32>,
+    }
+
+    impl BestClasses {
+        /// From every class's score, `[n, steps, classes]` row-major
+        /// (where the network itself did not pick).
+        pub fn from_scores(scores: &[f32], steps: usize, classes: usize) -> Self {
+            let (class, score) = scores
+                .chunks_exact(classes.max(1))
+                .map(|row| {
+                    row.iter()
+                        .copied()
+                        .enumerate()
+                        .fold((0u32, f32::MIN), |acc, (i, v)| {
+                            if v > acc.1 {
+                                (i as u32, v)
+                            } else {
+                                acc
+                            }
+                        })
+                })
+                .unzip();
+            Self {
+                steps,
+                class,
+                score,
+            }
+        }
+
+        /// Line `i`'s steps.
+        pub fn line(&self, i: usize) -> (&[u32], &[f32]) {
+            let r = i * self.steps..(i + 1) * self.steps;
+            (&self.class[r.clone()], &self.score[r])
+        }
+    }
+
+    /// `model` (ONNX bytes) with its first output replaced by the best
+    /// class (`int64`) and score (`float`) on the last axis.
+    pub fn with_best_class(model: &[u8]) -> Result<Vec<u8>> {
+        let mut out = Vec::with_capacity(model.len() + 256);
+        let mut graphs = 0;
+        for f in fields(model)? {
+            if f.number == 7 && f.wire == 2 {
+                graphs += 1;
+                put_bytes(&mut out, 7, &graph(f.payload)?);
+            } else {
+                out.extend_from_slice(f.raw);
+            }
+        }
+        if graphs != 1 {
+            bail!("model has {graphs} graphs");
+        }
+        Ok(out)
+    }
+
+    fn graph(graph: &[u8]) -> Result<Vec<u8>> {
+        let mut out = Vec::with_capacity(graph.len() + 256);
+        let mut scores = None;
+        for f in fields(graph)? {
+            // 12: the graph's outputs.
+            if f.number == 12 && f.wire == 2 {
+                if scores.is_none() {
+                    scores = Some(value_name(f.payload)?);
+                }
+            } else {
+                out.extend_from_slice(f.raw);
+            }
+        }
+        let scores = scores.ok_or_else(|| anyhow!("graph has no output"))?;
+        // 5: initializer, k = [1] as int64.
+        let mut k = Vec::new();
+        put_varint_field(&mut k, 1, 1); // dims
+        put_varint_field(&mut k, 2, INT64); // data_type
+        put_bytes(&mut k, 8, K.as_bytes()); // name
+        put_bytes(&mut k, 9, &1i64.to_le_bytes()); // raw_data
+        put_bytes(&mut out, 5, &k);
+        // 1: node TopK(scores, k) -> (score, class), on the last axis.
+        let mut node = Vec::new();
+        put_bytes(&mut node, 1, scores.as_bytes());
+        put_bytes(&mut node, 1, K.as_bytes());
+        put_bytes(&mut node, 2, SCORE.as_bytes());
+        put_bytes(&mut node, 2, CLASS.as_bytes());
+        put_bytes(&mut node, 3, b"moonlens_best_class");
+        put_bytes(&mut node, 4, b"TopK");
+        put_bytes(&mut out, 1, &node);
+        put_bytes(&mut out, 12, &value_info(SCORE, FLOAT));
+        put_bytes(&mut out, 12, &value_info(CLASS, INT64));
+        Ok(out)
+    }
+
+    const FLOAT: u64 = 1;
+    const INT64: u64 = 7;
+
+    /// ValueInfoProto { name, type { tensor_type { elem_type } } }.
+    fn value_info(name: &str, elem: u64) -> Vec<u8> {
+        let mut tensor = Vec::new();
+        put_varint_field(&mut tensor, 1, elem);
+        let mut ty = Vec::new();
+        put_bytes(&mut ty, 1, &tensor);
+        let mut v = Vec::new();
+        put_bytes(&mut v, 1, name.as_bytes());
+        put_bytes(&mut v, 2, &ty);
+        v
+    }
+
+    fn value_name(info: &[u8]) -> Result<String> {
+        for f in fields(info)? {
+            if f.number == 1 && f.wire == 2 {
+                return Ok(String::from_utf8(f.payload.to_vec())?);
+            }
+        }
+        bail!("output without a name")
+    }
+
+    struct Field<'a> {
+        number: u64,
+        wire: u8,
+        /// The whole field, tag included.
+        raw: &'a [u8],
+        /// The bytes of a length-delimited field.
+        payload: &'a [u8],
+    }
+
+    fn fields(mut b: &[u8]) -> Result<Vec<Field<'_>>> {
+        let mut out = Vec::new();
+        while !b.is_empty() {
+            let start = b;
+            let tag = varint(&mut b)?;
+            let wire = (tag & 7) as u8;
+            let payload: &[u8] = match wire {
+                0 => {
+                    varint(&mut b)?;
+                    &[]
+                }
+                1 => take(&mut b, 8)?,
+                2 => {
+                    let n = usize::try_from(varint(&mut b)?)?;
+                    take(&mut b, n)?
+                }
+                5 => take(&mut b, 4)?,
+                w => bail!("unsupported wire type {w}"),
+            };
+            let used = start.len() - b.len();
+            out.push(Field {
+                number: tag >> 3,
+                wire,
+                raw: &start[..used],
+                payload,
+            });
+        }
+        Ok(out)
+    }
+
+    fn take<'a>(b: &mut &'a [u8], n: usize) -> Result<&'a [u8]> {
+        if b.len() < n {
+            bail!("truncated model");
+        }
+        let (head, rest) = b.split_at(n);
+        *b = rest;
+        Ok(head)
+    }
+
+    fn varint(b: &mut &[u8]) -> Result<u64> {
+        let mut v = 0u64;
+        for shift in (0..64).step_by(7) {
+            let byte = *take(b, 1)?.first().unwrap_or(&0);
+            v |= u64::from(byte & 0x7f) << shift;
+            if byte & 0x80 == 0 {
+                return Ok(v);
+            }
+        }
+        bail!("bad varint")
+    }
+
+    fn put_varint(out: &mut Vec<u8>, mut v: u64) {
+        while v >= 0x80 {
+            out.push((v as u8) | 0x80);
+            v >>= 7;
+        }
+        out.push(v as u8);
+    }
+
+    fn put_varint_field(out: &mut Vec<u8>, number: u64, v: u64) {
+        put_varint(out, number << 3);
+        put_varint(out, v);
+    }
+
+    fn put_bytes(out: &mut Vec<u8>, number: u64, bytes: &[u8]) {
+        put_varint(out, (number << 3) | 2);
+        put_varint(out, bytes.len() as u64);
+        out.extend_from_slice(bytes);
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn varints_round_trip() {
+            for v in [0u64, 1, 127, 128, 300, 1 << 40] {
+                let mut b = Vec::new();
+                put_varint(&mut b, v);
+                assert_eq!(varint(&mut b.as_slice()).unwrap(), v);
+            }
+        }
+
+        #[test]
+        fn the_first_output_feeds_top_k() {
+            let mut graph = Vec::new();
+            put_bytes(&mut graph, 2, b"g");
+            put_bytes(&mut graph, 12, &value_info("logits", FLOAT));
+            let mut model = Vec::new();
+            put_varint_field(&mut model, 1, 8);
+            put_bytes(&mut model, 7, &graph);
+            let rewritten = with_best_class(&model).unwrap();
+            let g = fields(&rewritten)
+                .unwrap()
+                .into_iter()
+                .find(|f| f.number == 7)
+                .unwrap()
+                .payload;
+            let outputs: Vec<String> = fields(g)
+                .unwrap()
+                .iter()
+                .filter(|f| f.number == 12)
+                .map(|f| value_name(f.payload).unwrap())
+                .collect();
+            assert_eq!(outputs, [SCORE, CLASS]);
+            let node = fields(g)
+                .unwrap()
+                .into_iter()
+                .find(|f| f.number == 1)
+                .unwrap();
+            let inputs: Vec<&[u8]> = fields(node.payload)
+                .unwrap()
+                .iter()
+                .filter(|f| f.number == 1)
+                .map(|f| f.payload)
+                .collect();
+            assert_eq!(inputs, [b"logits".as_slice(), K.as_bytes()]);
+        }
+
+        #[test]
+        fn garbage_is_an_error() {
+            assert!(with_best_class(&[0xff, 0xff]).is_err());
+            assert!(with_best_class(&[]).is_err());
+        }
+    }
+}
+
 #[cfg(feature = "ocr-onnx")]
 pub mod runtime {
     //! Sessions on the loaded library.
@@ -334,6 +606,16 @@ pub mod runtime {
     }
 
     fn open(models_dir: &Path, file: &str, device: Device, threads: usize) -> Result<Session> {
+        builder(models_dir, device, threads)?
+            .commit_from_file(models_dir.join(file))
+            .map_err(|e| anyhow!("load {file}: {e}"))
+    }
+
+    fn builder(
+        models_dir: &Path,
+        device: Device,
+        threads: usize,
+    ) -> Result<ort::session::builder::SessionBuilder> {
         let env = environment(models_dir)?;
         let mut builder = Session::builder(env).map_err(|e| anyhow!("{e}"))?;
         builder = match device {
@@ -342,9 +624,7 @@ pub mod runtime {
                 .map_err(|e| anyhow!("{e}"))?,
             Device::DirectMl => directml(builder)?,
         };
-        builder
-            .commit_from_file(models_dir.join(file))
-            .map_err(|e| anyhow!("load {file}: {e}"))
+        Ok(builder)
     }
 
     /// A CPU session on any network in `models_dir` (`file` relative
@@ -374,32 +654,61 @@ pub mod runtime {
     impl Recognizer {
         /// `callers`: how many threads will call [`Recognizer::run`]
         /// at the same time; the cores are split between them.
+        /// The network returns the best class per step
+        /// ([`super::best_class`]), not every class's score.
         pub fn load(models_dir: &Path, file: &str, device: Device, callers: usize) -> Result<Self> {
             let callers = callers.clamp(1, cores());
+            let model =
+                std::fs::read(models_dir.join(file)).map_err(|e| anyhow!("read {file}: {e}"))?;
+            let model =
+                super::best_class::with_best_class(&model).map_err(|e| anyhow!("{file}: {e}"))?;
             Ok(Self(
                 (0..callers)
                     .map(|_| {
-                        open(models_dir, file, device, (cores() / callers).max(1)).map(Mutex::new)
+                        builder(models_dir, device, (cores() / callers).max(1))?
+                            .commit_from_memory(&model)
+                            .map_err(|e| anyhow!("load {file}: {e}"))
+                            .map(Mutex::new)
                     })
                     .collect::<Result<_>>()?,
             ))
         }
 
-        /// Run recognition on `n` lines of `[3, h, w]`.
+        /// Run recognition on `n` lines of `[3, h, w]`: the best class
+        /// and its score at each step, `[n, steps]` each.
         pub fn run(
             &self,
             input: Vec<f32>,
             n: usize,
             h: usize,
             w: usize,
-        ) -> Result<(Vec<f32>, Vec<usize>)> {
+        ) -> Result<super::best_class::BestClasses> {
+            use super::best_class::{CLASS, SCORE};
             // A free session when there is one, else wait for the first.
-            let session = self
+            let mut session = self
                 .0
                 .iter()
                 .find_map(|s| s.try_lock())
                 .unwrap_or_else(|| self.0[0].lock());
-            run(session, input, [n, 3, h, w])
+            let input = Tensor::from_array(([n, 3, h, w], input)).map_err(|e| anyhow!("{e}"))?;
+            let out = session
+                .run(ort::inputs!["x" => input])
+                .map_err(|e| anyhow!("{e}"))?;
+            let (shape, score) = out[SCORE]
+                .try_extract_tensor::<f32>()
+                .map_err(|e| anyhow!("{e}"))?;
+            let (_, class) = out[CLASS]
+                .try_extract_tensor::<i64>()
+                .map_err(|e| anyhow!("{e}"))?;
+            // [n, steps, 1]
+            if shape.len() != 3 || shape[0] as usize != n || score.len() != class.len() {
+                anyhow::bail!("unexpected rec output shape {shape:?}");
+            }
+            Ok(super::best_class::BestClasses {
+                steps: shape[1] as usize,
+                class: class.iter().map(|&c| c.max(0) as u32).collect(),
+                score: score.to_vec(),
+            })
         }
     }
 

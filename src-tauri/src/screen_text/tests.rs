@@ -324,3 +324,65 @@ fn the_pause_doubles_up_to_its_longest() {
         .collect();
     assert_eq!(pauses, vec![2, 4, 8, 16, 30, 30]);
 }
+
+struct Reports(Vec<ScreenLine>);
+
+impl ScreenText for Reports {
+    fn read(&self, _area: GlobalRect, _see_through: &[isize]) -> Option<Vec<ScreenLine>> {
+        Some(self.0.clone())
+    }
+}
+
+/// Wait until no read of `area` is under way.
+fn settled(ahead: &Ahead, area: GlobalRect) {
+    let key = (area.x, area.y, area.w, area.h);
+    let until = Instant::now() + Duration::from_secs(5);
+    while ahead.areas.lock().get(&key).is_some_and(|s| s.reading) {
+        assert!(Instant::now() < until, "read never finished");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+fn hello_page() -> (Ahead, RgbaImage) {
+    let mut img = RgbaImage::from_pixel(400, 300, BG);
+    draw(&mut img, [30, 22, 60, 12]);
+    let ahead = Ahead::new(Arc::new(Reports(vec![line(
+        "Hello",
+        [26, 18, 70, 20],
+        LineKind::Line,
+    )])));
+    (ahead, img)
+}
+
+#[test]
+fn a_capture_takes_the_text_read_for_the_one_before() {
+    let (ahead, img) = hello_page();
+    assert!(
+        ahead.take(area(0), &[], &img).is_empty(),
+        "nothing read yet"
+    );
+    settled(&ahead, area(0));
+    let got = ahead.take(area(0), &[], &img);
+    assert_eq!(got.len(), 1);
+    assert_eq!(got[0].text, "Hello");
+    assert_eq!(got[0].bbox, [30.0, 22.0, 60.0, 12.0]);
+}
+
+#[test]
+fn text_whose_pixels_changed_since_its_read_is_left_to_ocr() {
+    let (ahead, img) = hello_page();
+    ahead.take(area(0), &[], &img);
+    settled(&ahead, area(0));
+    let mut scrolled = img.clone();
+    // Text added after the read, inside the reported rect.
+    draw(&mut scrolled, [91, 22, 4, 12]);
+    assert!(ahead.take(area(0), &[], &scrolled).is_empty());
+}
+
+#[test]
+fn an_answer_belongs_to_its_area() {
+    let (ahead, img) = hello_page();
+    ahead.take(area(0), &[], &img);
+    settled(&ahead, area(0));
+    assert!(ahead.take(area(50), &[], &img).is_empty());
+}

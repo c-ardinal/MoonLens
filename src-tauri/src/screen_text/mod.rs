@@ -58,20 +58,138 @@ pub trait ScreenText: Send + Sync {
     fn read(&self, area: GlobalRect, see_through: &[isize]) -> Option<Vec<ScreenLine>>;
 }
 
-/// The source of the platform, managed as Tauri state.
+/// The source of the platform, read ahead ([`Ahead`]), managed as
+/// Tauri state.
 #[derive(Clone)]
-pub struct Handle(pub Arc<dyn ScreenText>);
+pub struct Handle(pub Arc<Ahead>);
 
 impl Handle {
     pub fn system() -> Self {
         #[cfg(windows)]
-        {
-            Self(Arc::new(Backoff::new(uia::Automation)))
-        }
+        let source: Arc<dyn ScreenText> = Arc::new(Backoff::new(uia::Automation));
         #[cfg(not(windows))]
-        {
-            Self(Arc::new(Backoff::new(Nothing)))
+        let source: Arc<dyn ScreenText> = Arc::new(Backoff::new(Nothing));
+        Self(Arc::new(Ahead::new(source)))
+    }
+}
+
+/// A source read on a thread of its own, one capture ahead.
+///
+/// Asking the applications takes up to half a second, and a capture
+/// that waited for the answer reached OCR that much later. Instead each
+/// capture starts a read and takes the answer to the one before
+/// ([`Ahead::take`]): with the picture that read was started for, so
+/// that only lines whose pixels stayed the same since are kept (see
+/// [`still`]), as when the picture was taken again after the read.
+pub struct Ahead {
+    source: Arc<dyn ScreenText>,
+    /// By area: whether a read is under way, and the last answer.
+    areas: Arc<Mutex<HashMap<AreaKey, Slot>>>,
+    requests: Mutex<Option<std::sync::mpsc::Sender<Request>>>,
+}
+
+#[derive(Default)]
+struct Slot {
+    reading: bool,
+    /// The picture the read was started for, and the lines reported.
+    answer: Option<(Arc<RgbaImage>, Vec<ScreenLine>)>,
+}
+
+struct Request {
+    area: GlobalRect,
+    see_through: Vec<isize>,
+    picture: Arc<RgbaImage>,
+}
+
+impl Ahead {
+    /// Areas remembered at most; windows that moved leave theirs behind.
+    const AREAS: usize = 32;
+
+    pub fn new(source: Arc<dyn ScreenText>) -> Self {
+        Self {
+            source,
+            areas: Arc::default(),
+            requests: Mutex::new(None),
         }
+    }
+
+    /// The text of `area` the last finished read reported, as lines of
+    /// `picture` (a capture of `area`) that are drawn the same in it as
+    /// in the capture that read was started for. Starts a read for
+    /// `picture` unless one for `area` is under way.
+    pub fn take(
+        &self,
+        area: GlobalRect,
+        see_through: &[isize],
+        picture: &RgbaImage,
+    ) -> Vec<OcrLine> {
+        let key = (area.x, area.y, area.w, area.h);
+        let answer = {
+            let mut areas = self.areas.lock();
+            if !areas.contains_key(&key) && areas.len() >= Self::AREAS {
+                areas.retain(|_, slot| slot.reading);
+            }
+            let slot = areas.entry(key).or_default();
+            let answer = slot.answer.take();
+            let start = !slot.reading;
+            slot.reading |= start;
+            drop(areas);
+            if start {
+                self.request(Request {
+                    area,
+                    see_through: see_through.to_vec(),
+                    picture: Arc::new(picture.clone()),
+                });
+            }
+            answer
+        };
+        let Some((before, lines)) = answer else {
+            return Vec::new();
+        };
+        let known = known_lines(&before, (area.x, area.y), &lines);
+        still(&before, picture, known)
+    }
+
+    fn request(&self, request: Request) {
+        let mut requests = self.requests.lock();
+        let sender = requests.get_or_insert_with(|| self.start());
+        if let Err(std::sync::mpsc::SendError(r)) = sender.send(request) {
+            // The reading thread is gone: start another.
+            *requests = Some(self.start());
+            if let Some(sender) = requests.as_ref() {
+                let _ = sender.send(r);
+            }
+        }
+    }
+
+    fn start(&self) -> std::sync::mpsc::Sender<Request> {
+        let (tx, rx) = std::sync::mpsc::channel::<Request>();
+        let source = Arc::clone(&self.source);
+        let areas = Arc::clone(&self.areas);
+        let spawned = std::thread::Builder::new()
+            .name("screen-text".into())
+            .spawn(move || {
+                for r in rx {
+                    let key = (r.area.x, r.area.y, r.area.w, r.area.h);
+                    let started = Instant::now();
+                    let lines = source.read(r.area, &r.see_through).unwrap_or_default();
+                    if !lines.is_empty() {
+                        tracing::debug!(
+                            "window translation: {} lines reported, {} ms",
+                            lines.len(),
+                            started.elapsed().as_millis()
+                        );
+                    }
+                    let mut areas = areas.lock();
+                    let slot = areas.entry(key).or_default();
+                    slot.reading = false;
+                    slot.answer = (!lines.is_empty()).then_some((r.picture, lines));
+                }
+            });
+        if let Err(e) = spawned {
+            tracing::warn!("screen text: no reading thread: {e}");
+        }
+        tx
     }
 }
 
