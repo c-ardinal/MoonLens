@@ -356,30 +356,17 @@ pub mod post {
         w.clamp(height / 2, max_w)
     }
 
-    /// Greedy CTC decode of one `steps × classes` row-major score
-    /// matrix. Class 0 is the CTC blank; class `i` maps to `dict[i-1]`;
+    /// Greedy CTC decode of one line's best class and its score per
+    /// step. Class 0 is the CTC blank; class `i` maps to `dict[i-1]`;
     /// the class one past the dictionary is a space. Returns the text
     /// and the mean probability of the emitted characters.
-    pub fn ctc_greedy_decode(
-        scores: &[f32],
-        steps: usize,
-        classes: usize,
-        dict: &[String],
-    ) -> (String, f32) {
+    pub fn ctc_greedy_decode(classes: &[u32], scores: &[f32], dict: &[String]) -> (String, f32) {
         let mut text = String::new();
         let mut conf_sum = 0.0f32;
         let mut emitted = 0usize;
         let mut prev = 0usize;
-        for t in 0..steps {
-            let row = &scores[t * classes..(t + 1) * classes];
-            let (best, p) =
-                row.iter()
-                    .copied()
-                    .enumerate()
-                    .fold(
-                        (0usize, f32::MIN),
-                        |acc, (i, v)| if v > acc.1 { (i, v) } else { acc },
-                    );
+        for (&best, &p) in classes.iter().zip(scores) {
+            let best = best as usize;
             if best != 0 && best != prev {
                 if let Some(ch) = dict.get(best - 1) {
                     text.push_str(ch);
@@ -402,6 +389,7 @@ pub mod post {
     #[cfg(test)]
     mod tests {
         use super::*;
+        use crate::providers::ocr_onnx::best_class::BestClasses;
 
         #[test]
         fn det_size_is_capped_and_multiple_of_32() {
@@ -492,7 +480,9 @@ pub mod post {
             for (t, &c) in seq.iter().enumerate() {
                 scores[t * classes + c] = 0.9;
             }
-            let (text, conf) = ctc_greedy_decode(&scores, seq.len(), classes, &dict);
+            let best = BestClasses::from_scores(&scores, seq.len(), classes);
+            let (class, score) = best.line(0);
+            let (text, conf) = ctc_greedy_decode(class, score, &dict);
             assert_eq!(text, "aab 日");
             assert!((conf - 0.9).abs() < 1e-6);
         }
@@ -501,10 +491,9 @@ pub mod post {
         fn ctc_all_blank_is_empty() {
             let dict = vec!["a".to_string()];
             let scores = vec![0.9, 0.1, 0.0, 0.9, 0.1, 0.0];
-            assert_eq!(
-                ctc_greedy_decode(&scores, 2, 3, &dict),
-                (String::new(), 0.0)
-            );
+            let best = BestClasses::from_scores(&scores, 2, 3);
+            let (class, score) = best.line(0);
+            assert_eq!(ctc_greedy_decode(class, score, &dict), (String::new(), 0.0));
         }
     }
 }
@@ -544,6 +533,7 @@ pub mod engine {
     use rten_tensor::{NdTensor, Tensor};
 
     use super::{post, Backend, Generation, Params};
+    use crate::providers::ocr_onnx::best_class::BestClasses;
     use crate::providers::ocr_scripts::{self, Script};
     use crate::providers::OcrLine;
 
@@ -617,11 +607,30 @@ pub mod engine {
         width.div_ceil(REC_WIDTH_STEP) * REC_WIDTH_STEP
     }
 
+    /// [`padded_width`] for a backend that reads many lines per call
+    /// (the GPU): above 512 px, a quarter of the octave the line lies
+    /// in. A GPU pays for each call far more than for each line in it
+    /// (on an RTX 4080 at 2048 px: 68 ms for one line, 176 ms for
+    /// eight), and lines of one width class instead of one 64 px step
+    /// share calls about three times as often. At most a quarter more
+    /// blank space after a line; it still follows from the line's own
+    /// width alone (see [`REC_WIDTH_STEP`]).
+    pub(super) fn batch_width(width: u32) -> u32 {
+        let fine = padded_width(width);
+        if fine <= 512 {
+            return fine;
+        }
+        let octave = 1u32 << (31 - (fine - 1).leading_zeros());
+        let step = octave / 4;
+        (fine.div_ceil(step) * step)
+            .min(padded_width(REC_MAX_WIDTH))
+            .max(fine)
+    }
+
     /// A recognition network. Tensors are `f32`, row-major.
     pub(super) trait Reader: Send + Sync {
-        /// `[n, 3, REC_HEIGHT, w]` in, `[n, steps, classes]` and its
-        /// `(steps, classes)` out.
-        fn rec(&self, input: Vec<f32>, n: usize, w: usize) -> Result<(Vec<f32>, usize, usize)>;
+        /// `[n, 3, REC_HEIGHT, w]` in, the best class per step out.
+        fn rec(&self, input: Vec<f32>, n: usize, w: usize) -> Result<BestClasses>;
     }
 
     /// The two networks on one backend.
@@ -657,13 +666,14 @@ pub mod engine {
     }
 
     impl Reader for RtenReader {
-        fn rec(&self, input: Vec<f32>, n: usize, w: usize) -> Result<(Vec<f32>, usize, usize)> {
+        fn rec(&self, input: Vec<f32>, n: usize, w: usize) -> Result<BestClasses> {
             let out = RtenNetworks::run(&self.0, input, [n, 3, REC_HEIGHT as usize, w])?;
             let shape = out.shape().to_vec();
             if shape.len() != 3 || shape[0] != n {
                 anyhow::bail!("unexpected rec output shape {shape:?}");
             }
-            Ok((out.iter().copied().collect(), shape[1], shape[2]))
+            let scores: Vec<f32> = out.iter().copied().collect();
+            Ok(BestClasses::from_scores(&scores, shape[1], shape[2]))
         }
     }
 
@@ -720,7 +730,7 @@ pub mod engine {
     }
 
     impl Reader for RtenNetworks {
-        fn rec(&self, input: Vec<f32>, n: usize, w: usize) -> Result<(Vec<f32>, usize, usize)> {
+        fn rec(&self, input: Vec<f32>, n: usize, w: usize) -> Result<BestClasses> {
             self.rec.rec(input, n, w)
         }
     }
@@ -733,12 +743,8 @@ pub mod engine {
 
     #[cfg(feature = "ocr-onnx")]
     impl Reader for OnnxReader {
-        fn rec(&self, input: Vec<f32>, n: usize, w: usize) -> Result<(Vec<f32>, usize, usize)> {
-            let (data, shape) = self.0.run(input, n, REC_HEIGHT as usize, w)?;
-            if shape.len() != 3 || shape[0] != n {
-                anyhow::bail!("unexpected rec output shape {shape:?}");
-            }
-            Ok((data, shape[1], shape[2]))
+        fn rec(&self, input: Vec<f32>, n: usize, w: usize) -> Result<BestClasses> {
+            self.0.run(input, n, REC_HEIGHT as usize, w)
         }
     }
 
@@ -851,7 +857,7 @@ pub mod engine {
 
     #[cfg(feature = "ocr-onnx")]
     impl Reader for OnnxNetworks {
-        fn rec(&self, input: Vec<f32>, n: usize, w: usize) -> Result<(Vec<f32>, usize, usize)> {
+        fn rec(&self, input: Vec<f32>, n: usize, w: usize) -> Result<BestClasses> {
             self.rec.rec(input, n, w)
         }
     }
@@ -1360,26 +1366,6 @@ pub mod engine {
             Ok(engine)
         }
 
-        /// The GPU plan on the CPU, every width on a session of fixed
-        /// shape: what DirectML does with widths seen often.
-        #[cfg(all(test, feature = "ocr-onnx"))]
-        pub(super) fn load_cpu_fixed_shapes(dir: &Path) -> Result<Self> {
-            let mut engine = Self::load_cpu_with_gpu_plan(dir)?;
-            let generation = Generation::on_disk(dir).ok_or_else(|| anyhow!("no models"))?;
-            let mut networks = OnnxNetworks::load(dir, generation, Backend::OnnxCpu, false)?;
-            networks.plan = OnnxNetworks::GPU_PLAN;
-            let (_, rec) = generation.onnx_files();
-            networks.rec = OnnxReader(
-                Recognizer::load(dir, rec, Device::Cpu, 1)?.with_fixed_shapes(
-                    dir,
-                    rec,
-                    Device::Cpu,
-                ),
-            );
-            engine.networks = Box::new(networks);
-            Ok(engine)
-        }
-
         /// The backend the models run on.
         pub fn backend(&self) -> Backend {
             self.networks.backend()
@@ -1757,12 +1743,11 @@ pub mod engine {
             let plan = self.networks.plan();
             let width = |i: usize| {
                 let c = images[i];
-                padded_width(post::rec_width(
-                    c.width(),
-                    c.height(),
-                    REC_HEIGHT,
-                    REC_MAX_WIDTH,
-                ))
+                let w = post::rec_width(c.width(), c.height(), REC_HEIGHT, REC_MAX_WIDTH);
+                match plan.batch {
+                    1 => padded_width(w),
+                    _ => batch_width(w),
+                }
             };
             // Calls of one padded width each, at most `batch` lines.
             let mut order: Vec<usize> = (0..images.len()).collect();
@@ -1818,15 +1803,13 @@ pub mod engine {
             images: &[&RgbImage],
         ) -> Result<Vec<(String, f32)>> {
             let batch = self.networks.plan().batch.max(1);
-            let width = |i: usize| {
+            let unpadded = |i: usize| {
                 let c = images[i];
-                padded_width(post::rec_width(
-                    c.width(),
-                    c.height(),
-                    REC_HEIGHT,
-                    REC_MAX_WIDTH,
-                ))
+                post::rec_width(c.width(), c.height(), REC_HEIGHT, REC_MAX_WIDTH)
             };
+            // The CPU reads one line per call, the GPU many.
+            let width = |i: usize| padded_width(unpadded(i));
+            let gpu_width = |i: usize| batch_width(unpadded(i));
             let mut order: Vec<usize> = (0..images.len()).collect();
             order.sort_by_key(|&i| width(i));
             // Not yet taken: order[lo..hi].
@@ -1839,16 +1822,16 @@ pub mod engine {
                     if lo >= hi {
                         break;
                     }
-                    let w = width(order[hi - 1]);
+                    let w = gpu_width(order[hi - 1]);
                     let mut start = hi - 1;
-                    while start > lo && hi - start < batch && width(order[start - 1]) == w {
+                    while start > lo && hi - start < batch && gpu_width(order[start - 1]) == w {
                         start -= 1;
                     }
                     g.1 = start;
                     order[start..hi].to_vec()
                 };
                 let lines: Vec<&RgbImage> = taken.iter().map(|&c| images[c]).collect();
-                let r = self.recognize_batch(gpu, &self.dict, &lines, width(taken[0]));
+                let r = self.recognize_batch(gpu, &self.dict, &lines, gpu_width(taken[0]));
                 results.lock().push((taken, r));
             };
             let cpu_work = || loop {
@@ -1902,11 +1885,11 @@ pub mod engine {
                     }
                 }
             }
-            let (data, steps, classes) = reader.rec(input, n, w)?;
+            let best = reader.rec(input, n, w)?;
             Ok((0..n)
                 .map(|i| {
-                    let slice = &data[i * steps * classes..(i + 1) * steps * classes];
-                    post::ctc_greedy_decode(slice, steps, classes, dict)
+                    let (class, score) = best.line(i);
+                    post::ctc_greedy_decode(class, score, dict)
                 })
                 .collect())
         }
@@ -2158,10 +2141,6 @@ mod tests {
                 PpOcr::load_cpu_with_gpu_plan(&dir).unwrap(),
             ),
             ("shared on cpu", PpOcr::load_cpu_shared(&dir).unwrap()),
-            (
-                "fixed shapes on cpu",
-                PpOcr::load_cpu_fixed_shapes(&dir).unwrap(),
-            ),
         ];
         // Where DirectML starts (any Windows with a Direct3D 12 adapter,
         // the software one included) it must read the same text too.
@@ -2474,6 +2453,27 @@ mod tests {
         assert_eq!(engine::padded_width(64), 64);
         assert_eq!(engine::padded_width(65), 128);
         assert_eq!(engine::padded_width(3200), 3200);
+    }
+
+    #[test]
+    fn gpu_lines_share_a_width_per_quarter_octave() {
+        use engine::batch_width;
+        // Up to 512 px: the 64 px step.
+        assert_eq!(batch_width(65), 128);
+        assert_eq!(batch_width(512), 512);
+        // Above: 128 px steps to 1024, 256 px to 2048, then 512 px.
+        assert_eq!(batch_width(513), 640);
+        assert_eq!(batch_width(1000), 1024);
+        assert_eq!(batch_width(1025), 1280);
+        assert_eq!(batch_width(1900), 2048);
+        assert_eq!(batch_width(2049), 2560);
+        // Never wider than the widest line, nor narrower than the line.
+        assert_eq!(batch_width(3200), 3200);
+        for w in 1..=3200 {
+            let b = batch_width(w);
+            let fine = engine::padded_width(w);
+            assert!(b >= fine && b * 4 <= fine * 5, "{w} -> {b}");
+        }
     }
 
     #[test]

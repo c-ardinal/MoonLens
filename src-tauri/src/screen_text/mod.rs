@@ -16,7 +16,11 @@
 //! dropped, and boxes are fitted to what is drawn, so the font size of
 //! a translation comes out as with OCR.
 
+use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use parking_lot::Mutex;
 
 use image::{DynamicImage, Rgba, RgbaImage};
 
@@ -49,24 +53,156 @@ pub trait ScreenText: Send + Sync {
     /// application there reports any. Windows of MoonLens itself are
     /// not read, and cover what lies under them unless they are in
     /// `see_through` (native handles of the windows the capture leaves
-    /// out).
-    fn read(&self, area: GlobalRect, see_through: &[isize]) -> Vec<ScreenLine>;
+    /// out). `None` when the applications were not asked this time (the
+    /// user is working the mouse or keyboard).
+    fn read(&self, area: GlobalRect, see_through: &[isize]) -> Option<Vec<ScreenLine>>;
 }
 
-/// The source of the platform, managed as Tauri state.
+/// The source of the platform, read ahead ([`Ahead`]), managed as
+/// Tauri state.
 #[derive(Clone)]
-pub struct Handle(pub Arc<dyn ScreenText>);
+pub struct Handle(pub Arc<Ahead>);
 
 impl Handle {
     pub fn system() -> Self {
         #[cfg(windows)]
-        {
-            Self(Arc::new(uia::Automation))
-        }
+        let source: Arc<dyn ScreenText> = Arc::new(Backoff::new(uia::Automation));
         #[cfg(not(windows))]
-        {
-            Self(Arc::new(Nothing))
+        let source: Arc<dyn ScreenText> = Arc::new(Backoff::new(Nothing));
+        Self(Arc::new(Ahead::new(source)))
+    }
+}
+
+/// A source read on a thread of its own, one capture ahead.
+///
+/// Asking the applications takes up to half a second, and a capture
+/// that waited for the answer reached OCR that much later. Instead each
+/// capture starts a read and takes the answer to the one before
+/// ([`Ahead::take`]): with the picture that read was started for, so
+/// that only lines whose pixels stayed the same since are kept (see
+/// [`still`]), as when the picture was taken again after the read.
+pub struct Ahead {
+    source: Arc<dyn ScreenText>,
+    /// By area: whether a read is under way, and the last answer.
+    areas: Arc<Mutex<HashMap<AreaKey, Slot>>>,
+    requests: Mutex<Option<std::sync::mpsc::Sender<Request>>>,
+}
+
+#[derive(Default)]
+struct Slot {
+    reading: bool,
+    /// The picture the read was started for, and the lines reported.
+    answer: Option<(Arc<RgbaImage>, Vec<ScreenLine>)>,
+}
+
+struct Request {
+    area: GlobalRect,
+    see_through: Vec<isize>,
+    picture: Arc<RgbaImage>,
+}
+
+impl Ahead {
+    /// Areas remembered at most; windows that moved leave theirs behind.
+    const AREAS: usize = 32;
+
+    pub fn new(source: Arc<dyn ScreenText>) -> Self {
+        Self {
+            source,
+            areas: Arc::default(),
+            requests: Mutex::new(None),
         }
+    }
+
+    /// The text of `area` the last finished read reported, as lines of
+    /// `picture` (a capture of `area`) that are drawn the same in it as
+    /// in the capture that read was started for. Starts a read for
+    /// `picture` unless one for `area` is under way.
+    pub fn take(
+        &self,
+        area: GlobalRect,
+        see_through: &[isize],
+        picture: &RgbaImage,
+    ) -> Vec<OcrLine> {
+        let key = (area.x, area.y, area.w, area.h);
+        let answer = {
+            let mut areas = self.areas.lock();
+            if !areas.contains_key(&key) && areas.len() >= Self::AREAS {
+                areas.retain(|_, slot| slot.reading);
+            }
+            let slot = areas.entry(key).or_default();
+            let answer = slot.answer.take();
+            let start = !slot.reading;
+            slot.reading |= start;
+            drop(areas);
+            if start {
+                self.request(Request {
+                    area,
+                    see_through: see_through.to_vec(),
+                    picture: Arc::new(picture.clone()),
+                });
+            }
+            answer
+        };
+        let Some((before, lines)) = answer else {
+            return Vec::new();
+        };
+        let known = known_lines(&before, (area.x, area.y), &lines);
+        still(&before, picture, known)
+    }
+
+    /// The text of `area` asked for now, as lines of `picture` (a
+    /// capture of `area` taken before asking): for a capture with none
+    /// after it to take the answer.
+    pub fn read_now(
+        &self,
+        area: GlobalRect,
+        see_through: &[isize],
+        picture: &RgbaImage,
+    ) -> Vec<KnownLine> {
+        let lines = self.source.read(area, see_through).unwrap_or_default();
+        known_lines(picture, (area.x, area.y), &lines)
+    }
+
+    fn request(&self, request: Request) {
+        let mut requests = self.requests.lock();
+        let sender = requests.get_or_insert_with(|| self.start());
+        if let Err(std::sync::mpsc::SendError(r)) = sender.send(request) {
+            // The reading thread is gone: start another.
+            *requests = Some(self.start());
+            if let Some(sender) = requests.as_ref() {
+                let _ = sender.send(r);
+            }
+        }
+    }
+
+    fn start(&self) -> std::sync::mpsc::Sender<Request> {
+        let (tx, rx) = std::sync::mpsc::channel::<Request>();
+        let source = Arc::clone(&self.source);
+        let areas = Arc::clone(&self.areas);
+        let spawned = std::thread::Builder::new()
+            .name("screen-text".into())
+            .spawn(move || {
+                for r in rx {
+                    let key = (r.area.x, r.area.y, r.area.w, r.area.h);
+                    let started = Instant::now();
+                    let lines = source.read(r.area, &r.see_through).unwrap_or_default();
+                    if !lines.is_empty() {
+                        tracing::debug!(
+                            "window translation: {} lines reported, {} ms",
+                            lines.len(),
+                            started.elapsed().as_millis()
+                        );
+                    }
+                    let mut areas = areas.lock();
+                    let slot = areas.entry(key).or_default();
+                    slot.reading = false;
+                    slot.answer = (!lines.is_empty()).then_some((r.picture, lines));
+                }
+            });
+        if let Err(e) = spawned {
+            tracing::warn!("screen text: no reading thread: {e}");
+        }
+        tx
     }
 }
 
@@ -74,8 +210,67 @@ impl Handle {
 pub struct Nothing;
 
 impl ScreenText for Nothing {
-    fn read(&self, _area: GlobalRect, _see_through: &[isize]) -> Vec<ScreenLine> {
-        Vec::new()
+    fn read(&self, _area: GlobalRect, _see_through: &[isize]) -> Option<Vec<ScreenLine>> {
+        Some(Vec::new())
+    }
+}
+
+/// A source that stops asking an area whose applications report no
+/// text, for longer each time they report none again.
+///
+/// Asking takes time even when nothing comes back (a browser that does
+/// not expose its page text can take the whole time budget of a read),
+/// and a translation window reads its area about once a second: the
+/// picture would wait that long every time. OCR reads what is not
+/// asked, as when nothing is reported.
+pub struct Backoff<S> {
+    inner: S,
+    /// By area: reads in a row that found nothing, and when to ask again.
+    quiet: Mutex<HashMap<AreaKey, (u32, Instant)>>,
+}
+
+/// An area by position and size.
+type AreaKey = (i32, i32, u32, u32);
+
+impl<S> Backoff<S> {
+    /// The first pause after a read that found nothing; each further one
+    /// doubles it, up to [`Self::LONGEST`].
+    const FIRST: Duration = Duration::from_secs(2);
+    const LONGEST: Duration = Duration::from_secs(30);
+
+    pub fn new(inner: S) -> Self {
+        Self {
+            inner,
+            quiet: Mutex::new(HashMap::new()),
+        }
+    }
+
+    fn pause(empty_reads: u32) -> Duration {
+        let doubled = Self::FIRST.saturating_mul(1 << empty_reads.saturating_sub(1).min(8));
+        doubled.min(Self::LONGEST)
+    }
+}
+
+impl<S: ScreenText> ScreenText for Backoff<S> {
+    fn read(&self, area: GlobalRect, see_through: &[isize]) -> Option<Vec<ScreenLine>> {
+        let key = (area.x, area.y, area.w, area.h);
+        if let Some(&(_, until)) = self.quiet.lock().get(&key) {
+            if Instant::now() < until {
+                return None;
+            }
+        }
+        let lines = self.inner.read(area, see_through)?;
+        let mut quiet = self.quiet.lock();
+        if lines.is_empty() {
+            let empty_reads = quiet.get(&key).map_or(0, |&(n, _)| n) + 1;
+            quiet.insert(
+                key,
+                (empty_reads, Instant::now() + Self::pause(empty_reads)),
+            );
+        } else {
+            quiet.remove(&key);
+        }
+        Some(lines)
     }
 }
 

@@ -75,20 +75,20 @@ const MAX_LINE_CHARS: i32 = 2000;
 pub struct Automation;
 
 impl ScreenText for Automation {
-    fn read(&self, area: GlobalRect, see_through: &[isize]) -> Vec<ScreenLine> {
+    fn read(&self, area: GlobalRect, see_through: &[isize]) -> Option<Vec<ScreenLine>> {
         if user_busy() {
-            return Vec::new();
+            return None;
         }
         let deadline = Instant::now() + BUDGET;
         let read = with_client(|client| read_area(client, area, see_through, deadline));
-        match read {
+        Some(match read {
             Some(Ok(lines)) => lines,
             Some(Err(e)) => {
                 tracing::debug!("screen text: {e}");
                 Vec::new()
             }
             None => Vec::new(),
-        }
+        })
     }
 }
 
