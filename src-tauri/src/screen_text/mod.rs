@@ -16,7 +16,11 @@
 //! dropped, and boxes are fitted to what is drawn, so the font size of
 //! a translation comes out as with OCR.
 
+use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use parking_lot::Mutex;
 
 use image::{DynamicImage, Rgba, RgbaImage};
 
@@ -49,8 +53,9 @@ pub trait ScreenText: Send + Sync {
     /// application there reports any. Windows of MoonLens itself are
     /// not read, and cover what lies under them unless they are in
     /// `see_through` (native handles of the windows the capture leaves
-    /// out).
-    fn read(&self, area: GlobalRect, see_through: &[isize]) -> Vec<ScreenLine>;
+    /// out). `None` when the applications were not asked this time (the
+    /// user is working the mouse or keyboard).
+    fn read(&self, area: GlobalRect, see_through: &[isize]) -> Option<Vec<ScreenLine>>;
 }
 
 /// The source of the platform, managed as Tauri state.
@@ -61,11 +66,11 @@ impl Handle {
     pub fn system() -> Self {
         #[cfg(windows)]
         {
-            Self(Arc::new(uia::Automation))
+            Self(Arc::new(Backoff::new(uia::Automation)))
         }
         #[cfg(not(windows))]
         {
-            Self(Arc::new(Nothing))
+            Self(Arc::new(Backoff::new(Nothing)))
         }
     }
 }
@@ -74,8 +79,67 @@ impl Handle {
 pub struct Nothing;
 
 impl ScreenText for Nothing {
-    fn read(&self, _area: GlobalRect, _see_through: &[isize]) -> Vec<ScreenLine> {
-        Vec::new()
+    fn read(&self, _area: GlobalRect, _see_through: &[isize]) -> Option<Vec<ScreenLine>> {
+        Some(Vec::new())
+    }
+}
+
+/// A source that stops asking an area whose applications report no
+/// text, for longer each time they report none again.
+///
+/// Asking takes time even when nothing comes back (a browser that does
+/// not expose its page text can take the whole time budget of a read),
+/// and a translation window reads its area about once a second: the
+/// picture would wait that long every time. OCR reads what is not
+/// asked, as when nothing is reported.
+pub struct Backoff<S> {
+    inner: S,
+    /// By area: reads in a row that found nothing, and when to ask again.
+    quiet: Mutex<HashMap<AreaKey, (u32, Instant)>>,
+}
+
+/// An area by position and size.
+type AreaKey = (i32, i32, u32, u32);
+
+impl<S> Backoff<S> {
+    /// The first pause after a read that found nothing; each further one
+    /// doubles it, up to [`Self::LONGEST`].
+    const FIRST: Duration = Duration::from_secs(2);
+    const LONGEST: Duration = Duration::from_secs(30);
+
+    pub fn new(inner: S) -> Self {
+        Self {
+            inner,
+            quiet: Mutex::new(HashMap::new()),
+        }
+    }
+
+    fn pause(empty_reads: u32) -> Duration {
+        let doubled = Self::FIRST.saturating_mul(1 << empty_reads.saturating_sub(1).min(8));
+        doubled.min(Self::LONGEST)
+    }
+}
+
+impl<S: ScreenText> ScreenText for Backoff<S> {
+    fn read(&self, area: GlobalRect, see_through: &[isize]) -> Option<Vec<ScreenLine>> {
+        let key = (area.x, area.y, area.w, area.h);
+        if let Some(&(_, until)) = self.quiet.lock().get(&key) {
+            if Instant::now() < until {
+                return None;
+            }
+        }
+        let lines = self.inner.read(area, see_through)?;
+        let mut quiet = self.quiet.lock();
+        if lines.is_empty() {
+            let empty_reads = quiet.get(&key).map_or(0, |&(n, _)| n) + 1;
+            quiet.insert(
+                key,
+                (empty_reads, Instant::now() + Self::pause(empty_reads)),
+            );
+        } else {
+            quiet.remove(&key);
+        }
+        Some(lines)
     }
 }
 

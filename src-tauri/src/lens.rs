@@ -1676,7 +1676,7 @@ fn known_text(
         return Vec::new();
     };
     let started = std::time::Instant::now();
-    let lines = source.0.read(covered, left_out);
+    let lines = source.0.read(covered, left_out).unwrap_or_default();
     if lines.is_empty() {
         return Vec::new();
     }
