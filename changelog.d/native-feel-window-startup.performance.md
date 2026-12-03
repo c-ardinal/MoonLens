@@ -1,0 +1,4 @@
+- Window translation opens faster: a hidden window translation window is prepared in the background and taken on open, so the WebView start no longer delays it.
+- Window translation, audio translation and the outside text windows show once their page is drawn, without an empty frame first.
+- Translation windows load only what they use (no main-window components or pixel theme, one language file), roughly halving their script time.
+- The display language is applied before the first frame, so lists no longer keep Japanese labels in the English UI.

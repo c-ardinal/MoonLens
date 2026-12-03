@@ -3,8 +3,7 @@
    全て読込み、本体ウィンドウの初回表示が数分遅延した実例への対策（`src/lib/design/app-css.test.ts`）。 */
 @import 'tailwindcss' source('.');
 @import './lib/design/tokens.css';
-@import './lib/design/pixel.css';
-@import './lib/design/pixel-motion.css';
+/* ドット絵外観（pixel.css・pixel-motion.css）はメインウィンドウ専用：`routes/(main)/+layout.svelte` が読込。 */
 
 /* Tailwind v4 ignores tailwind.config.ts unless it is named here; without
    it every design-token class (bg-accent, text-ink-muted, rounded-ml…)

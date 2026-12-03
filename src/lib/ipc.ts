@@ -348,7 +348,8 @@ export const alignTexts = (source: string, target: string, historyId: number | n
   safeInvoke<[number, number, number, number][] | null>('align_texts', { source, target, historyId }, null);
 export const showMain = () => safeInvoke<void>('show_main');
 /** メインウィンドウの画面構築完了の通知（起動時の表示切替）。 */
-export const mainWindowReady = () => safeInvoke<void>('main_window_ready');
+/** 呼出し元ウィンドウの画面構築の完了通知（通知後にウィンドウを表示）。 */
+export const windowReady = () => safeInvoke<void>('window_ready');
 
 /** Events of one image translation run carry the caller's run id. */
 export type ImageRunEvent<T> = T & { run: number };

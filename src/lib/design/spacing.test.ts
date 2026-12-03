@@ -11,9 +11,9 @@ const FILES = [
   'src/lib/components/AppNav.svelte',
   'src/lib/components/SettingField.svelte',
   'src/lib/components/SettingRow.svelte',
-  'src/routes/+page.svelte',
-  'src/routes/settings/+page.svelte',
-  'src/routes/setup/+page.svelte'
+  'src/routes/(main)/+page.svelte',
+  'src/routes/(main)/settings/+page.svelte',
+  'src/routes/(main)/setup/+page.svelte'
 ];
 const DECL = /^\s*((?:padding|margin|gap|row-gap|column-gap)(?:-[a-z]+)*)\s*:\s*([^;]+);/gm;
 

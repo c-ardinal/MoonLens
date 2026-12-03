@@ -1,5 +1,6 @@
 import { sveltekit } from '@sveltejs/kit/vite';
 import { defineConfig, type Plugin } from 'vite';
+import { localeNames } from './scripts/locale-names-plugin.mjs';
 import { cpSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 
 /**
@@ -24,7 +25,7 @@ function pdfjsAssets(): Plugin {
 }
 
 export default defineConfig(async () => ({
-  plugins: [pdfjsAssets(), sveltekit()],
+  plugins: [pdfjsAssets(), localeNames('locales'), sveltekit()],
   clearScreen: false,
   server: {
     port: 1420,

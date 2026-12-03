@@ -18,6 +18,10 @@ use tauri::AppHandle;
 /// reported in (a page that failed to load still shows).
 pub const SHOW_ANYWAY: Duration = Duration::from_secs(15);
 
+/// Build the spare window translation window this long after set-up
+/// (see [`crate::lens::prepare_spare`]).
+const SPARE_DELAY: Duration = Duration::from_secs(5);
+
 static STARTED: OnceLock<Instant> = OnceLock::new();
 /// The main window was shown on this start-up (by its page or by the
 /// timeout); later calls do nothing.
@@ -52,6 +56,14 @@ pub fn shown() {
 /// ready, or after [`SHOW_ANYWAY`]. A start in the tray shows nothing.
 pub fn setup_done(app: &AppHandle) {
     tracing::info!("startup: set up {} ms after start", elapsed_ms());
+    // The first window translation opens as fast as the later ones.
+    // Built after the main window had its turn (a WebView start competes
+    // for the same CPU).
+    let spare_app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(SPARE_DELAY).await;
+        crate::lens::prepare_spare(&spare_app);
+    });
     if hidden_start() {
         return;
     }

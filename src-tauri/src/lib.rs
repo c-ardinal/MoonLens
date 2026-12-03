@@ -76,6 +76,7 @@ pub mod user_error;
 pub mod vc_runtime;
 #[cfg(windows)]
 mod webview2;
+pub mod window_ready;
 
 use std::sync::OnceLock;
 

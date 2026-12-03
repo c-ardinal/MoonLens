@@ -67,7 +67,8 @@ macro_rules! all_commands {
             ipc::delete_align_model,
             ipc::align_texts,
             ipc::show_main,
-            ipc::main_window_ready,
+            ipc::window_ready,
+            ipc::lens_spare_wait,
             ipc::toggle_subtitle,
             ipc::subtitle_state,
             ipc::stop_subtitle,
@@ -757,7 +758,8 @@ mod tests {
 
     #[test]
     fn routes_are_pages_of_the_main_window() {
-        let routes = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../src/routes");
+        // Main-window pages live in the `(main)` route group (no URL segment).
+        let routes = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../src/routes/(main)");
         for id in TRAY_IDS {
             if let Some(TrayAction::Route(path)) = TrayAction::parse(id) {
                 let page = path.trim_matches('/').split(['/', '#']).next().unwrap();

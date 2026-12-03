@@ -22,45 +22,45 @@ describe('resolveLocale', () => {
 });
 
 describe('t', () => {
-  it('キー ID の文言を表示言語で取得', () => {
+  it('キー ID の文言を表示言語で取得', async () => {
     expect(t('common:settings')).toBe('設定');
-    setLocale('en');
+    await setLocale('en');
     expect(locale()).toBe('en');
     expect(t('common:settings')).toBe('Settings');
   });
-  it('{name} を値へ置換（全言語）', () => {
+  it('{name} を値へ置換（全言語）', async () => {
     expect(t('models:n_threads', { n: 8 })).toBe('8 スレッド');
-    setLocale('en');
+    await setLocale('en');
     expect(t('models:n_threads', { n: 8 })).toBe('8 threads');
   });
-  it('未登録のキーはキー ID のまま表示', () => {
-    setLocale('en');
+  it('未登録のキーはキー ID のまま表示', async () => {
+    await setLocale('en');
     expect(t('no:such_key')).toBe('no:such_key');
   });
-  it('同一の日本語でも、キー単位で訳し分け', () => {
+  it('同一の日本語でも、キー単位で訳し分け', async () => {
     expect(t('common:translate_action')).toBe(t('common:translation'));
-    setLocale('en');
+    await setLocale('en');
     expect(t('common:translate_action')).toBe('Translate');
     expect(t('common:translation')).toBe('Translation');
   });
 });
 
 describe('sourceText', () => {
-  it('表示言語に依存せず日本語の文言を取得', () => {
-    setLocale('en');
+  it('表示言語に依存せず日本語の文言を取得', async () => {
+    await setLocale('en');
     expect(sourceText('common:settings')).toBe('設定');
   });
 });
 
 describe('setLocale', () => {
-  it('変更時のみ通知', () => {
+  it('変更時のみ通知', async () => {
     const seen: string[] = [];
     const off = onLocaleChange((l) => seen.push(l));
-    setLocale('ja');
-    setLocale('en');
-    setLocale('en');
+    await setLocale('ja');
+    await setLocale('en');
+    await setLocale('en');
     off();
-    setLocale('ja');
+    await setLocale('ja');
     expect(seen).toEqual(['en']);
   });
 });

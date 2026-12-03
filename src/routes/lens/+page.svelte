@@ -5,6 +5,7 @@
   import StatusDetail from '$lib/components/StatusDetail.svelte';
   import { tooltip } from '$lib/tooltip';
   import { markTransparentWindow } from '$lib/transparent-window';
+  import { holdReady } from '$lib/window-ready';
   import { onDestroy, onMount, tick, untrack } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
   import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
@@ -359,6 +360,11 @@
    * restored from a layout set starts in the saved one). Until then
    * nothing is started or reported. */
   let viewReady = $state(false);
+  // ウィンドウの表示：表示形式の適用後（`window-ready.ts`）
+  const shown = holdReady();
+  $effect(() => {
+    if (viewReady) shown();
+  });
   $effect(() => {
     if (!viewReady) return;
     invoke('set_lens_continuous', { id, on: continuous }).catch(() => {});
@@ -676,6 +682,15 @@
   }
 
   onMount(async () => {
+    // 予備ウィンドウ（事前準備、Rust 側 `lens::spare`）：利用開始まで待機
+    if (params.has('spare')) {
+      await invoke('lens_spare_wait').catch(() => {});
+      // 待機中の配置・大きさの変更（割当て先の範囲・モニターの倍率）を反映
+      vw = window.innerWidth;
+      dpr = window.devicePixelRatio || 1;
+      // 待機中に他のウィンドウで変更された訳文の配置（共有の既定値）を再読込
+      placement = loadPlacement();
+    }
     reportInsets();
     const onResize = () => (vw = window.innerWidth);
     window.addEventListener('resize', onResize);

@@ -864,25 +864,16 @@ enum Spot<'a> {
     Client(geometry::LensOuterRect),
 }
 
-fn open(
-    app: &AppHandle,
-    registry: &LensRegistryHandle,
-    spot: Spot<'_>,
-    target_language: Option<String>,
-    read_mode: ReadMode,
-    view: serde_json::Value,
-) -> Result<String> {
-    // The models may have been freed while unused (see `model_idle`):
-    // load them while the window comes up.
-    if let Some(state) = app.try_state::<crate::app::AppState>() {
-        state.pipeline.preload_for_reading();
-    }
-    let quiet = matches!(spot, Spot::Client(_));
-    let id = ids::next();
-    let label = id.clone();
-    let url = format!("/lens/?id={id}");
-    let win = WebviewWindowBuilder::new(app, &label, WebviewUrl::App(url.into()))
-        .title(format!("MoonLens {}", short(&id)))
+/// A new, hidden lens window `label`. `spare`: built ahead for a later
+/// [`open`]; its page waits to be taken before it reads its view.
+fn build(app: &AppHandle, label: &str, focused: bool, spare: bool) -> Result<WebviewWindow> {
+    let url = if spare {
+        format!("/lens/?id={label}&spare=1")
+    } else {
+        format!("/lens/?id={label}")
+    };
+    WebviewWindowBuilder::new(app, label, WebviewUrl::App(url.into()))
+        .title(format!("MoonLens {}", short(label)))
         .inner_size(460.0, 320.0)
         .position(200.0, 200.0)
         .decorations(false)
@@ -898,9 +889,146 @@ fn open(
         // Windows excludes the window per grab instead (see `grab`).
         .content_protected(hidden_from_captures(app))
         .visible(false)
-        .focused(!quiet)
+        .focused(focused)
         .build()
-        .context("create lens window")?;
+        .context("create lens window")
+}
+
+/// Build the spare lens window in the background unless there is one.
+/// Opening a lens then skips the start of a new WebView (the longest
+/// part of opening one), at the cost of one hidden WebView kept.
+pub fn prepare_spare(app: &AppHandle) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        if let Err(e) = spare::prepare(&app) {
+            tracing::warn!("preparing a spare lens window: {e:#}");
+        }
+    });
+}
+
+/// The one lens window kept ready ahead of [`open`].
+pub mod spare {
+    use std::collections::HashMap;
+    use std::sync::{Arc, OnceLock};
+
+    use anyhow::Result;
+    use parking_lot::Mutex;
+    use tauri::{AppHandle, Manager, WebviewWindow};
+    use tokio::sync::Notify;
+
+    #[derive(Default)]
+    struct State {
+        /// The label of the spare window, if one is built or being built.
+        label: Option<String>,
+        /// The window `label` is built (until then it cannot be taken).
+        built: bool,
+        /// Pages of spare windows waiting to be taken ([`wait`]).
+        waiting: HashMap<String, Arc<Notify>>,
+    }
+
+    fn state() -> &'static Mutex<State> {
+        static STATE: OnceLock<Mutex<State>> = OnceLock::new();
+        STATE.get_or_init(Default::default)
+    }
+
+    pub(super) fn prepare(app: &AppHandle) -> Result<()> {
+        let label = {
+            let mut st = state().lock();
+            // One built and still there, or one being built.
+            if let Some(l) = &st.label {
+                if !st.built || app.get_webview_window(l).is_some() {
+                    return Ok(());
+                }
+            }
+            let label = super::ids::next();
+            st.label = Some(label.clone());
+            st.built = false;
+            st.waiting.insert(label.clone(), Arc::default());
+            label
+        };
+        let built = super::build(app, &label, false, true);
+        let mut st = state().lock();
+        let current = st.label.as_deref() == Some(label.as_str());
+        match built {
+            // Asked for while it was being built (see [`take`]): that
+            // lens got a window of its own, this one is not needed.
+            Ok(win) if !current => {
+                st.waiting.remove(&label);
+                drop(st);
+                let _ = win.destroy();
+                Ok(())
+            }
+            Ok(_) => {
+                st.built = true;
+                Ok(())
+            }
+            Err(e) => {
+                if current {
+                    st.label = None;
+                }
+                st.waiting.remove(&label);
+                Err(e)
+            }
+        }
+    }
+
+    /// Take the spare window, if one is built and still there. One
+    /// still being built is left to [`prepare`], which drops it.
+    pub(super) fn take(app: &AppHandle) -> Option<WebviewWindow> {
+        let mut st = state().lock();
+        let label = st.label.take()?;
+        if !st.built {
+            return None;
+        }
+        let win = app.get_webview_window(&label);
+        if win.is_none() {
+            st.waiting.remove(&label);
+        }
+        win
+    }
+
+    /// Let the page of the taken window `label` go on (see [`wait`]).
+    pub(super) fn activate(label: &str) {
+        if let Some(n) = state().lock().waiting.remove(label) {
+            n.notify_one();
+        }
+    }
+
+    /// Until window `label` is taken, when it is a spare; at once
+    /// otherwise (also for a page reloaded after it was taken).
+    pub async fn wait(label: &str) {
+        let n = state().lock().waiting.get(label).cloned();
+        if let Some(n) = n {
+            n.notified().await;
+        }
+    }
+}
+
+fn open(
+    app: &AppHandle,
+    registry: &LensRegistryHandle,
+    spot: Spot<'_>,
+    target_language: Option<String>,
+    read_mode: ReadMode,
+    view: serde_json::Value,
+) -> Result<String> {
+    // The models may have been freed while unused (see `model_idle`):
+    // load them while the window comes up.
+    if let Some(state) = app.try_state::<crate::app::AppState>() {
+        state.pipeline.preload_for_reading();
+    }
+    let quiet = matches!(spot, Spot::Client(_));
+    // A window prepared ahead (see [`prepare_spare`]) when there is one:
+    // its WebView is up and its page loaded, so the window shows a few
+    // frames after the call instead of after a new WebView started.
+    let win = match spare::take(app) {
+        Some(win) => {
+            let _ = win.set_content_protected(hidden_from_captures(app));
+            win
+        }
+        None => build(app, &ids::next(), !quiet, false)?,
+    };
+    let id = win.label().to_string();
     let placed = match spot {
         Spot::Region(rect) => place(&win, rect),
         Spot::Beside(b) => match app.get_webview_window(b) {
@@ -915,13 +1043,21 @@ fn open(
     if let Err(e) = placed {
         tracing::warn!("placing lens window: {e:#}");
     }
-    if quiet {
-        crate::follow::show_inactive(&win);
-    } else {
-        win.show().ok();
-    }
-    let _ = win.set_always_on_top(true);
     registry.track_viewing(id.clone(), target_language, read_mode, view);
+    // Shown once its page has read the view above and drawn itself: no
+    // empty frame first ([`crate::window_ready`]).
+    crate::window_ready::show_when_ready(app, &win, move |win| {
+        if quiet {
+            crate::follow::show_inactive(win);
+        } else {
+            win.show().ok();
+            let _ = win.set_focus();
+        }
+        let _ = win.set_always_on_top(true);
+    });
+    spare::activate(&id);
+    // The next one, while the user looks at this one.
+    prepare_spare(app);
     // An outside text view goes along with every move, in the same turn
     // of the event loop (the poll in `run_passthrough` alone left it
     // trailing behind in jumps).

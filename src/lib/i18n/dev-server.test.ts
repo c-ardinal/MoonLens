@@ -36,7 +36,10 @@ describe('開発サーバー：言語ファイルの配信', () => {
     const res = await fetch(`${base}/src/lib/i18n/index.ts`);
     expect(res.status).toBe(200);
     const code = await res.text();
-    const urls = [...code.matchAll(/from\s+["']([^"']*\/locales\/[^"']+\.json[^"']*)["']/g)].map((m) => m[1]);
+    // 基準の言語は静的 import（from）、他の言語は表示言語の選択時の動的 import（import()）
+    const urls = [...code.matchAll(/(?:from\s+|import\()["']([^"']*\/locales\/[^"']+\.json[^"']*)["']/g)].map(
+      (m) => m[1]
+    );
     // ja.json（基準）と en.json（代替）は必須
     expect(urls.some((u) => u.includes('/ja.json'))).toBe(true);
     expect(urls.some((u) => u.includes('/en.json'))).toBe(true);

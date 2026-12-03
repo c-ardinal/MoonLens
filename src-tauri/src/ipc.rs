@@ -1312,11 +1312,22 @@ fn copy_dir(src: &std::path::Path, dst: &std::path::Path) -> std::io::Result<()>
     Ok(())
 }
 
-/// The main window's page is built and styled: the window can show
-/// (see [`crate::startup`]).
+/// The calling window's page is built and styled: the window can show
+/// (the main window: [`crate::startup`], the others: [`crate::window_ready`]).
 #[tauri::command]
-pub fn main_window_ready(app: AppHandle) {
-    crate::startup::main_ready(&app);
+pub fn window_ready(app: AppHandle, window: tauri::WebviewWindow) {
+    if window.label() == "main" {
+        crate::startup::main_ready(&app);
+    } else {
+        crate::window_ready::ready(&app, window.label());
+    }
+}
+
+/// A spare lens window's page: wait until a lens takes the window
+/// (at once for any other window).
+#[tauri::command]
+pub async fn lens_spare_wait(window: tauri::WebviewWindow) {
+    crate::lens::spare::wait(window.label()).await;
 }
 
 #[tauri::command]
