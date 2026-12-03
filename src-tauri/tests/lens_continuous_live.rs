@@ -95,6 +95,7 @@ impl Run {
                     geometry,
                     visible: None,
                     known: Vec::new(),
+                    capture_ms: None,
                 },
                 false,
                 &env,

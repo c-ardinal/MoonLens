@@ -28,6 +28,7 @@ use crate::{
         schema::{FallbackCondition, TaskChain},
         SettingsStore,
     },
+    step_timing::{self, StepTiming},
     storage::Storage,
     translate_plan,
     translation_cache::{self, CachedTranslation, DiskCache, Lookup, TranslationCache},
@@ -620,11 +621,13 @@ impl Pipeline {
 
         // 2) OCR → layout → translate. Always attempted for text-like or
         //    unknown regions.
+        let started = Instant::now();
         let lines = self.read_lines(image_png).await?;
-        let bundle = match visible {
+        let mut bundle = match visible {
             Some(v) => self.blocks_of(&img, &v.keep_lines(lines.clone()), visible, false),
             None => self.blocks_of(&img, &lines, None, false),
         };
+        bundle.timing.ocr_ms = step_timing::ms(started.elapsed());
         Ok((bundle, lines))
     }
 
@@ -650,6 +653,7 @@ impl Pipeline {
         if let Some(bundle) = self.decode_qr(&img, visible).await? {
             return Ok((bundle, vec![]));
         }
+        let started = Instant::now();
         let masked = crate::capture::png_bytes(&crate::screen_text::mask(&img, known))
             .map_err(|e| ProviderError::Other(e.to_string()))?;
         let mut ocr = match self.read_lines(masked).await {
@@ -677,7 +681,8 @@ impl Pipeline {
             Some(v) => v.keep_lines(lines.clone()),
             None => lines.clone(),
         };
-        let bundle = self.blocks_of_with(&img, &shown, visible, false, false);
+        let mut bundle = self.blocks_of_with(&img, &shown, visible, false, false);
+        bundle.timing.ocr_ms = step_timing::ms(started.elapsed());
         Ok((bundle, lines))
     }
 
@@ -711,6 +716,10 @@ impl Pipeline {
         let TaskOutput::Text(payload) = &res.output else {
             return None;
         };
+        let timing = StepTiming {
+            decode_ms: Some(res.latency_ms),
+            ..Default::default()
+        };
         self.record_history(
             history_kind::QR,
             None,
@@ -718,6 +727,7 @@ impl Pipeline {
             Some(&res.used_provider),
             res.used_model.as_deref(),
             res.via_cloud,
+            Some(&timing),
         );
         Some(CaptureFlowResult {
             intent: Intent::Qr,
@@ -731,6 +741,7 @@ impl Pipeline {
             app: None,
             earlier: Vec::new(),
             on_screen: Vec::new(),
+            timing: StepTiming::default(),
         })
     }
 
@@ -888,6 +899,7 @@ impl Pipeline {
                 app: None,
                 earlier: Vec::new(),
                 on_screen: Vec::new(),
+                timing: StepTiming::default(),
                 result: TaskResult {
                     task: "capture".into(),
                     output: TaskOutput::Intent(intent),
@@ -1008,6 +1020,7 @@ impl Pipeline {
             app: None,
             earlier: Vec::new(),
             on_screen: Vec::new(),
+            timing: StepTiming::default(),
             result: TaskResult {
                 task: "ocr".into(),
                 output: TaskOutput::Empty,
@@ -1377,6 +1390,7 @@ impl Pipeline {
             return Ok(());
         };
         let whole = outputs.join(layout::BLOCK_SEPARATOR);
+        bundle.timing.translate_ms = step_timing::ms(started.elapsed());
         self.record_history(
             kind,
             Some(&sources.join(layout::BLOCK_SEPARATOR)),
@@ -1384,6 +1398,7 @@ impl Pipeline {
             Some(&first.used_provider),
             first.used_model.as_deref(),
             first.via_cloud,
+            Some(&bundle.timing),
         );
         // The capture's text in reading order, including blocks served
         // from the cache or already in the target language: `whole` only
@@ -1461,7 +1476,9 @@ impl Pipeline {
     }
 
     /// Append one row to history unless the user turned history off,
-    /// then apply the retention settings.
+    /// then apply the retention settings. `timing`: the time its steps
+    /// took (see [`StepTiming`]).
+    #[allow(clippy::too_many_arguments)]
     pub fn record_history(
         &self,
         kind: &str,
@@ -1470,6 +1487,7 @@ impl Pipeline {
         provider: Option<&str>,
         model: Option<&str>,
         via_cloud: bool,
+        timing: Option<&StepTiming>,
     ) {
         self.record_history_of(
             kind,
@@ -1479,6 +1497,7 @@ impl Pipeline {
             model,
             via_cloud,
             None,
+            timing,
         );
     }
 
@@ -1494,6 +1513,7 @@ impl Pipeline {
         model: Option<&str>,
         via_cloud: bool,
         path: Option<&str>,
+        timing: Option<&StepTiming>,
     ) -> Option<i64> {
         let s = self.settings.snapshot();
         if !s.storage.keep_history || kind == history_kind::UNRECORDED {
@@ -1507,6 +1527,7 @@ impl Pipeline {
             model,
             via_cloud,
             path,
+            timing.filter(|t| !t.is_empty()),
         ) {
             Ok(id) => Some(id),
             Err(e) => {
@@ -1604,6 +1625,10 @@ pub struct CaptureFlowResult {
     /// of what was read since.
     #[serde(skip)]
     pub on_screen: Vec<(String, String)>,
+    /// Time the steps that made this result took, kept with its history
+    /// row. Set by whoever ran each step.
+    #[serde(skip)]
+    pub timing: StepTiming,
 }
 
 /// One paragraph of recognised text, positioned in the captured image.

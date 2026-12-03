@@ -131,6 +131,9 @@ pub struct RecordTranslationArgs {
     pub model: Option<String>,
     #[serde(default)]
     pub via_cloud: bool,
+    /// Time the translation took, as the page measured it.
+    #[serde(default)]
+    pub translate_ms: Option<u64>,
 }
 
 /// Save one text-translation page result to history (honours the
@@ -152,6 +155,10 @@ pub async fn record_translation(
         args.provider.as_deref(),
         args.model.as_deref(),
         args.via_cloud,
+        Some(&crate::step_timing::StepTiming {
+            translate_ms: args.translate_ms,
+            ..Default::default()
+        }),
     );
     Ok(())
 }
@@ -356,6 +363,7 @@ fn record_image_file(state: &AppState, path: &str, turn: i64, result: &CaptureFl
         result.result.used_model.as_deref(),
         result.result.via_cloud,
         Some(path),
+        Some(&result.timing),
     );
     if let Some(id) = id {
         crate::history_file::keep_page(

@@ -266,6 +266,7 @@ impl Run {
                 h: H,
             }),
             known: self.known.clone(),
+            capture_ms: None,
         };
         self.tracker.tick(frame, false, &env).await
     }

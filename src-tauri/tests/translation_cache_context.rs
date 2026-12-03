@@ -123,6 +123,7 @@ fn capture(texts: &[&str], earlier: &[(&str, &str)]) -> CaptureFlowResult {
             .map(|(s, t)| (s.to_string(), t.to_string()))
             .collect(),
         on_screen: Vec::new(),
+        timing: Default::default(),
     }
 }
 

@@ -104,6 +104,9 @@ struct Run {
     ocr_runs: Arc<AtomicUsize>,
     fail_next: Arc<AtomicBool>,
     translations: Arc<AtomicUsize>,
+    storage: Arc<Storage>,
+    /// Time the next frame's capture took.
+    capture_ms: Option<u64>,
 }
 
 impl Run {
@@ -143,12 +146,11 @@ impl Run {
             "stub_tr".into(),
             Arc::new(StubTranslator(translations.clone())),
         );
+        let storage = Arc::new(Storage::open_in_memory().unwrap());
         Self {
-            pipeline: Pipeline::with_providers(
-                Arc::new(store),
-                Arc::new(Storage::open_in_memory().unwrap()),
-                providers,
-            ),
+            pipeline: Pipeline::with_providers(Arc::new(store), storage.clone(), providers),
+            storage,
+            capture_ms: None,
             tracker: Tracker::new(),
             text,
             ocr_runs,
@@ -182,6 +184,7 @@ impl Run {
                     geometry: GEOMETRY,
                     visible: None,
                     known: Vec::new(),
+                    capture_ms: self.capture_ms,
                 },
                 force,
                 &env,
@@ -296,4 +299,33 @@ async fn a_manual_refresh_always_reads_the_screen() {
     let tick = run.tick(picture(100), true).await;
     assert!(matches!(tick, Tick::Translated { .. }), "{tick:?}");
     assert_eq!(run.ocr_runs(), 2);
+}
+
+/// The history row of a translation keeps the time of the capture and
+/// OCR its text came from: the confirming tick reuses that reading.
+#[tokio::test]
+async fn the_history_row_keeps_the_times_of_the_reading_it_translated() {
+    let mut run = Run::new();
+
+    run.capture_ms = Some(11);
+    assert_eq!(run.tick(picture(100), false).await, Tick::Settling);
+    run.capture_ms = Some(99);
+    let tick = run.tick(picture(100), false).await;
+    assert!(
+        matches!(
+            tick,
+            Tick::Translated {
+                requested: true,
+                ..
+            }
+        ),
+        "{tick:?}"
+    );
+
+    let row = run.storage.recent(1).unwrap().remove(0);
+    let timing = row.timing.expect("timing recorded");
+    assert_eq!(timing.capture_ms, Some(11));
+    assert!(timing.ocr_ms.is_some());
+    assert!(timing.translate_ms.is_some());
+    assert_eq!(timing.decode_ms, None);
 }

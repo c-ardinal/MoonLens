@@ -16,6 +16,7 @@
   import MenuButton from '$lib/components/MenuButton.svelte';
   import VirtualList from '$lib/components/VirtualList.svelte';
   import HistoryText from '$lib/components/HistoryText.svelte';
+  import StepTimingTable from '$lib/components/StepTimingTable.svelte';
   import { onDestroy, onMount, untrack } from 'svelte';
   import { goto } from '$app/navigation';
   import { replay, type Effect } from '$lib/pixel/transition';
@@ -66,6 +67,8 @@
   let confirmClear = $state(false);
   let refreshTimer: ReturnType<typeof setTimeout> | undefined;
   let keepHistory = $state<boolean | null>(null);
+  /** 開発者機能（developer.enabled）：履歴詳細へ処理時間の内訳を表示。 */
+  let developer = $state(false);
   let filter = $state<HistoryFilter>('all');
   /** 詳細欄の表示項目（最後にクリックした項目）。 */
   let selectedId = $state<number | null>(null);
@@ -265,7 +268,10 @@
   });
   onMount(() => {
     getSettings()
-      .then((s) => (keepHistory = s?.storage?.keep_history ?? true))
+      .then((s) => {
+        keepHistory = s?.storage?.keep_history ?? true;
+        developer = s?.developer?.enabled === true;
+      })
       .catch(() => {});
   });
   // 他ウィンドウでの翻訳・音声翻訳の記録中の行追加等：一覧へ自動反映（連続発生時は集約）
@@ -512,6 +518,10 @@
               <span class="ml-auto"><InfoButton rows={historyInfo(current)} /></span>
             </div>
             {@render plain()}
+            <!-- 開発者機能：処理時間の内訳（本文の下、常時表示） -->
+            {#if developer && detail?.timing}
+              <StepTimingTable timing={detail.timing} />
+            {/if}
           {/if}
         </section>
       {/if}

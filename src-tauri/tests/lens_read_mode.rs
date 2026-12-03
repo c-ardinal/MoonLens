@@ -166,6 +166,7 @@ impl Run {
             geometry: GEOMETRY,
             visible: None,
             known: Vec::new(),
+            capture_ms: None,
         };
         let emit = |_: LiveEvent| {};
         let geometry_now = || Some(GEOMETRY);
