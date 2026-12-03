@@ -23,7 +23,8 @@
   // 初回起動の判定（初期設定画面への誘導）の完了まで表示を保留
   const ready = holdReady();
 
-  applyPixelSkin(true);
+  // 配色の変更（外観設定）時は背景タイルを再生成（palette.version を追跡）
+  $effect(() => applyPixelSkin(true));
   // 演出：推論中・動き削減設定時は停止（CSS 側は data-motion で同期）
   $effect(() => watchMotion());
   $effect(() => {

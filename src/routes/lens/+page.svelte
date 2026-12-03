@@ -683,7 +683,12 @@
 
   onMount(async () => {
     // 予備ウィンドウ（事前準備、Rust 側 `lens::spare`）：利用開始まで待機
-    if (params.has('spare')) await invoke('lens_spare_wait').catch(() => {});
+    if (params.has('spare')) {
+      await invoke('lens_spare_wait').catch(() => {});
+      // 待機中の配置・大きさの変更（割当て先の範囲・モニターの倍率）を反映
+      vw = window.innerWidth;
+      dpr = window.devicePixelRatio || 1;
+    }
     reportInsets();
     const onResize = () => (vw = window.innerWidth);
     window.addEventListener('resize', onResize);
