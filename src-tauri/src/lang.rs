@@ -138,22 +138,23 @@ pub fn already_in(text: &str, target: &str) -> bool {
     target == "ja" && c.kana == 0 && c.han > 0 && c.han <= 4 && c.latin == 0
 }
 
-/// 型番・記号・数値の類（`CAL2_L`・`rw`・`0D`・`LSB/g`・`FIFO`）：空白の無い 1 語で、
-/// 数字・`_`・`/` を含む語、大文字のみの語、または 2 文字以下の英小文字。
-/// 表のセルの訳出の対象外の判定（文の語は対象外：`Typical`・`Unit`）。
+/// 型番・記号・数値の類（`CAL2_L`・`rw`・`0D`・`LSB/g`・`mg/°C`）：空白の無い 1 語で、
+/// `/` で区切った各部が数字・`_` を含むか、英字 2 文字以下。
+/// 表のセルの訳出の対象外の判定。語（`Typical`・`DESCRIPTION`・`YES`・`Input/Output`）は対象外。
 pub fn looks_like_code(text: &str) -> bool {
     let t = text.trim();
     if t.is_empty() || t.chars().any(char::is_whitespace) {
         return false;
     }
-    let letters: Vec<char> = t.chars().filter(|c| c.is_alphabetic()).collect();
-    if letters.iter().any(|c| !c.is_ascii_alphabetic()) {
+    if t.chars()
+        .any(|c| c.is_alphabetic() && !c.is_ascii_alphabetic())
+    {
         return false;
     }
-    t.chars()
-        .any(|c| c.is_ascii_digit() || c == '_' || c == '/')
-        || letters.iter().all(char::is_ascii_uppercase)
-        || (letters.len() <= 2 && letters.iter().all(char::is_ascii_lowercase))
+    t.split('/').all(|part| {
+        part.chars().any(|c| c.is_ascii_digit() || c == '_')
+            || part.chars().filter(char::is_ascii_alphabetic).count() <= 2
+    })
 }
 
 /// Dominant language over several texts, weighted by UTF-8 length (a
@@ -179,7 +180,15 @@ mod tests {
     #[test]
     fn code_like_cells() {
         for t in [
-            "CAL2_L", "rw", "r", "0D", "00001101", "LSB/g", "FIFO", "%/°C", "±2", "mg/°C",
+            "CAL2_L",
+            "rw",
+            "r",
+            "0D",
+            "00001101",
+            "%/°C",
+            "±2",
+            "mg/°C",
+            "TIMESTAMP_LOW",
         ] {
             assert!(looks_like_code(t), "{t}");
         }
@@ -189,6 +198,11 @@ mod tests {
             "Accelerometer",
             "Board Level",
             "Comments",
+            "DESCRIPTION",
+            "ENABLED",
+            "YES",
+            "Input/Output",
+            "FIFO",
             "設定",
         ] {
             assert!(!looks_like_code(t), "{t}");
