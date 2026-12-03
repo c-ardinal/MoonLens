@@ -20,13 +20,7 @@ pub mod ocr_vertical;
 pub mod ocr_windows;
 pub mod qr_rqrr;
 pub mod search_serpapi;
-#[cfg(feature = "network-providers")]
-pub mod translate_deepl;
-#[cfg(feature = "network-providers")]
-pub mod translate_gemini;
 pub mod translate_llama;
-#[cfg(feature = "network-providers")]
-pub mod translate_ollama;
 pub mod whisper_models;
 
 use std::sync::Arc;
@@ -198,7 +192,7 @@ pub enum Intent {
 
 #[async_trait]
 pub trait Provider: Send + Sync {
-    /// Unique id used inside chains, e.g. `ollama.gemma4` or `plugin.<id>`.
+    /// Unique id used inside chains, e.g. `llamacpp` or `plugin.<id>`.
     fn id(&self) -> &str;
     fn capabilities(&self) -> &[Capability];
     /// True for providers that do not reach the network. Used by the privacy

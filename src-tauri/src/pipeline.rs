@@ -222,8 +222,8 @@ impl Pipeline {
         self
     }
 
-    /// Install a callback that every Ollama-style streaming provider
-    /// will invoke per chunk. Re-runs provider discovery so existing
+    /// Install a callback that every streaming provider (the built-in
+    /// translator) will invoke per chunk. Re-runs provider discovery so existing
     /// provider instances see the new sink.
     pub fn set_chunk_sink(&self, sink: Option<ChunkSink>) {
         *self.chunk_sink.write() = sink;
@@ -1785,26 +1785,6 @@ fn builtin_provider(
             }
             Arc::new(p)
         }
-        // Off-device translators: only in builds with the
-        // `network-providers` feature (off by default). Without it these
-        // ids are "not registered" and the chain moves on.
-        #[cfg(feature = "network-providers")]
-        id if id.starts_with("ollama.") => {
-            let mut p = crate::providers::translate_ollama::OllamaTranslator::new(id, cfg)
-                .with_options(opts.clone());
-            if let Some(sink) = sink {
-                p = p.with_chunk_sink(sink.clone());
-            }
-            Arc::new(p)
-        }
-        #[cfg(feature = "network-providers")]
-        "deepl" => Arc::new(crate::providers::translate_deepl::DeepLTranslator::new(
-            id, cfg,
-        )),
-        #[cfg(feature = "network-providers")]
-        "gemini" => Arc::new(crate::providers::translate_gemini::GeminiProvider::new(
-            id, cfg,
-        )),
         crate::providers::asr_local::LOCAL_ASR_ID => Arc::new(
             crate::providers::asr_local::LocalWhisperProvider::new(id, cfg, use_gpu),
         ),

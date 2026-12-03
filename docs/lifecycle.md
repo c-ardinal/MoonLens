@@ -154,7 +154,7 @@ MoonLens の導入〜削除の各段階で発生するケースと、期待動�
 | # | ケース | 期待動作 | 状態 | 確認 |
 | --- | --- | --- | --- | --- |
 | U-1 | 新版で既定値が変わる | 未変更の項目は新しい既定値に自動追従（変更値のみ保存のため） | 修正 | `overrides_toml` |
-| U-2 | 旧版の誤った既定値（Ollama モデル名・3 秒タイムアウト・OCR チェーン・LLM チェーン・リバース画像検索・外部 whisper.cpp サーバーの音声認識チェーン） | 旧既定値のままの項目だけ更新、ユーザー変更値は維持 | 修正 | `migrate` テスト |
+| U-2 | 旧版の誤った既定値（3 秒タイムアウト・OCR チェーン・LLM チェーン・リバース画像検索・外部 whisper.cpp サーバーの音声認識チェーン）、削除済み翻訳プロバイダー（DeepL・Gemini・Ollama）の設定 | 旧既定値のままの項目だけ更新、ユーザー変更値は維持。削除済みプロバイダーの設定とチェーン内の ID は除去 | 修正 | `migrate` テスト |
 | U-3 | 一度だけ適用すべき移行（クラウド全体スイッチをオフ） | `config_version` で一度だけ適用。適用後にユーザーがオンにした値は維持 | 修正 | `current_files_keep_a_deliberate_cloud_switch` |
 | U-4 | 旧版のモデル保存先（`<データ>/moonlens/models`、Windows は移動プロファイルの `%APPDATA%`） | 初回起動時に新保存先へ移動（再ダウンロード不要）。別ボリュームで移動不可なら旧保存先を継続使用 | 修正 | `ocr_ocrs::tests::legacy_models_folder_is_moved_once` |
 | U-5 | カタログ外の旧モデルファイル | モデル欄に「旧モデル・不要ファイル」として容量付きで表示、個別削除可 | 修正 | `llm_models::tests::orphans_are_model_files_the_catalog_does_not_own` |

@@ -282,14 +282,6 @@ jobs:
         working-directory: src-tauri
         run: cargo clippy --all-targets --no-deps --locked -- -D warnings
 
-      # The off-device translators are left out of the standard build
-      # (feature `network-providers`); keep their code compiling. Linux
-      # only: the code is platform-independent.
-      - name: Clippy (src-tauri, network-providers)
-        if: matrix.platform.name == 'linux'
-        working-directory: src-tauri
-        run: cargo clippy --lib --tests --no-deps --locked --features network-providers -- -D warnings
-
       - name: Clippy (plugin SDK)
         working-directory: plugin-sdk/rust
         run: cargo clippy --all-targets --no-deps --locked -- -D warnings

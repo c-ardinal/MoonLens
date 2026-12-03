@@ -695,7 +695,7 @@ pub struct Providers {
     pub qr_handler: TaskChain,
     pub intent_classifier: TaskChain,
     /// Per-provider configuration blobs, keyed by the provider id that
-    /// appears in a chain (e.g. "ollama.gemma4", "deepl", "plugin.<id>").
+    /// appears in a chain (e.g. "llamacpp", "ppocr", "plugin.<id>").
     ///
     /// Stored as `serde_json::Value` so we can round-trip through both TOML
     /// (for on-disk persistence) and JSON Schema (for the auto-generated
