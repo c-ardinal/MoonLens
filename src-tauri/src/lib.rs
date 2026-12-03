@@ -84,7 +84,7 @@ use std::sync::OnceLock;
 
 use tracing_subscriber::{fmt, prelude::*, reload, EnvFilter, Registry};
 
-/// Swaps the log filter when Settings → privacy.log_level changes.
+/// Swaps the log filter when Settings → developer.log_level changes.
 static LOG_FILTER: OnceLock<reload::Handle<EnvFilter, Registry>> = OnceLock::new();
 
 pub fn run() {

@@ -70,6 +70,24 @@ fn rename_keeps_a_value_the_file_already_sets() {
 }
 
 #[test]
+fn log_level_moves_to_the_developer_section() {
+    let mut t = table("[privacy]\nlog_level = \"debug\"\nallow_cloud_globally = false\n");
+    let done = migrate(&mut t, &RULES);
+    assert!(
+        done.iter().any(|d| d.contains("privacy.log_level → developer.log_level")),
+        "{done:?}"
+    );
+    assert_eq!(check_schema(&t, &schema()), vec![]);
+    let (s, out) = store::resolve_table(&t);
+    assert!(out.rejected.is_empty(), "{:?}", out.rejected);
+    assert!(matches!(
+        s.developer.log_level,
+        crate::settings::schema::LogLevel::Debug
+    ));
+    assert!(migrate(&mut t, &RULES).is_empty());
+}
+
+#[test]
 fn alias_can_depend_on_the_task() {
     let mut t = table(
         "[providers.translate]\nchain = [\"embedded.llm\"]\n\
