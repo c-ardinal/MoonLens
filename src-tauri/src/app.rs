@@ -228,7 +228,7 @@ pub fn build() -> Result<()> {
             crate::notices::attach(&handle);
             crate::i18n::apply(&SettingsStore::peek_ui_language(&handle));
             let settings = Arc::new(SettingsStore::load_or_default(&handle)?);
-            crate::apply_log_level(settings.snapshot().privacy.log_level);
+            crate::apply_log_level(settings.snapshot().developer.log_level);
             crate::i18n::apply(&settings.snapshot().appearance.ui_language);
             crate::models_dir::apply(&settings.snapshot().storage.models_dir);
             // First run: the main window opens on the setup wizard
@@ -265,7 +265,7 @@ pub fn build() -> Result<()> {
                         let _ = reload_handle.emit("moonlens://settings-changed", &*snapshot);
                         continue;
                     }
-                    crate::apply_log_level(snapshot.privacy.log_level);
+                    crate::apply_log_level(snapshot.developer.log_level);
                     crate::models_dir::apply(&snapshot.storage.models_dir);
                     let auto_hide_switched = reload_handle
                         .try_state::<Arc<crate::auto_hide::Mode>>()

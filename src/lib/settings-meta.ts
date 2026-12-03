@@ -681,26 +681,6 @@ const ALL_SECTIONS: Section[] = [
     component: 'data'
   },
   {
-    id: 'advanced',
-    title: 'settings:advanced',
-    description: 'settings:settings_for_troubleshooting',
-    fields: [
-      {
-        kind: 'select',
-        path: 'privacy.log_level',
-        label: 'settings:log_level',
-        help: 'settings:change_only_when_investigating_a_problem',
-        options: [
-          { value: 'error', label: 'settings:error' },
-          { value: 'warn', label: 'settings:warning' },
-          { value: 'info', label: 'settings:normal' },
-          { value: 'debug', label: 'settings:advanced' },
-          { value: 'trace', label: 'settings:trace' }
-        ]
-      }
-    ]
-  },
-  {
     id: 'developer',
     title: 'settings:developer',
     description: 'settings:developer_description',
@@ -710,6 +690,19 @@ const ALL_SECTIONS: Section[] = [
         path: 'developer.perf_overlay',
         label: 'settings:perf_overlay',
         help: 'settings:perf_overlay_help'
+      },
+      {
+        kind: 'select',
+        path: 'developer.log_level',
+        label: 'settings:log_level',
+        help: 'settings:change_only_when_investigating_a_problem',
+        options: [
+          { value: 'error', label: 'settings:error' },
+          { value: 'warn', label: 'settings:warning' },
+          { value: 'info', label: 'settings:normal' },
+          { value: 'debug', label: 'settings:advanced' },
+          { value: 'trace', label: 'settings:trace' }
+        ]
       }
     ]
   },
@@ -734,7 +727,7 @@ const ALL_GROUPS: Group[] = [
   { id: 'plugins', title: 'settings:extensions', sections: ['plugins'] },
   { id: 'appearance', title: 'settings:appearance', sections: ['appearance', 'appearance-main', 'appearance-window'] },
   { id: 'performance', title: 'settings:performance', sections: ['performance', 'performance-translation'] },
-  { id: 'system', title: 'settings:system', sections: ['startup', 'data', 'advanced'] },
+  { id: 'system', title: 'settings:system', sections: ['startup', 'data'] },
   { id: 'developer', title: 'settings:developer', sections: ['developer', 'developer-models'], secret: true }
 ];
 
