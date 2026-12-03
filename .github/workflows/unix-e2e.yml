@@ -131,14 +131,15 @@ jobs:
           echo "MOONLENS_E2E_PYTHON=$(command -v python)" >> "$GITHUB_ENV"
 
       # The hosted Apple silicon runner (3 cores, a paravirtualized GPU,
-      # 7 GB shared memory) translates long paragraphs well past the
-      # default 15 s limit. Recognition and the translations themselves
-      # are what this job checks, so the flow gets a longer limit here.
-      - name: Translation time limit (macos)
+      # 7 GB shared memory) needs over 2 minutes per paragraph on Metal,
+      # far past the default 15 s limit. Recognition and the translations
+      # themselves are what this job checks, so the flow runs on the CPU
+      # (as on Linux) with a longer limit. Metal speed needs a real Mac.
+      - name: Translation settings (macos)
         if: steps.on.outputs.run == 'true' && matrix.name == 'macos'
         run: |
           cfg="$RUNNER_TEMP/e2e-config.toml"
-          printf '[providers.translate]\ntimeout_ms = 120000\n' > "$cfg"
+          printf '[performance]\nuse_gpu_if_available = false\n[providers.translate]\ntimeout_ms = 120000\n' > "$cfg"
           echo "MOONLENS_E2E_CONFIG=$cfg" >> "$GITHUB_ENV"
 
       # Whether this runner lets a process read the screen at all (the

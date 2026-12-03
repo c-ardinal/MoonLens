@@ -192,7 +192,11 @@ async fn screen_captures_are_recognised_and_translated() {
         .map(|id| {
             (
                 *id,
-                pipeline(&format!("[providers.ocr]\nchain = [\"{id}\"]\n")),
+                // The first read also loads the model: a slow runner
+                // needs longer than the app's 5 s for it.
+                pipeline(&format!(
+                    "[providers.ocr]\nchain = [\"{id}\"]\ntimeout_ms = 30000\n"
+                )),
             )
         })
         .collect();
