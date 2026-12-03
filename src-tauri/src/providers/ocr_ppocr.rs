@@ -589,6 +589,41 @@ pub mod engine {
         }
     }
 
+    /// Time spent in each stage of recognition, summed over threads (for
+    /// the log): microseconds, and output floats.
+    struct Stages([std::sync::atomic::AtomicU64; 4]);
+
+    static STAGES: Stages = Stages([const { std::sync::atomic::AtomicU64::new(0) }; 4]);
+
+    impl Stages {
+        fn add(
+            &self,
+            prep: std::time::Duration,
+            net: std::time::Duration,
+            decode: std::time::Duration,
+            floats: usize,
+        ) {
+            use std::sync::atomic::Ordering::Relaxed;
+            self.0[0].fetch_add(prep.as_micros() as u64, Relaxed);
+            self.0[1].fetch_add(net.as_micros() as u64, Relaxed);
+            self.0[2].fetch_add(decode.as_micros() as u64, Relaxed);
+            self.0[3].fetch_add(floats as u64, Relaxed);
+        }
+
+        fn now(&self) -> [u64; 4] {
+            self.0
+                .each_ref()
+                .map(|a| a.load(std::sync::atomic::Ordering::Relaxed))
+        }
+
+        /// `(prepare ms, network ms, decode ms, output floats)` since `before`.
+        fn since(&self, before: [u64; 4]) -> (u64, u64, u64, u64) {
+            let now = self.now();
+            let d = |i: usize| now[i] - before[i];
+            (d(0) / 1000, d(1) / 1000, d(2) / 1000, d(3))
+        }
+    }
+
     /// Recognition work of one shared reading (see
     /// `PpOcr::read_lines_shared`): lines and time per side. CPU time is
     /// summed over its threads.
@@ -812,6 +847,9 @@ pub mod engine {
                 let workers = cpu_rec_workers();
                 (Device::Cpu, RecPlan { workers, batch: 1 })
             };
+            if device == Device::DirectMl {
+                crate::providers::ocr_onnx::runtime::probe_directml(dir, rec);
+            }
             let cpu = if with_cpu && device == Device::DirectMl {
                 let workers = cpu_rec_workers();
                 Some((
@@ -1750,6 +1788,7 @@ pub mod engine {
                 return self.read_lines_shared(reader, cpu, workers, images);
             }
             let plan = self.networks.plan();
+            let stages_before = STAGES.now();
             let width = |i: usize| {
                 let c = images[i];
                 padded_width(post::rec_width(
@@ -1794,6 +1833,16 @@ pub mod engine {
                     texts[c] = read;
                 }
             }
+            let (prep, net, decode, floats) = STAGES.since(stages_before);
+            tracing::info!(
+                "ppocr recognition: {} lines in {} calls over {workers} threads, \
+                 prepare {prep} ms, network {net} ms, decode {decode} ms (summed), \
+                 output {} MB, widest {} px",
+                images.len(),
+                chunks.len(),
+                floats * 4 / 1_000_000,
+                order.last().map_or(0, |&i| width(i)),
+            );
             Ok(texts)
         }
 
@@ -1829,6 +1878,7 @@ pub mod engine {
             let results: Mutex<Vec<(Vec<usize>, BatchResult)>> = Mutex::new(Vec::new());
             // Where the recognition time went, for the log.
             let split = Mutex::new(Split::default());
+            let stages_before = STAGES.now();
             let gpu_work = || loop {
                 let taken: Vec<usize> = {
                     let mut g = left.lock();
@@ -1871,15 +1921,18 @@ pub mod engine {
                 }
             });
             let split = split.into_inner();
+            let (prep, net, decode, floats) = STAGES.since(stages_before);
             tracing::info!(
                 "ppocr recognition: gpu {} lines in {} calls {} ms, \
-                 cpu {} lines {} ms over {workers} threads, widest {} px",
+                 cpu {} lines {} ms over {workers} threads, widest {} px, \
+                 prepare {prep} ms, network {net} ms, decode {decode} ms (summed), output {} MB",
                 split.gpu_lines,
                 split.gpu_calls,
                 split.gpu_time.as_millis(),
                 split.cpu_lines,
                 split.cpu_time.as_millis(),
                 order.last().map_or(0, |&i| width(i)),
+                floats * 4 / 1_000_000,
             );
             let mut texts: Vec<(String, f32)> = vec![(String::new(), 0.0); images.len()];
             for (lines, read) in results.into_inner() {
@@ -1902,6 +1955,7 @@ pub mod engine {
             if lines.is_empty() {
                 return Ok(vec![]);
             }
+            let started = std::time::Instant::now();
             let (n, h, w) = (lines.len(), REC_HEIGHT as usize, width as usize);
             let mut input = vec![0f32; n * 3 * h * w];
             for (i, line) in lines.iter().enumerate() {
@@ -1914,13 +1968,22 @@ pub mod engine {
                     }
                 }
             }
+            let prepared = std::time::Instant::now();
             let (data, steps, classes) = reader.rec(input, n, w)?;
-            Ok((0..n)
+            let ran = std::time::Instant::now();
+            let read = (0..n)
                 .map(|i| {
                     let slice = &data[i * steps * classes..(i + 1) * steps * classes];
                     post::ctc_greedy_decode(slice, steps, classes, dict)
                 })
-                .collect())
+                .collect();
+            STAGES.add(
+                prepared - started,
+                ran - prepared,
+                ran.elapsed(),
+                data.len(),
+            );
+            Ok(read)
         }
     }
 }

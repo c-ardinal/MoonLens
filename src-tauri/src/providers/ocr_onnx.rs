@@ -418,6 +418,91 @@ pub mod runtime {
         Ok((data.to_vec(), shape.iter().map(|&d| d as usize).collect()))
     }
 
+    /// Diagnostics of the recognition network on DirectML, once per
+    /// process (investigation build): where ONNX Runtime places its
+    /// nodes, whether it runs with no CPU fallback at all, and the time
+    /// of a call by lines and width.
+    pub fn probe_directml(models_dir: &Path, file: &str) {
+        static DONE: OnceLock<()> = OnceLock::new();
+        if DONE.set(()).is_err() {
+            return;
+        }
+        let Ok(env) = environment(models_dir) else {
+            return;
+        };
+        let placements = std::sync::Arc::new(Mutex::new(Vec::<String>::new()));
+        let seen = placements.clone();
+        let logger: ort::logging::LoggerFunction =
+            std::sync::Arc::new(move |_level, _category, _id, _location, message: &str| {
+                let m = message.to_ascii_lowercase();
+                if m.contains("placement")
+                    || m.contains("cpuexecutionprovider")
+                    || m.contains("memcpy")
+                    || m.contains("fallback")
+                {
+                    let mut seen = seen.lock();
+                    if seen.len() < 60 {
+                        seen.push(message.chars().take(400).collect());
+                    }
+                }
+            });
+        let opened = Session::builder(env)
+            .map_err(|e| anyhow!("{e}"))
+            .and_then(|b| b.with_logger(logger).map_err(|e| anyhow!("{e}")))
+            .and_then(|b| {
+                b.with_log_level(ort::logging::LogLevel::Verbose)
+                    .map_err(|e| anyhow!("{e}"))
+            })
+            .and_then(directml)
+            .and_then(|mut b| {
+                b.commit_from_file(models_dir.join(file))
+                    .map_err(|e| anyhow!("{e}"))
+            });
+        for line in placements.lock().iter() {
+            tracing::info!("ocr probe: {line}");
+        }
+        let session = match opened {
+            Ok(s) => Mutex::new(s),
+            Err(e) => {
+                tracing::info!("ocr probe: verbose session failed: {e:#}");
+                return;
+            }
+        };
+        let strict = Session::builder(env)
+            .map_err(|e| anyhow!("{e}"))
+            .and_then(|b| {
+                b.with_config_entry("session.disable_cpu_ep_fallback", "1")
+                    .map_err(|e| anyhow!("{e}"))
+            })
+            .and_then(directml)
+            .and_then(|mut b| {
+                b.commit_from_file(models_dir.join(file))
+                    .map_err(|e| anyhow!("{e}"))
+            });
+        match strict {
+            Ok(_) => tracing::info!("ocr probe: every node runs on DirectML (no CPU fallback)"),
+            Err(e) => tracing::info!("ocr probe: CPU fallback needed: {e:#}"),
+        }
+        const H: usize = 48;
+        for w in [320usize, 1280, 2048] {
+            for n in [1usize, 8] {
+                let input = || vec![0f32; n * 3 * H * w];
+                if let Err(e) = run(session.lock(), input(), [n, 3, H, w]) {
+                    tracing::info!("ocr probe: {n} x {w}: {e:#}");
+                    continue;
+                }
+                let started = std::time::Instant::now();
+                for _ in 0..3 {
+                    let _ = run(session.lock(), input(), [n, 3, H, w]);
+                }
+                tracing::info!(
+                    "ocr probe: {n} lines x {w} px: {} ms a call",
+                    started.elapsed().as_millis() / 3
+                );
+            }
+        }
+    }
+
     #[cfg(windows)]
     fn directml(
         builder: ort::session::builder::SessionBuilder,
