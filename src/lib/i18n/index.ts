@@ -13,30 +13,35 @@
  * `reactive.svelte.ts` が `setTracker` 経由で接続。
  */
 import type { Settings } from '../ipc';
+import localeNames from 'virtual:moonlens-locale-names';
+import sourceDict from '../../../locales/ja.json';
 
 /** 基準の言語：文言の代替表示と、文体検査の対象。 */
 export const SOURCE_LOCALE = 'ja';
 /** OS の言語に該当する言語ファイルが無い場合の表示言語。 */
 const FALLBACK_LOCALE = 'en';
-/** 言語ファイル中、言語名（当該言語での自称）を保持する項目。 */
-const NAME_KEY = '@language';
 
 /** 言語コード（`ja`、または `locales/` のファイル名）。 */
 export type Locale = string;
 
 type Dict = Record<string, string>;
-const DICTS: Record<Locale, Dict> = Object.fromEntries(
-  Object.entries(import.meta.glob<Dict>('../../../locales/*.json', { eager: true, import: 'default' })).map(
-    ([file, dict]) => [file.replace(/^.*\/([^/]+)\.json$/, '$1'), dict]
-  )
+/**
+ * 読込済みの言語ファイル。基準の言語（代替表示に常時必要）のみ同梱、他は表示言語の
+ * 選択時に読込。全ウィンドウ（翻訳ウィンドウ等）が未使用の言語ファイルを解析する負荷の回避。
+ */
+const DICTS: Record<Locale, Dict> = { [SOURCE_LOCALE]: sourceDict };
+const LOADERS: Record<Locale, () => Promise<Dict>> = Object.fromEntries(
+  Object.entries(
+    import.meta.glob<Dict>(['../../../locales/*.json', '!../../../locales/ja.json'], { import: 'default' })
+  ).map(([file, load]) => [file.replace(/^.*\/([^/]+)\.json$/, '$1'), load])
 );
 
 /** 表示言語の一覧（基準の言語、他は言語コード順）。name：当該言語での自称。 */
-export const LOCALES: { code: Locale; name: string }[] = Object.keys(DICTS)
+export const LOCALES: { code: Locale; name: string }[] = Object.keys(localeNames)
   .sort((a, b) => Number(b === SOURCE_LOCALE) - Number(a === SOURCE_LOCALE) || (a < b ? -1 : 1))
-  .map((code) => ({ code, name: DICTS[code][NAME_KEY] ?? code }));
+  .map((code) => ({ code, name: localeNames[code] }));
 
-const known = (code: unknown): code is Locale => typeof code === 'string' && code in DICTS;
+const known = (code: unknown): code is Locale => typeof code === 'string' && code in localeNames;
 /** 前回の表示言語の控え（起動直後、設定の取得前の表示に使用）。 */
 const CACHE_KEY = 'moonlens.locale';
 
@@ -49,10 +54,15 @@ function cached(): Locale {
   }
 }
 
-let current: Locale = cached();
+/** 言語ファイルの読込（読込済み・未知の言語は即時完了）。 */
+async function load(code: Locale): Promise<void> {
+  if (DICTS[code] || !LOADERS[code]) return;
+  DICTS[code] = await LOADERS[code]();
+}
+
+let current: Locale = SOURCE_LOCALE;
 let track: () => unknown = () => 0;
 const listeners = new Set<(l: Locale) => void>();
-
 /**
  * 設定値（`appearance.ui_language`）と OS の言語から表示言語を決定。
  * auto・未知の値：OS の言語に該当する言語（無ければ英語）。
@@ -71,9 +81,18 @@ export function locale(): Locale {
   return current;
 }
 
-export function setLocale(next: Locale) {
+/** 最後に要求された表示言語（読込待ちの間に別の言語が要求された場合、先の要求は破棄）。 */
+let requested: Locale = SOURCE_LOCALE;
+
+/**
+ * 表示言語の変更。言語ファイルの読込後に切替（読込中は従来の言語で表示）。
+ * 起動直後の初回描画は前回の表示言語の読込完了を待機（`localeReady`）。
+ */
+export async function setLocale(next: Locale): Promise<void> {
+  requested = next;
   if (typeof document !== 'undefined') document.documentElement.lang = next;
-  if (next === current) return;
+  await load(next);
+  if (requested !== next || next === current) return;
   current = next;
   try {
     localStorage.setItem(CACHE_KEY, next);
@@ -83,9 +102,12 @@ export function setLocale(next: Locale) {
   for (const f of listeners) f(next);
 }
 
+/** 前回の表示言語の適用完了。ウィンドウの表示前に待機。 */
+export const localeReady: Promise<void> = setLocale(cached()).catch(() => {});
+
 /** 設定（get_settings／settings-changed の値）から表示言語を適用。 */
-export function applyLocale(settings: Settings) {
-  setLocale(resolveLocale(settings?.appearance?.ui_language));
+export function applyLocale(settings: Settings): Promise<void> {
+  return setLocale(resolveLocale(settings?.appearance?.ui_language));
 }
 
 export function onLocaleChange(f: (l: Locale) => void): () => void {

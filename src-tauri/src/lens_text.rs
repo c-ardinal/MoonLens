@@ -60,10 +60,12 @@ pub fn set_dock(
         .get_webview_window(id)
         .ok_or_else(|| anyhow!("lens window {id} not found"))?;
     let scale = lens_win.scale_factor().unwrap_or(1.0);
+    let mut created = false;
     if registry.with_text(id, |f| f.set_dock(dock)).is_none() {
         // The window comes first: a placement without a window reads
         // as a companion the user closed (see `follow`).
         if app.get_webview_window(&label).is_none() {
+            created = true;
             let url = format!("/lens/text/?id={id}");
             WebviewWindowBuilder::new(app, &label, WebviewUrl::App(url.into()))
                 .title(tr!("lens-text:moonlens_text"))
@@ -83,9 +85,17 @@ pub fn set_dock(
         registry.set_text(id, Some(Follow::new(dock, scale)));
     }
     follow(app, registry, id, &lens_win, Cause::Poll, false);
-    if let Some(win) = app.get_webview_window(&label) {
+    let show = |win: &WebviewWindow| {
         win.show().ok();
         let _ = win.set_always_on_top(true);
+    };
+    if let Some(win) = app.get_webview_window(&label) {
+        // A new window shows once its page is drawn.
+        if created {
+            crate::window_ready::show_when_ready(app, &win, show);
+        } else {
+            show(&win);
+        }
     }
     Ok(())
 }
@@ -117,7 +127,10 @@ pub fn follow(
         }
         return;
     };
-    if cause == Cause::Poll && win.is_visible().is_ok_and(|shown| shown == hidden) {
+    if cause == Cause::Poll
+        && !crate::window_ready::waiting(win.label())
+        && win.is_visible().is_ok_and(|shown| shown == hidden)
+    {
         let _ = if hidden { win.hide() } else { win.show() };
     }
     let Ok(lens_rect) = lens::inner_rect(lens_win) else {

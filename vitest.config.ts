@@ -2,6 +2,7 @@ import { fileURLToPath } from 'node:url';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
 import { svelteTesting } from '@testing-library/svelte/vite';
 import { defineConfig, type UserConfig } from 'vitest/config';
+import { localeNames } from './scripts/locale-names-plugin.mjs';
 
 // Two test projects live side by side:
 //
@@ -14,10 +15,11 @@ import { defineConfig, type UserConfig } from 'vitest/config';
 // `fileURLToPath` gives us a platform-correct `$lib` alias (no leading
 // `/` on Windows), so tests resolve on every CI runner.
 
+const locales = fileURLToPath(new URL('./locales', import.meta.url));
 const libAlias = fileURLToPath(new URL('./src/lib', import.meta.url));
 
 const domProject: UserConfig = {
-  plugins: [svelte({ hot: false }), svelteTesting()],
+  plugins: [svelte({ hot: false }), svelteTesting(), localeNames(locales)],
   resolve: { alias: { $lib: libAlias } },
   test: {
     name: 'dom',
@@ -29,6 +31,7 @@ const domProject: UserConfig = {
 };
 
 const logicProject: UserConfig = {
+  plugins: [localeNames(locales)],
   resolve: { alias: { $lib: libAlias } },
   test: {
     name: 'logic',

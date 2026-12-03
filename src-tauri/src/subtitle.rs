@@ -619,7 +619,9 @@ impl SubtitleService {
             }
             None => place_first(&win),
         }
-        win.show().ok();
+        crate::window_ready::show_when_ready(app, &win, |w| {
+            let _ = w.show();
+        });
         tauri::async_runtime::spawn(crate::subtitle_mouse::run(app.clone(), label.clone()));
         Ok(label)
     }
