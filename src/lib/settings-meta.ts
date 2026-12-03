@@ -67,7 +67,8 @@ export type SectionComponent =
   | 'align'
   | 'data'
   | 'plugins'
-  | 'layout-sets';
+  | 'layout-sets'
+  | 'loaded-models';
 
 /**
  * 大分類（左の一覧）。各分類は SECTIONS の小分類（右枠上部のタブ）を束ねる。
@@ -711,6 +712,12 @@ const ALL_SECTIONS: Section[] = [
         help: 'settings:perf_overlay_help'
       }
     ]
+  },
+  {
+    id: 'developer-models',
+    title: 'loaded-models:loaded_models',
+    description: 'loaded-models:loaded_models_description',
+    component: 'loaded-models'
   }
 ];
 
@@ -728,7 +735,7 @@ const ALL_GROUPS: Group[] = [
   { id: 'appearance', title: 'settings:appearance', sections: ['appearance', 'appearance-main', 'appearance-window'] },
   { id: 'performance', title: 'settings:performance', sections: ['performance', 'performance-translation'] },
   { id: 'system', title: 'settings:system', sections: ['startup', 'data', 'advanced'] },
-  { id: 'developer', title: 'settings:developer', sections: ['developer'], secret: true }
+  { id: 'developer', title: 'settings:developer', sections: ['developer', 'developer-models'], secret: true }
 ];
 
 /** 開発者設定の表示条件：検索欄の完全一致（大文字・小文字、記号、前後の空白も区別）。 */

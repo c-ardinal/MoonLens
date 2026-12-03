@@ -15,7 +15,7 @@ pub mod wordpiece;
 mod labse;
 
 use std::ops::Range;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -41,8 +41,10 @@ pub trait PhraseAligner: Send + Sync {
 struct Loaded {
     aligner: Arc<dyn PhraseAligner>,
     used: Instant,
-    /// Memory the load added, for the performance overlay.
-    _footprint: crate::perf::Footprint,
+    /// The models directory it was loaded from.
+    dir: PathBuf,
+    /// This model in the list of loaded models.
+    _footprint: crate::loaded_models::Footprint,
 }
 
 fn slot() -> &'static Mutex<Option<Loaded>> {
@@ -74,7 +76,8 @@ fn aligner(models_dir: &Path) -> anyhow::Result<Option<Arc<dyn PhraseAligner>>> 
     *slot = Some(Loaded {
         aligner: aligner.clone(),
         used: Instant::now(),
-        _footprint: crate::perf::Footprint::since(before),
+        dir: models_dir.to_path_buf(),
+        _footprint: crate::loaded_models::Footprint::since(before, listed(models_dir)),
     });
     Ok(Some(aligner))
 }
@@ -146,15 +149,54 @@ pub fn unload() {
     slot().lock().take();
 }
 
-/// Free the model once it went unused for `limit` (see
-/// [`crate::model_idle`]). Whether it was freed.
-pub fn unload_idle(limit: Duration) -> bool {
-    let mut slot = slot().lock();
-    if slot.as_ref().is_some_and(|l| l.used.elapsed() >= limit) {
-        slot.take();
-        return true;
+/// The aligner as the list of loaded models shows it.
+fn listed(models_dir: &Path) -> crate::loaded_models::Model {
+    use crate::loaded_models::{Device, Kind, Model};
+    Model {
+        kind: Kind::Align,
+        key: models_dir.to_path_buf(),
+        name: "LaBSE".into(),
+        device: Device::cpu(Some("ONNX Runtime")),
+        vram: None,
     }
-    false
+}
+
+/// The aligner in the list of loaded models ([`crate::loaded_models`]).
+pub static HOLDER: Holder = Holder;
+
+pub struct Holder;
+
+impl crate::loaded_models::Holder for Holder {
+    fn kind(&self) -> crate::loaded_models::Kind {
+        crate::loaded_models::Kind::Align
+    }
+
+    /// Busy while an alignment holds the aligner.
+    fn usage(&self, key: &Path) -> Option<crate::loaded_models::Usage> {
+        let slot = slot().lock();
+        let l = slot.as_ref().filter(|l| l.dir == key)?;
+        Some(crate::loaded_models::Usage {
+            busy: Arc::strong_count(&l.aligner) > 1,
+            idle: l.used.elapsed(),
+        })
+    }
+
+    fn release(&self, key: &Path) {
+        let mut slot = slot().lock();
+        if slot.as_ref().is_some_and(|l| l.dir == key) {
+            slot.take();
+        }
+    }
+
+    /// Free the model once it went unused for `limit` (see
+    /// [`crate::model_idle`]).
+    fn unload_idle(&self, limit: Duration) -> Vec<PathBuf> {
+        let mut slot = slot().lock();
+        if slot.as_ref().is_some_and(|l| l.used.elapsed() >= limit) {
+            return slot.take().map(|l| l.dir).into_iter().collect();
+        }
+        Vec::new()
+    }
 }
 
 /// Byte offset → UTF-16 offset, for ranges the web view indexes.
@@ -243,13 +285,16 @@ mod tests {
 
     #[test]
     fn idle_unload_frees_only_after_the_limit() {
+        use crate::loaded_models::Holder as _;
+        let dir = PathBuf::from("/models");
         *slot().lock() = Some(Loaded {
             aligner: Arc::new(Fixed),
             used: Instant::now(),
-            _footprint: crate::perf::Footprint::of(0),
+            dir: dir.clone(),
+            _footprint: crate::loaded_models::Footprint::of(0, listed(&dir)),
         });
-        assert!(!unload_idle(Duration::from_secs(60)));
-        assert!(unload_idle(Duration::ZERO));
+        assert!(HOLDER.unload_idle(Duration::from_secs(60)).is_empty());
+        assert_eq!(HOLDER.unload_idle(Duration::ZERO), [dir]);
         assert!(slot().lock().is_none());
     }
 }

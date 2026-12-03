@@ -6,46 +6,29 @@
 //!
 //! Memory is split three ways, so "is the memory the models?" has an
 //! answer: the models (what each load added to this process, see
-//! [`Footprint`]), the rest of this process, and the web view's
+//! [`crate::loaded_models::Footprint`]), the rest of this process, and the web view's
 //! processes (WebView2 / WebKit run the screens in child processes).
-
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use parking_lot::Mutex;
 use serde::Serialize;
 use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
 
-/// Memory the loaded models added to this process, in bytes.
-static MODEL_BYTES: AtomicU64 = AtomicU64::new(0);
-
-/// Memory one loaded model holds, counted while it lives: kept beside
-/// the model and dropped with it.
-#[derive(Debug)]
-pub struct Footprint(u64);
-
-impl Footprint {
-    /// What this process grew by since `before` ([`process_bytes`]
-    /// taken just ahead of the load). Weights on the GPU do not count:
-    /// they are not in this process's memory.
-    pub fn since(before: u64) -> Self {
-        Self::of(process_bytes().saturating_sub(before))
-    }
-
-    pub fn of(bytes: u64) -> Self {
-        MODEL_BYTES.fetch_add(bytes, Ordering::Relaxed);
-        Self(bytes)
-    }
-}
-
-impl Drop for Footprint {
-    fn drop(&mut self) {
-        MODEL_BYTES.fetch_sub(self.0, Ordering::Relaxed);
-    }
-}
-
 /// Memory of the loaded models, in bytes.
 pub fn model_bytes() -> u64 {
-    MODEL_BYTES.load(Ordering::Relaxed)
+    crate::loaded_models::ram_bytes()
+}
+
+/// Dedicated GPU memory this process holds now, in bytes. `None` where
+/// the OS does not report it (outside Windows).
+pub fn gpu_memory_bytes() -> Option<u64> {
+    #[cfg(windows)]
+    {
+        gpu_counters::Counters::open(std::process::id())?.sample().1
+    }
+    #[cfg(not(windows))]
+    {
+        None
+    }
 }
 
 /// Memory of this process now (resident set; the working set on
@@ -302,18 +285,6 @@ mod tests {
         assert_eq!(descendants_memory(&tree, 1), 15);
         assert_eq!(descendants_memory(&tree, 10), 10);
         assert_eq!(descendants_memory(&tree, 20), 0);
-    }
-
-    #[test]
-    fn footprint_counts_while_alive() {
-        let base = model_bytes();
-        let a = Footprint::of(300);
-        let b = Footprint::of(200);
-        assert_eq!(model_bytes(), base + 500);
-        drop(a);
-        assert_eq!(model_bytes(), base + 200);
-        drop(b);
-        assert_eq!(model_bytes(), base);
     }
 
     #[test]

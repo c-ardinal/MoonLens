@@ -2007,6 +2007,44 @@ pub async fn perf_sample() -> Result<crate::perf::Sample, String> {
         .map_err(|e| e.to_string())
 }
 
+/// What open screens wait for, so their models count as in use.
+fn waiting_for_models(state: &AppState) -> crate::loaded_models::Waiting {
+    crate::loaded_models::Waiting {
+        windows: !state.lenses.list().is_empty(),
+        subtitles: state.subtitle.is_running(),
+        translation_model: state.pipeline.local_llm_path(),
+    }
+}
+
+/// The models in memory now (settings › developer). Polled only while
+/// the list is shown.
+#[tauri::command]
+pub async fn loaded_models(
+    state: State<'_, AppState>,
+) -> Result<Vec<crate::loaded_models::Loaded>, String> {
+    let waiting = waiting_for_models(&state);
+    let limit = crate::model_idle::limit(
+        state
+            .settings
+            .snapshot()
+            .performance
+            .model_idle_unload_minutes,
+    );
+    Ok(crate::loaded_models::list(
+        &crate::loaded_models::holders(),
+        &waiting,
+        limit,
+    ))
+}
+
+/// Free the loaded models `ids`, or all of them without ids. Returns
+/// at once; a model running a job goes when the job ends.
+#[tauri::command]
+pub async fn release_models(ids: Option<Vec<u64>>) -> Result<(), String> {
+    crate::loaded_models::release(&crate::loaded_models::holders(), ids.as_deref());
+    Ok(())
+}
+
 /// Size of the translation cache on disk, in total and per app.
 #[tauri::command]
 pub async fn translation_cache_usage(
@@ -3043,9 +3081,9 @@ pub async fn change_models_dir(
         return Ok(0);
     }
     let zero = std::time::Duration::ZERO;
-    crate::providers::translate_llama::unload_idle(zero);
-    crate::providers::ocr_ppocr::unload_idle(zero);
-    ocr_ocrs::unload_idle(zero);
+    for holder in crate::loaded_models::holders() {
+        holder.unload_idle(zero);
+    }
     tokio::task::spawn_blocking(move || {
         let left = md::remove_originals(&from, &to, &moved);
         if left == 0 {

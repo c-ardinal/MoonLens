@@ -178,15 +178,15 @@ impl OcrsProvider {
 /// milliseconds, and providers are rebuilt on every settings change, so
 /// the cache lives outside the provider and is keyed by model directory.
 #[cfg(feature = "ocrs-engine")]
-/// The loaded engine, when it was last asked for, and the memory its
-/// load added (for the performance overlay).
+/// The loaded engine, when it was last asked for, and its entry in the
+/// list of loaded models.
 #[allow(clippy::type_complexity)]
 static ENGINE: Mutex<
     Option<(
         PathBuf,
         Arc<ocrs::OcrEngine>,
         std::time::Instant,
-        crate::perf::Footprint,
+        crate::loaded_models::Footprint,
     )>,
 > = Mutex::new(None);
 
@@ -205,7 +205,16 @@ fn engine_for(dir: &Path) -> anyhow::Result<Arc<ocrs::OcrEngine>> {
         dir.to_path_buf(),
         engine.clone(),
         std::time::Instant::now(),
-        crate::perf::Footprint::since(before),
+        crate::loaded_models::Footprint::since(
+            before,
+            crate::loaded_models::Model {
+                kind: crate::loaded_models::Kind::Ocrs,
+                key: dir.to_path_buf(),
+                name: "ocrs".into(),
+                device: crate::loaded_models::Device::cpu(Some("rten")),
+                vram: None,
+            },
+        ),
     ));
     Ok(engine)
 }
@@ -218,25 +227,50 @@ pub fn touch() {
     }
 }
 
-/// Free the engine when nobody asked for it for `limit` and no reading
-/// runs on it; the next reading loads it again. True when it was freed.
-pub fn unload_idle(limit: std::time::Duration) -> bool {
-    #[cfg(feature = "ocrs-engine")]
-    {
+/// The ocrs engine in the list of loaded models
+/// ([`crate::loaded_models`]).
+#[cfg(feature = "ocrs-engine")]
+pub static HOLDER: Holder = Holder;
+
+#[cfg(feature = "ocrs-engine")]
+pub struct Holder;
+
+#[cfg(feature = "ocrs-engine")]
+impl crate::loaded_models::Holder for Holder {
+    fn kind(&self) -> crate::loaded_models::Kind {
+        crate::loaded_models::Kind::Ocrs
+    }
+
+    /// Busy while a reading holds the engine.
+    fn usage(&self, key: &Path) -> Option<crate::loaded_models::Usage> {
+        let guard = ENGINE.lock();
+        let (_, e, used, _) = guard.as_ref().filter(|c| c.0 == key)?;
+        Some(crate::loaded_models::Usage {
+            busy: Arc::strong_count(e) > 1,
+            idle: used.elapsed(),
+        })
+    }
+
+    /// A running reading keeps its copy until it ends.
+    fn release(&self, key: &Path) {
+        let mut guard = ENGINE.lock();
+        if guard.as_ref().is_some_and(|c| c.0 == key) {
+            *guard = None;
+        }
+    }
+
+    /// Free the engine when nobody asked for it for `limit` and no
+    /// reading runs on it; the next reading loads it again.
+    fn unload_idle(&self, limit: std::time::Duration) -> Vec<PathBuf> {
         let mut guard = ENGINE.lock();
         let unused = matches!(
             guard.as_ref(),
             Some((_, e, used, _)) if Arc::strong_count(e) == 1 && used.elapsed() >= limit
         );
         if unused {
-            *guard = None;
+            return guard.take().map(|(dir, ..)| dir).into_iter().collect();
         }
-        unused
-    }
-    #[cfg(not(feature = "ocrs-engine"))]
-    {
-        let _ = limit;
-        false
+        Vec::new()
     }
 }
 

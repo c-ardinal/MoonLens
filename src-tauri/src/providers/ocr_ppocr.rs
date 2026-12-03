@@ -509,25 +509,35 @@ pub mod post {
     }
 }
 
-/// Count the loaded engine as used now (see [`unload_idle`]): for an
+/// The PP-OCR engine in the list of loaded models
+/// ([`crate::loaded_models`]).
+#[cfg(feature = "ocrs-engine")]
+pub static HOLDER: Holder = Holder;
+
+#[cfg(feature = "ocrs-engine")]
+pub struct Holder;
+
+#[cfg(feature = "ocrs-engine")]
+impl crate::loaded_models::Holder for Holder {
+    fn kind(&self) -> crate::loaded_models::Kind {
+        crate::loaded_models::Kind::PpOcr
+    }
+    fn usage(&self, key: &Path) -> Option<crate::loaded_models::Usage> {
+        engine::usage(key)
+    }
+    fn release(&self, key: &Path) {
+        engine::release(key);
+    }
+    fn unload_idle(&self, limit: std::time::Duration) -> Vec<PathBuf> {
+        engine::unload_idle(limit).into_iter().collect()
+    }
+}
+
+/// Count the loaded engine as used now (see [`Holder`]): for an
 /// engine that waits for the screen to change under an open window.
 pub fn touch() {
     #[cfg(feature = "ocrs-engine")]
     engine::touch();
-}
-
-/// Free the engine when nobody asked for it for `limit` and no reading
-/// runs on it; the next reading loads it again. True when it was freed.
-pub fn unload_idle(limit: std::time::Duration) -> bool {
-    #[cfg(feature = "ocrs-engine")]
-    {
-        engine::unload_idle(limit)
-    }
-    #[cfg(not(feature = "ocrs-engine"))]
-    {
-        let _ = limit;
-        false
-    }
 }
 
 #[cfg(feature = "ocrs-engine")]
@@ -1107,14 +1117,14 @@ pub mod engine {
     type Loaded = (PathBuf, Want, bool, Option<Generation>, Vec<&'static str>);
 
     /// The loaded engine and when it was last asked for.
-    /// Also the memory its load added (for the performance overlay).
+    /// Also its entry in the list of loaded models.
     #[allow(clippy::type_complexity)]
     static CACHE: Mutex<
         Option<(
             Loaded,
             Arc<PpOcr>,
             std::time::Instant,
-            crate::perf::Footprint,
+            crate::loaded_models::Footprint,
         )>,
     > = Mutex::new(None);
 
@@ -1146,14 +1156,62 @@ pub mod engine {
         // Free the old engine before loading its replacement.
         *guard = None;
         let before = crate::perf::process_bytes();
+        let vram_before = want.gpu.then(crate::perf::gpu_memory_bytes).flatten();
         let e = Arc::new(load_remembering(dir, want, &key)?);
+        let model = listed(dir, key.3, e.backend(), vram_before);
         *guard = Some((
             key,
             e.clone(),
             std::time::Instant::now(),
-            crate::perf::Footprint::since(before),
+            crate::loaded_models::Footprint::since(before, model),
         ));
         Ok(e)
+    }
+
+    /// The engine as the list of loaded models shows it.
+    fn listed(
+        dir: &Path,
+        generation: Option<Generation>,
+        backend: Backend,
+        vram_before: Option<u64>,
+    ) -> crate::loaded_models::Model {
+        use crate::loaded_models::{measured_vram, Device, Kind, Model};
+        let (device, vram) = match backend {
+            Backend::DirectMl => (Device::gpu("DirectML"), measured_vram(vram_before)),
+            Backend::Rten => (Device::cpu(Some("rten")), None),
+            Backend::OnnxCpu | Backend::Auto => (Device::cpu(Some("ONNX Runtime")), None),
+        };
+        let name = match generation {
+            Some(Generation::V6) => "PP-OCRv6",
+            Some(Generation::V5) => "PP-OCRv5",
+            None => "PP-OCR",
+        };
+        Model {
+            kind: Kind::PpOcr,
+            key: dir.to_path_buf(),
+            name: name.into(),
+            device,
+            vram,
+        }
+    }
+
+    /// The engine kept for `dir`; busy while a reading holds it.
+    pub fn usage(dir: &Path) -> Option<crate::loaded_models::Usage> {
+        let guard = CACHE.lock();
+        let (_, e, used, _) = guard.as_ref().filter(|c| c.0 .0 == dir)?;
+        Some(crate::loaded_models::Usage {
+            busy: Arc::strong_count(e) > 1,
+            idle: used.elapsed(),
+        })
+    }
+
+    /// Free the engine kept for `dir`; a running reading keeps its
+    /// copy until it ends.
+    pub fn release(dir: &Path) {
+        let mut guard = CACHE.lock();
+        if guard.as_ref().is_some_and(|c| c.0 .0 == dir) {
+            *guard = None;
+        }
     }
 
     fn load_remembering(dir: &Path, want: Want, key: &Loaded) -> Result<PpOcr> {
@@ -1183,16 +1241,16 @@ pub mod engine {
 
     /// Free the engine when nobody asked for it for `limit` and no
     /// reading runs on it. True when it was freed.
-    pub fn unload_idle(limit: std::time::Duration) -> bool {
+    pub fn unload_idle(limit: std::time::Duration) -> Option<PathBuf> {
         let mut guard = CACHE.lock();
         let unused = matches!(
             guard.as_ref(),
             Some((_, e, used, _)) if Arc::strong_count(e) == 1 && used.elapsed() >= limit
         );
         if unused {
-            *guard = None;
+            return guard.take().map(|(k, ..)| k.0);
         }
-        unused
+        None
     }
 
     /// Set once a reading on the GPU failed: for the rest of the run
