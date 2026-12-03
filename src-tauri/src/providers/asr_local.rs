@@ -288,6 +288,34 @@ pub fn unload(path: &Path) {
     let _ = path;
 }
 
+/// The speech model in the list of loaded models
+/// ([`crate::loaded_models`]). Not freed when unused: subtitles free
+/// it when they stop.
+#[cfg(feature = "local-asr")]
+pub static HOLDER: Holder = Holder;
+
+#[cfg(feature = "local-asr")]
+pub struct Holder;
+
+#[cfg(feature = "local-asr")]
+impl crate::loaded_models::Holder for Holder {
+    fn kind(&self) -> crate::loaded_models::Kind {
+        crate::loaded_models::Kind::Speech
+    }
+    fn usage(&self, key: &Path) -> Option<crate::loaded_models::Usage> {
+        engine::usage(key)
+    }
+    fn release(&self, key: &Path) {
+        engine::unload(Some(key));
+    }
+    fn unload_idle(&self, _limit: std::time::Duration) -> Vec<PathBuf> {
+        Vec::new()
+    }
+    fn frees_unused(&self) -> bool {
+        false
+    }
+}
+
 /// Free whatever model is loaded (subtitles stopped). The default model
 /// holds ~1 GB, which should not stay resident while unused.
 pub fn release() {
@@ -348,8 +376,10 @@ mod engine {
         /// GPU device whisper.cpp computes on the CPU anyway.
         on_gpu: bool,
         ctx: *mut WhisperContext,
-        /// Memory the load added, for the performance overlay.
-        _footprint: crate::perf::Footprint,
+        /// When a chunk last ran on it.
+        used: std::time::Instant,
+        /// This model in the list of loaded models.
+        _footprint: crate::loaded_models::Footprint,
     }
     // The context is only touched while holding `ENGINE`'s lock.
     unsafe impl Send for Loaded {}
@@ -375,6 +405,7 @@ mod engine {
         // whisper.cpp shares llama.cpp's ggml: same GPU check first.
         crate::gpu::prepare();
         let measure = crate::perf::Measure::start();
+        let vram_before = use_gpu.then(crate::perf::gpu_memory_bytes).flatten();
         let mut ctx = unsafe { mlw_init(c.as_ptr(), use_gpu, use_gpu) };
         let mut gpu = use_gpu;
         if ctx.is_null() && use_gpu {
@@ -389,12 +420,28 @@ mod engine {
             )));
         }
         tracing::info!("whisper: loaded {} (gpu: {gpu})", path.display());
+        let on_gpu = gpu && !crate::gpu::offload_devices().is_empty();
+        let model = if on_gpu {
+            crate::loaded_models::Model::file(
+                crate::loaded_models::Kind::Speech,
+                path,
+                crate::loaded_models::Device::ggml_gpu(),
+            )
+            .with_vram(crate::loaded_models::measured_vram(vram_before))
+        } else {
+            crate::loaded_models::Model::file(
+                crate::loaded_models::Kind::Speech,
+                path,
+                crate::loaded_models::Device::cpu(None),
+            )
+        };
         Ok(Loaded {
             path: path.to_path_buf(),
             use_gpu,
-            on_gpu: gpu && !crate::gpu::offload_devices().is_empty(),
+            on_gpu,
             ctx,
-            _footprint: measure.finish(),
+            used: std::time::Instant::now(),
+            _footprint: crate::loaded_models::Footprint::since(measure, model),
         })
     }
 
@@ -415,6 +462,22 @@ mod engine {
     pub fn load(path: &Path, use_gpu: bool) -> Result<(), ProviderError> {
         let mut slot = engine().lock();
         ensure(&mut slot, path, use_gpu).map(|_| ())
+    }
+
+    /// The lock is held while a chunk runs (or the model loads).
+    pub fn usage(path: &Path) -> Option<crate::loaded_models::Usage> {
+        let Some(slot) = engine().try_lock() else {
+            return Some(crate::loaded_models::Usage {
+                busy: true,
+                idle: std::time::Duration::ZERO,
+            });
+        };
+        slot.as_ref()
+            .filter(|l| l.path == path)
+            .map(|l| crate::loaded_models::Usage {
+                busy: false,
+                idle: l.used.elapsed(),
+            })
     }
 
     pub fn unload(path: Option<&Path>) {
@@ -450,6 +513,7 @@ mod engine {
         }
         let mut slot = engine().lock();
         let loaded = ensure(&mut slot, path, params.use_gpu)?;
+        loaded.used = std::time::Instant::now();
 
         // Without a language, whisper.cpp detects it from this chunk.
         // Each chunk is detected on its own: speech that switches

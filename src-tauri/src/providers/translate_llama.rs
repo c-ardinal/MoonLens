@@ -581,7 +581,7 @@ pub fn preload(
     }
 }
 
-/// Count `path` as used now, so [`unload_idle`] keeps it: for a model
+/// Count `path` as used now, so freeing unused models keeps it: for a model
 /// that is waiting for work (an open translation window) rather than
 /// running.
 pub fn touch(path: &Path) {
@@ -591,26 +591,36 @@ pub fn touch(path: &Path) {
     let _ = path;
 }
 
-/// Free every loaded model not used for `limit` and not running now.
-/// Returns the files freed; the next request loads them again.
-pub fn unload_idle(limit: std::time::Duration) -> Vec<PathBuf> {
-    #[cfg(feature = "local-llm")]
-    {
-        engine::unload_idle(limit)
-    }
-    #[cfg(not(feature = "local-llm"))]
-    {
-        let _ = limit;
-        Vec::new()
-    }
-}
-
 /// Drop the cached model if it is `path` (before deleting the file).
 pub fn unload(path: &Path) {
     #[cfg(feature = "local-llm")]
     engine::unload(path);
     #[cfg(not(feature = "local-llm"))]
     let _ = path;
+}
+
+/// The llama.cpp models in the list of loaded models
+/// ([`crate::loaded_models`]).
+#[cfg(feature = "local-llm")]
+pub static HOLDER: Holder = Holder;
+
+#[cfg(feature = "local-llm")]
+pub struct Holder;
+
+#[cfg(feature = "local-llm")]
+impl crate::loaded_models::Holder for Holder {
+    fn kind(&self) -> crate::loaded_models::Kind {
+        crate::loaded_models::Kind::Llm
+    }
+    fn usage(&self, key: &Path) -> Option<crate::loaded_models::Usage> {
+        engine::usage(key)
+    }
+    fn release(&self, key: &Path) {
+        engine::release(key);
+    }
+    fn unload_idle(&self, limit: std::time::Duration) -> Vec<PathBuf> {
+        engine::unload_idle(limit)
+    }
 }
 
 /// GPU memory kept free next to the weights: the context (KV cache and
@@ -688,8 +698,8 @@ mod engine {
         /// [`warm_up`] ran on this load: the GPU's pipelines are built,
         /// and a second run would only drop the prompt cache.
         warmed: bool,
-        /// Memory the load added, for the performance overlay.
-        _footprint: crate::perf::Footprint,
+        /// This model in the list of loaded models.
+        _footprint: crate::loaded_models::Footprint,
         /// Boxed so its address is stable for the session's borrow.
         model: Box<LlamaModel>,
     }
@@ -861,7 +871,27 @@ mod engine {
             if on_gpu { "GPU" } else { "CPU" }
         );
         // All layers plus the output layer, as llama.cpp counts them.
-        let cpu_bound = !on_gpu || layers < model.n_layer() + 1;
+        let total = model.n_layer() + 1;
+        let cpu_bound = !on_gpu || layers < total;
+        let device = if on_gpu {
+            let on = layers.min(total);
+            crate::loaded_models::Device {
+                layers: Some((on, total)),
+                ..crate::loaded_models::Device::ggml_gpu()
+            }
+        } else {
+            crate::loaded_models::Device::cpu(None)
+        };
+        // The weights of the layers on the GPU; the context comes on top.
+        let vram = on_gpu.then(|| crate::loaded_models::Vram {
+            bytes: model.size() / u64::from(total) * u64::from(layers.min(total)),
+            estimated: true,
+        });
+        let footprint = crate::loaded_models::Footprint::since(
+            measure,
+            crate::loaded_models::Model::file(crate::loaded_models::Kind::Llm, path, device)
+                .with_vram(vram),
+        );
         *slot = Some(Loaded {
             session: None,
             path: path.to_path_buf(),
@@ -870,7 +900,7 @@ mod engine {
             cpu_bound,
             template,
             warmed: false,
-            _footprint: measure.finish(),
+            _footprint: footprint,
             model: Box::new(model),
         });
         Ok(())
@@ -919,6 +949,35 @@ mod engine {
             .filter(|(_, cell, _)| cell.lock().is_some())
             .map(|(path, _, _)| path)
             .collect()
+    }
+
+    /// Free `path` once nobody holds its cell. It stays cached until
+    /// then: requests made meanwhile use it rather than loading a
+    /// second copy.
+    pub fn release(path: &Path) {
+        crate::loaded_models::when_unused(|| {
+            let cell = {
+                let mut c = cache().lock();
+                match c.iter().position(|e| e.0 == path) {
+                    Some(i) if Arc::strong_count(&c[i].1) > 1 => return false,
+                    Some(i) => c.remove(i).1,
+                    None => return true,
+                }
+            };
+            // The weights go outside the cache lock.
+            drop(cell);
+            true
+        });
+    }
+
+    /// A model somebody holds the cell of is loading or generating.
+    pub fn usage(path: &Path) -> Option<crate::loaded_models::Usage> {
+        let c = cache().lock();
+        let e = c.iter().find(|e| e.0 == path)?;
+        Some(crate::loaded_models::Usage {
+            busy: Arc::strong_count(&e.1) > 1,
+            idle: e.2.elapsed(),
+        })
     }
 
     fn thread_count(requested: u32) -> i32 {
@@ -1369,17 +1428,26 @@ mod engine {
         use super::*;
         use std::time::Duration;
 
+        /// The cache is process-wide and keeps two models: tests on it
+        /// take turns.
+        static CACHE_TESTS: Mutex<()> = Mutex::new(());
+
         fn is_cached(path: &Path) -> bool {
             cache().lock().iter().any(|e| e.0 == path)
         }
 
         #[test]
         fn only_models_unused_for_the_limit_and_not_running_are_freed() {
+            let _turn = CACHE_TESTS.lock();
             let running = PathBuf::from("idle-test-running.gguf");
             let unused = PathBuf::from("idle-test-unused.gguf");
             let held = cell_for(&running);
             drop(cell_for(&unused));
             std::thread::sleep(Duration::from_millis(30));
+
+            // The list of loaded models sees who runs.
+            assert!(usage(&running).is_some_and(|u| u.busy));
+            assert!(usage(&unused).is_some_and(|u| !u.busy));
 
             // Recently used: both stay.
             unload_idle(Duration::from_secs(60));
@@ -1400,6 +1468,23 @@ mod engine {
             std::thread::sleep(Duration::from_millis(30));
             unload_idle(Duration::from_millis(20));
             assert!(!is_cached(&running));
+            assert_eq!(usage(&running), None, "freed: no longer kept");
+        }
+
+        #[test]
+        fn release_by_hand_waits_for_the_running_request() {
+            let _turn = CACHE_TESTS.lock();
+            let path = PathBuf::from("release-test-running.gguf");
+            let held = cell_for(&path);
+            let release = std::thread::spawn({
+                let path = path.clone();
+                move || release(&path)
+            });
+            std::thread::sleep(Duration::from_millis(120));
+            assert!(is_cached(&path), "dropped from the cache while running");
+            drop(held);
+            release.join().unwrap();
+            assert!(!is_cached(&path));
         }
     }
 }

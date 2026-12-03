@@ -41,6 +41,7 @@
   import AlignModel from '$lib/components/AlignModel.svelte';
   import DataLocations from '$lib/components/DataLocations.svelte';
   import Plugins from '$lib/components/Plugins.svelte';
+  import LoadedModels from '$lib/components/LoadedModels.svelte';
   import LayoutSets from '$lib/components/LayoutSets.svelte';
   import AppGlossaries from '$lib/components/AppGlossaries.svelte';
   import GlossaryEditor from '$lib/components/GlossaryEditor.svelte';
@@ -449,6 +450,8 @@
             <Plugins />
           {:else if component === 'layout-sets'}
             <LayoutSets />
+          {:else if component === 'loaded-models'}
+            <LoadedModels />
           {:else if !component}
             {#each shown.fields as field (field.path)}
               <SettingRow id={field.path} help={field.help ? t(field.help) : null}>
