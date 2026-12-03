@@ -1,17 +1,18 @@
 <script lang="ts">
   // 性能表示（設定 › 開発者 › developer.perf_overlay）。メインウィンドウ左下、最前面へ常時表示。
-  // 行＝消費元（本体・モデル・WebView・GPU）、列＝負荷・容量。数値と図標のみ（文言なし）。
+  // 行＝消費元（本体・モデル・WebView・GPU）、列＝負荷・メモリ。
+  // 開発者向けの特殊な文脈：図標でなく文言で明示（通常画面の非言語方針の対象外）。
   // マウス操作は透過：下層の画面操作を阻害しない。非表示中は計測自体を停止。
   import { onDestroy, onMount } from 'svelte';
-  import { AppWindow, Brain, Globe, Microchip } from 'lucide-svelte';
+  import { t } from '$lib/i18n';
   import { getSettings, onSettingsChanged, perfSample, type PerfSample, type Settings } from '$lib/ipc';
   import { PERF_INTERVAL_MS, perfBytes, perfPercent, perfRows, type PerfRowKind } from '$lib/perf-overlay';
 
-  const ICONS: Record<PerfRowKind, typeof AppWindow> = {
-    app: AppWindow,
-    model: Brain,
-    webview: Globe,
-    gpu: Microchip
+  const LABELS: Record<PerfRowKind, string> = {
+    app: 'perf:app',
+    model: 'perf:model',
+    webview: 'perf:webview',
+    gpu: 'perf:gpu'
   };
 
   let enabled = $state(false);
@@ -75,9 +76,11 @@
 
 {#if enabled && sample}
   <div class="perf" aria-hidden="true" bind:this={box} bind:clientHeight={height}>
+    <span></span>
+    <span class="head">{t('perf:load')}</span>
+    <span class="head">{t('perf:memory')}</span>
     {#each rows as row (row.kind)}
-      {@const Icon = ICONS[row.kind]}
-      <Icon class="icon" />
+      <span class="label">{t(LABELS[row.kind])}</span>
       <span class="load">
         {#if row.load != null}
           <i class="meter" style:--v="{Math.min(100, Math.max(0, row.load))}%"></i>
@@ -111,10 +114,14 @@
     line-height: 1;
     font-variant-numeric: tabular-nums;
   }
-  .perf :global(.icon) {
-    width: 14px;
-    height: 14px;
+  .label {
     color: var(--ml-px-amber, #ffb547);
+    white-space: nowrap;
+  }
+  .head {
+    text-align: right;
+    color: var(--ml-px-dim, #aaa);
+    white-space: nowrap;
   }
   .num {
     text-align: right;
