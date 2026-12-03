@@ -150,8 +150,8 @@ launch_at_login = false
 
 # 開発者設定（設定画面の検索語の完全一致時のみ表示）。
 [developer]
-# メインウィンドウ左下へ使用率（CPU・メモリ・GPU）を常時表示。
-perf_overlay = false
+# 開発者機能の一括 ON/OFF（メインウィンドウ左下の使用率表示等）。
+enabled = false
 
 # Read-aloud of translations with the voices installed in the OS (no
 # model, nothing sent anywhere). Each window has its own on/off switch.

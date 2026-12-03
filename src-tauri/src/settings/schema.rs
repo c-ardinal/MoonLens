@@ -634,9 +634,11 @@ impl Default for PerformanceSettings {
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct DeveloperSettings {
-    /// CPU / memory / GPU usage of the app, always on top at the
-    /// bottom-left of the main window (`perf.rs`).
-    pub perf_overlay: bool,
+    /// Developer features at once, such as the usage overlay at the
+    /// bottom-left of the main window (`perf.rs`). Was `perf_overlay`
+    /// while the overlay was the only one.
+    #[serde(alias = "perf_overlay")]
+    pub enabled: bool,
 }
 
 /* --------------------------------- startup ------------------------------- */
