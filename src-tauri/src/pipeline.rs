@@ -956,7 +956,8 @@ impl Pipeline {
                     true => b.bbox,
                     false => layout::sample_row(&in_picture),
                 };
-                let colors = (b.bbox[2] > 0.0).then(|| layout::estimate_colors(&rgba, sample));
+                let colors = (b.bbox[2] > 0.0)
+                    .then(|| layout::estimate_colors_in(&rgba, sample, cell.map(|(c, _)| c)));
                 // Against the sampled row's own height: the font-size hint
                 // of a block may come from its neighbours (see
                 // `layout::group_lines`).
@@ -978,6 +979,8 @@ impl Pipeline {
                 } else {
                     &b.lines
                 };
+                // セルを満たす段落：罫線・透かしを残し、原文の文字の画素のみ消去。
+                let plain_cell = cell.is_some_and(|(_, alone)| alone);
                 let started = Instant::now();
                 let erase = colors.and_then(|c| {
                     erase::patch(
@@ -987,19 +990,29 @@ impl Pipeline {
                             limits: &row_limits,
                             line_height: b.line_height,
                             foreground: c.foreground,
+                            bounds: cell.filter(|(_, alone)| *alone).map(|(c, _)| c),
+                            plain_too: plain_cell,
                         },
                     )
                 });
                 erase_time.set(erase_time.get() + started.elapsed());
                 // On a picture the erase reads the text colour better.
+                // 無地のセル：コントラスト基準の色（消去の色は透かし等の淡色を誤検出）。
                 let colors = colors.map(|c| layout::BlockColors {
-                    foreground: erase.as_ref().map_or(c.foreground, |e| e.foreground),
+                    foreground: erase
+                        .as_ref()
+                        .filter(|_| !plain_cell)
+                        .map_or(c.foreground, |e| e.foreground),
                     ..c
                 });
                 LensBlock {
                     // セル内の唯一の段落：セルの全体を訳文の範囲へ（罫線の内側で改行・縮小）。
-                    bbox: cell.unwrap_or(b.bbox),
-                    in_cell: cell.is_some(),
+                    bbox: match cell {
+                        Some((c, true)) => c,
+                        _ => b.bbox,
+                    },
+                    cell: cell.map(|(c, _)| c),
+                    fills_cell: cell.is_some_and(|(_, alone)| alone),
                     line_height: b.line_height,
                     source: b.text.clone(),
                     translation: None,
@@ -1064,7 +1077,7 @@ impl Pipeline {
         for b in &mut bundle.blocks {
             // 表のセルの型番・記号・数値（`CAL2_L`・`rw`・`0D`）は原文のまま。
             b.same_language = lang::already_in(&b.source, target)
-                || (b.in_cell && lang::looks_like_code(&b.source));
+                || (b.cell.is_some() && lang::looks_like_code(&b.source));
             b.translation = b.same_language.then(|| b.source.clone());
             b.from_cache = false;
         }
@@ -1711,9 +1724,12 @@ pub struct LensBlock {
     /// to left, and `line_height` is the column width.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub vertical: bool,
-    /// 表のセル内の段落：`bbox` はセルの罫線の内側。訳文はセル外へ不伸長。
+    /// 段落を囲む表のセル（罫線の内側、`[x, y, w, h]`）。訳文・塗りつぶしはセル外へ不伸長。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cell: Option<[f32; 4]>,
+    /// セル内の唯一の段落：`bbox` はセル（[`Self::cell`]）と同一。塗りつぶしは罫線の手前まで。
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub in_cell: bool,
+    pub fills_cell: bool,
     /// The OCR readings the block was made of, before rows were merged.
     /// Filled only while `developer.enabled` and `developer.ocr_boxes`, which
     /// draws them over the window.
@@ -1721,11 +1737,11 @@ pub struct LensBlock {
     pub ocr: Vec<OcrBox>,
 }
 
-/// 各ブロックを収容するセル（罫線の内側）。横書きでセル内の唯一のブロックのみ対象。
+/// 各ブロックを囲むセル（罫線の内側、横書きのみ）と、セル内の唯一のブロックか否か。
 fn table_cells(
     rules: &crate::table_rules::Rules,
     blocks: &[layout::TextBlock],
-) -> Vec<Option<layout::BBox>> {
+) -> Vec<Option<(layout::BBox, bool)>> {
     if rules.vertical.is_empty() || rules.horizontal.is_empty() {
         return vec![None; blocks.len()];
     }
@@ -1745,11 +1761,12 @@ fn table_cells(
         .iter()
         .enumerate()
         .map(|(i, c)| {
-            c.filter(|c| {
-                blocks
+            c.map(|c| {
+                let alone = blocks
                     .iter()
                     .enumerate()
-                    .all(|(j, o)| j == i || !inside(c, &o.bbox))
+                    .all(|(j, o)| j == i || !inside(&c, &o.bbox));
+                (c, alone)
             })
         })
         .collect()
@@ -1760,7 +1777,9 @@ fn table_cells(
 fn table_size_groups(blocks: &mut [LensBlock]) {
     /// 他の組（[`layout::TextBlock::size_group`]）と重複しない組番号の起点。
     const FIRST_ID: u32 = 1 << 24;
-    let cells: Vec<usize> = (0..blocks.len()).filter(|&i| blocks[i].in_cell).collect();
+    let cells: Vec<usize> = (0..blocks.len())
+        .filter(|&i| blocks[i].fills_cell)
+        .collect();
     if cells.len() < 2 {
         return;
     }
@@ -1789,9 +1808,9 @@ fn table_size_groups(blocks: &mut [LensBlock]) {
         }
     }
     let mut groups: std::collections::HashMap<usize, Vec<usize>> = Default::default();
-    for k in 0..cells.len() {
+    for (k, &block) in cells.iter().enumerate() {
         let r = root(&mut parent, k);
-        groups.entry(r).or_default().push(cells[k]);
+        groups.entry(r).or_default().push(block);
     }
     for (r, members) in groups {
         if members.len() < 2 {
@@ -2259,7 +2278,8 @@ mod table_tests {
             erase: None,
             size_group: None,
             vertical: false,
-            in_cell: true,
+            cell: Some(bbox),
+            fills_cell: true,
         }
     }
 
@@ -2272,7 +2292,7 @@ mod table_tests {
             // 見出しの大きな文字：別の組。
             cell_block([0.0, 44.0, 100.0, 40.0], 30.0),
             LensBlock {
-                in_cell: false,
+                fills_cell: false,
                 ..cell_block([300.0, 0.0, 100.0, 20.0], 14.0)
             },
         ];
@@ -2322,8 +2342,9 @@ mod table_tests {
                 tb([10.0, 80.0, 50.0, 14.0]),
             ],
         );
-        assert_eq!(cells[0], Some([1.5, 1.5, 197.0, 47.0]));
-        assert_eq!(cells[1], None);
-        assert_eq!(cells[2], None);
+        assert_eq!(cells[0], Some(([1.5, 1.5, 197.0, 47.0], true)));
+        // 2 段落のセル：セルは保持、セルの全体への拡張は対象外。
+        assert_eq!(cells[1], Some(([1.5, 51.5, 197.0, 47.0], false)));
+        assert_eq!(cells[2], Some(([1.5, 51.5, 197.0, 47.0], false)));
     }
 }

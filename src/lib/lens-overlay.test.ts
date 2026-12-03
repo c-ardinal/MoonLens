@@ -207,7 +207,9 @@ describe('growRoom', () => {
     expect(growRoom([b([10, 10, 300, 60], 3)], 0, 1000)).toBe(0);
   });
   it('keeps a label in a table cell inside the cell', () => {
-    expect(growRoom([{ ...b([10, 10, 60, 20]), in_cell: true }], 0, 1000)).toBe(0);
+    expect(growRoom([{ ...b([10, 10, 60, 20]), fills_cell: true }], 0, 1000)).toBe(0);
+    // セル内の他の段落：セルの右端の手前まで。
+    expect(growRoom([{ ...b([10, 10, 60, 20]), cell: [5, 5, 100, 40] }], 0, 1000)).toBe(105 - 4 - 70);
   });
 });
 

@@ -61,7 +61,15 @@ export function toCssRect(r: FrameRect, scale: number): CssRect {
  * in CSS px. The box is padded slightly so the mask fully covers
  * anti-aliased glyph edges of the original text.
  */
-export function blockCssRect(block: LensBlock, crop: FrameRect, scale: number, pad = 2): CssRect {
+/**
+ * Padding (CSS px) the masking box adds around a block. A block filling a
+ * table cell has none: its box already reaches the cell's ruled borders.
+ */
+export function padOf(block: LensBlock): number {
+  return block.fills_cell ? 0 : 2;
+}
+
+export function blockCssRect(block: LensBlock, crop: FrameRect, scale: number, pad = padOf(block)): CssRect {
   const [bx, by, bw, bh] = block.bbox;
   return {
     left: (crop.x + bx) / scale - pad,
@@ -76,7 +84,7 @@ export function blockCssRect(block: LensBlock, crop: FrameRect, scale: number, p
  * its rows (see `row_limits`): each row's band ends at the row's limit.
  * Empty when no row is limited.
  */
-export function maskClip(block: LensBlock, scale: number, pad = 2): string {
+export function maskClip(block: LensBlock, scale: number, pad = padOf(block)): string {
   const bands = maskBands(block, scale, pad);
   if (!bands.length) return '';
   const px = (n: number) => `${Math.round(n * 100) / 100}px`;
@@ -98,7 +106,7 @@ export interface MaskBand {
  * the row's limit. Empty when no row is limited (the mask is the whole
  * rectangle).
  */
-export function maskBands(block: LensBlock, scale: number, pad = 2): MaskBand[] {
+export function maskBands(block: LensBlock, scale: number, pad = padOf(block)): MaskBand[] {
   const rows = block.lines ?? [];
   const limits = block.row_limits ?? [];
   if (rows.length < 2 || limits.length !== rows.length) return [];
@@ -135,7 +143,7 @@ export interface BlockPaint {
  * transparent, the erase picture repaints only the text pixels and the
  * translation gets an outline where the background varies.
  */
-export function blockPaint(block: LensBlock, scale: number, pad = 2): BlockPaint {
+export function blockPaint(block: LensBlock, scale: number, pad = padOf(block)): BlockPaint {
   const color = rgb(block.colors?.foreground, '#111');
   const e = block.erase;
   if (!e) {
@@ -211,9 +219,11 @@ export function splitStreaming(text: string, n: number): (string | null)[] {
 export function growRoom(blocks: LensBlock[], i: number, limitRight: number): number {
   const b = blocks[i];
   const [x, y, w, h] = b.bbox;
-  // セル内の段落はセルの罫線の内側（bbox）まで。
-  if ((b.lines?.length ?? 1) > 1 || b.vertical || b.in_cell || w <= 0) return 0;
+  // セルを満たす段落は伸長なし（bbox = セル）。
+  if ((b.lines?.length ?? 1) > 1 || b.vertical || b.fills_cell || w <= 0) return 0;
   let right = Math.min(limitRight, x + w + Math.max(w, h * 8));
+  // セル内の段落はセルの右端（罫線）の手前まで。
+  if (b.cell) right = Math.min(right, b.cell[0] + b.cell[2] - h * 0.2);
   blocks.forEach((o, j) => {
     const [ox, oy, ow, oh] = o.bbox;
     if (j === i || ow <= 0) return;

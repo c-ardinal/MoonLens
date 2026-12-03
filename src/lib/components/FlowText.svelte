@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { LensBlock } from '$lib/ipc';
   import { flowColumns, flowLayout, wordCap, writesVertically, type FlowResult, type Row } from '$lib/flow-layout';
+  import { padOf } from '$lib/lens-overlay';
 
   // Translation laid over the source rows of one block (Lens style). The
   // parent positions the masking box; this fills it.
@@ -8,7 +9,7 @@
     block,
     text,
     scale,
-    pad = 2,
+    pad = padOf(block),
     grow = 0,
     background = 'transparent',
     outline = null,

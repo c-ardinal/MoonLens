@@ -64,7 +64,7 @@ fn split_by_rules(line: &PageLine, rules: &Rules) -> Vec<(String, [f32; 4])> {
                 .iter()
                 .map(|p| p.x + p.w)
                 .fold(f32::NEG_INFINITY, f32::max);
-            (!text.is_empty() && x1 > x0).then(|| (text, [x0, y, x1 - x0, h]))
+            (!text.is_empty() && x1 > x0).then_some((text, [x0, y, x1 - x0, h]))
         })
         .collect()
 }

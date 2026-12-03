@@ -249,7 +249,7 @@ fn columns(w: usize, h: usize, min_len: usize, mask: &[bool]) -> Vec<(usize, usi
     let mut start: Vec<Option<usize>> = vec![None; w];
     let mut last = vec![0usize; w];
     let mut out = Vec::new();
-    let mut close = |x: usize, s: usize, l: usize, out: &mut Vec<(usize, usize, usize)>| {
+    let close = |x: usize, s: usize, l: usize, out: &mut Vec<(usize, usize, usize)>| {
         if l + 1 - s >= min_len {
             out.push((x, s, l + 1));
         }

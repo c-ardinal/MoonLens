@@ -1116,7 +1116,8 @@ mod tests {
             erase: None,
             size_group: None,
             vertical: false,
-            in_cell: false,
+            cell: None,
+            fills_cell: false,
         }
     }
 

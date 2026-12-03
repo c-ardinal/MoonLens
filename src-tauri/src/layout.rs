@@ -863,6 +863,12 @@ fn luma(p: [u8; 3]) -> f32 {
 /// Falls back to white-on-black / black-on-white based on background
 /// luminance when the box has no contrasting pixels.
 pub fn estimate_colors(img: &RgbaImage, bbox: BBox) -> BlockColors {
+    estimate_colors_in(img, bbox, None)
+}
+
+/// [`estimate_colors`] inside `limit` (a table cell): the ring around the
+/// text stays off the cell's rules.
+pub fn estimate_colors_in(img: &RgbaImage, bbox: BBox, limit: Option<BBox>) -> BlockColors {
     let (iw, ih) = (img.width() as i64, img.height() as i64);
     if iw == 0 || ih == 0 {
         return BlockColors {
@@ -875,6 +881,17 @@ pub fn estimate_colors(img: &RgbaImage, bbox: BBox) -> BlockColors {
     let y0 = (bbox[1].floor() as i64 - pad).clamp(0, ih - 1);
     let x1 = ((bbox[0] + bbox[2]).ceil() as i64 + pad).clamp(0, iw - 1);
     let y1 = ((bbox[1] + bbox[3]).ceil() as i64 + pad).clamp(0, ih - 1);
+    let (x0, y0, x1, y1) = match limit {
+        Some([lx, ly, lw, lh]) if lw >= 1.0 && lh >= 1.0 => (
+            x0.max(lx.ceil() as i64),
+            y0.max(ly.ceil() as i64),
+            x1.min((lx + lw).floor() as i64 - 1)
+                .max(x0.max(lx.ceil() as i64)),
+            y1.min((ly + lh).floor() as i64 - 1)
+                .max(y0.max(ly.ceil() as i64)),
+        ),
+        _ => (x0, y0, x1, y1),
+    };
 
     let px = |x: i64, y: i64| {
         let p = img.get_pixel(x as u32, y as u32).0;
@@ -1068,6 +1085,24 @@ mod tests {
             horizontal: vec![h(0.0), h(60.0), h(100.0)],
             vertical: vec![v(0.0), v(200.0)],
         }
+    }
+
+    #[test]
+    fn colours_in_a_cell_ignore_its_rules() {
+        // 白地のセル（罫線 y = 8・29、x = 8・91）に黒い文字。
+        let img = RgbaImage::from_fn(100, 40, |x, y| {
+            let rule = x == 8 || x == 91 || y == 8 || y == 29;
+            let text = (12..80).contains(&x) && (12..26).contains(&y) && x % 4 == 0;
+            Rgba(if rule || text {
+                [0, 0, 0, 255]
+            } else {
+                [255, 255, 255, 255]
+            })
+        });
+        let text = [11.0, 10.0, 70.0, 18.0];
+        let c = estimate_colors_in(&img, text, Some([9.5, 9.5, 81.0, 19.0]));
+        assert_eq!(c.background, [255, 255, 255]);
+        assert_eq!(c.foreground, [0, 0, 0]);
     }
 
     #[test]
