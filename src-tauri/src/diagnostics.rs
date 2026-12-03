@@ -72,8 +72,9 @@ fn replace_ignore_ascii_case(text: &str, from: &str, to: &str) -> String {
     out
 }
 
-/// Write `entries` as a zip to `out`, masking `home` in every file that
-/// is text.
+/// Write `entries` as a zip to `out`, masking `home` in every file. All
+/// entries are text; a log cut off mid-character by a crash is read
+/// with the broken bytes replaced, so its paths are masked too.
 pub fn write_zip<W: Write + Seek>(
     out: W,
     entries: &[Entry],
@@ -84,9 +85,11 @@ pub fn write_zip<W: Write + Seek>(
         .compression_method(zip::CompressionMethod::Deflated);
     for (name, bytes) in entries {
         zip.start_file(name.as_str(), options)?;
-        match (std::str::from_utf8(bytes), home) {
-            (Ok(text), Some(home)) => zip.write_all(mask_home(text, home).as_bytes())?,
-            _ => zip.write_all(bytes)?,
+        match home {
+            Some(home) => {
+                zip.write_all(mask_home(&String::from_utf8_lossy(bytes), home).as_bytes())?
+            }
+            None => zip.write_all(bytes)?,
         }
     }
     zip.finish()?;
@@ -442,7 +445,11 @@ mod tests {
                 "logs/moonlens.log".to_string(),
                 b"open /home/dana/y".to_vec(),
             ),
-            ("bin".to_string(), vec![0xff, 0xfe, b'/']),
+            // Cut off mid-character (a crash): still masked.
+            (
+                "logs/moonlens.log.1".to_string(),
+                b"at /home/dana/z \xe7\xbf".to_vec(),
+            ),
         ];
         let mut buf = std::io::Cursor::new(Vec::new());
         write_zip(&mut buf, &entries, Some("/home/dana")).unwrap();
@@ -454,7 +461,10 @@ mod tests {
         };
         assert_eq!(read("summary.txt"), b"cfg ~/x");
         assert_eq!(read("logs/moonlens.log"), b"open ~/y");
-        assert_eq!(read("bin"), vec![0xff, 0xfe, b'/']);
+        assert_eq!(
+            String::from_utf8(read("logs/moonlens.log.1")).unwrap(),
+            "at ~/z \u{fffd}"
+        );
     }
 
     #[test]
