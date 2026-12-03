@@ -1678,6 +1678,11 @@ fn known_text(
     let started = std::time::Instant::now();
     let lines = source.0.read(covered, left_out);
     if lines.is_empty() {
+        let took = started.elapsed().as_millis();
+        // A read that found nothing still holds up the capture.
+        if took >= 100 {
+            tracing::info!("window translation: no reported lines, {took} ms");
+        }
         return Vec::new();
     }
     let known = crate::screen_text::known_lines(&image.to_rgba8(), (covered.x, covered.y), &lines);

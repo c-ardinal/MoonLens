@@ -417,6 +417,7 @@ pub mod runtime {
         ) -> Result<(Vec<f32>, Vec<usize>)> {
             if let Some(fixed) = &self.fixed {
                 if let Some(session) = fixed.session(w) {
+                    FIXED_CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                     return run_fixed(&session, input, n, h, w);
                 }
                 fixed.note(h, w);
@@ -600,6 +601,14 @@ pub mod runtime {
                 .commit_from_file(self.models_dir.join(&self.file))
                 .map_err(|e| anyhow!("load {}: {e}", self.file))
         }
+    }
+
+    static FIXED_CALLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+    /// Recognition calls served by fixed-shape sessions so far (for the
+    /// log).
+    pub fn fixed_shape_calls() -> u64 {
+        FIXED_CALLS.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// `n` lines through a session of [`FixedShapes::LINES`] lines.

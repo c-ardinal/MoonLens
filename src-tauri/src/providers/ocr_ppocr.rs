@@ -589,6 +589,31 @@ pub mod engine {
         }
     }
 
+    /// Recognition work of one shared reading (see
+    /// `PpOcr::read_lines_shared`): lines and time per side. CPU time is
+    /// summed over its threads.
+    #[derive(Debug, Default)]
+    struct Split {
+        gpu_lines: usize,
+        gpu_calls: usize,
+        gpu_time: std::time::Duration,
+        cpu_lines: usize,
+        cpu_time: std::time::Duration,
+    }
+
+    impl Split {
+        fn gpu(&mut self, lines: usize, took: std::time::Duration) {
+            self.gpu_lines += lines;
+            self.gpu_calls += 1;
+            self.gpu_time += took;
+        }
+
+        fn cpu(&mut self, took: std::time::Duration) {
+            self.cpu_lines += 1;
+            self.cpu_time += took;
+        }
+    }
+
     /// How a backend wants its recognition work cut up.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub(super) struct RecPlan {
@@ -1822,6 +1847,10 @@ pub mod engine {
             // Not yet taken: order[lo..hi].
             let left = Mutex::new((0usize, order.len()));
             let results: Mutex<Vec<(Vec<usize>, BatchResult)>> = Mutex::new(Vec::new());
+            // Where the recognition time went, for the log.
+            let split = Mutex::new(Split::default());
+            #[cfg(feature = "ocr-onnx")]
+            let fixed_before = crate::providers::ocr_onnx::runtime::fixed_shape_calls();
             let gpu_work = || loop {
                 let taken: Vec<usize> = {
                     let mut g = left.lock();
@@ -1838,7 +1867,9 @@ pub mod engine {
                     order[start..hi].to_vec()
                 };
                 let lines: Vec<&RgbImage> = taken.iter().map(|&c| images[c]).collect();
+                let started = std::time::Instant::now();
                 let r = self.recognize_batch(gpu, &self.dict, &lines, width(taken[0]));
+                split.lock().gpu(taken.len(), started.elapsed());
                 results.lock().push((taken, r));
             };
             let cpu_work = || loop {
@@ -1850,7 +1881,9 @@ pub mod engine {
                     g.0 += 1;
                     order[g.0 - 1]
                 };
+                let started = std::time::Instant::now();
                 let r = self.recognize_batch(cpu, &self.dict, &[images[i]], width(i));
+                split.lock().cpu(started.elapsed());
                 results.lock().push((vec![i], r));
             };
             std::thread::scope(|scope| {
@@ -1859,6 +1892,21 @@ pub mod engine {
                     scope.spawn(cpu_work);
                 }
             });
+            let split = split.into_inner();
+            #[cfg(feature = "ocr-onnx")]
+            let fixed = crate::providers::ocr_onnx::runtime::fixed_shape_calls() - fixed_before;
+            #[cfg(not(feature = "ocr-onnx"))]
+            let fixed = 0;
+            tracing::info!(
+                "ppocr recognition: gpu {} lines in {} calls ({fixed} fixed-shape) {} ms, \
+                 cpu {} lines {} ms over {workers} threads, widest {} px",
+                split.gpu_lines,
+                split.gpu_calls,
+                split.gpu_time.as_millis(),
+                split.cpu_lines,
+                split.cpu_time.as_millis(),
+                order.last().map_or(0, |&i| width(i)),
+            );
             let mut texts: Vec<(String, f32)> = vec![(String::new(), 0.0); images.len()];
             for (lines, read) in results.into_inner() {
                 for (c, read) in lines.into_iter().zip(read?) {
