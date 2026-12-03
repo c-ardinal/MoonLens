@@ -178,27 +178,42 @@ impl OcrsProvider {
 /// milliseconds, and providers are rebuilt on every settings change, so
 /// the cache lives outside the provider and is keyed by model directory.
 #[cfg(feature = "ocrs-engine")]
-static ENGINE: Mutex<Option<(PathBuf, Arc<ocrs::OcrEngine>, std::time::Instant)>> =
-    Mutex::new(None);
+/// The loaded engine, when it was last asked for, and the memory its
+/// load added (for the performance overlay).
+#[allow(clippy::type_complexity)]
+static ENGINE: Mutex<
+    Option<(
+        PathBuf,
+        Arc<ocrs::OcrEngine>,
+        std::time::Instant,
+        crate::perf::Footprint,
+    )>,
+> = Mutex::new(None);
 
 #[cfg(feature = "ocrs-engine")]
 fn engine_for(dir: &Path) -> anyhow::Result<Arc<ocrs::OcrEngine>> {
     let mut guard = ENGINE.lock();
-    if let Some((cached_dir, engine, used)) = guard.as_mut() {
+    if let Some((cached_dir, engine, used, _)) = guard.as_mut() {
         if cached_dir == dir {
             *used = std::time::Instant::now();
             return Ok(engine.clone());
         }
     }
+    let before = crate::perf::process_bytes();
     let engine = Arc::new(try_load_engine(dir)?);
-    *guard = Some((dir.to_path_buf(), engine.clone(), std::time::Instant::now()));
+    *guard = Some((
+        dir.to_path_buf(),
+        engine.clone(),
+        std::time::Instant::now(),
+        crate::perf::Footprint::since(before),
+    ));
     Ok(engine)
 }
 
 /// Count the loaded engine as used now (see [`unload_idle`]).
 pub fn touch() {
     #[cfg(feature = "ocrs-engine")]
-    if let Some((_, _, used)) = ENGINE.lock().as_mut() {
+    if let Some((_, _, used, _)) = ENGINE.lock().as_mut() {
         *used = std::time::Instant::now();
     }
 }
@@ -211,7 +226,7 @@ pub fn unload_idle(limit: std::time::Duration) -> bool {
         let mut guard = ENGINE.lock();
         let unused = matches!(
             guard.as_ref(),
-            Some((_, e, used)) if Arc::strong_count(e) == 1 && used.elapsed() >= limit
+            Some((_, e, used, _)) if Arc::strong_count(e) == 1 && used.elapsed() >= limit
         );
         if unused {
             *guard = None;

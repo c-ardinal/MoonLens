@@ -1,0 +1,149 @@
+<script lang="ts">
+  // 性能表示（設定 › 開発者 › developer.perf_overlay）。メインウィンドウ左下、最前面へ常時表示。
+  // 行＝消費元（本体・モデル・WebView・GPU）、列＝負荷・容量。数値と図標のみ（文言なし）。
+  // マウス操作は透過：下層の画面操作を阻害しない。非表示中は計測自体を停止。
+  import { onDestroy, onMount } from 'svelte';
+  import { AppWindow, Brain, Globe, Microchip } from 'lucide-svelte';
+  import { getSettings, onSettingsChanged, perfSample, type PerfSample, type Settings } from '$lib/ipc';
+  import { PERF_INTERVAL_MS, perfBytes, perfPercent, perfRows, type PerfRowKind } from '$lib/perf-overlay';
+
+  const ICONS: Record<PerfRowKind, typeof AppWindow> = {
+    app: AppWindow,
+    model: Brain,
+    webview: Globe,
+    gpu: Microchip
+  };
+
+  let enabled = $state(false);
+  let sample = $state<PerfSample | null>(null);
+  let height = $state(0);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let unlisten: (() => void) | undefined;
+  let destroyed = false;
+
+  const apply = (s: Settings) => (enabled = s.developer?.perf_overlay === true);
+
+  onMount(async () => {
+    try {
+      apply(await getSettings());
+      unlisten = await onSettingsChanged(apply);
+      if (destroyed) unlisten();
+    } catch {
+      /* バックエンド未接続（画面単体の開発時）：非表示 */
+    }
+  });
+
+  // 表示中のみ計測（前回の取得完了後に次回を予約：遅延時の多重実行を回避）
+  $effect(() => {
+    if (!enabled) {
+      sample = null;
+      return;
+    }
+    let live = true;
+    const tick = async () => {
+      try {
+        const s = await perfSample();
+        if (live) sample = s;
+      } catch {
+        /* 一時的な取得失敗：前回値を維持 */
+      }
+      if (live) timer = setTimeout(tick, PERF_INTERVAL_MS);
+    };
+    tick();
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+  });
+
+  // 通知（同じく左下）を本表示の上へ退避：画面下端から本表示の上端までの高さ
+  let box = $state<HTMLDivElement | null>(null);
+  $effect(() => {
+    const h = enabled && sample && box ? height + parseFloat(getComputedStyle(box).bottom) : 0;
+    document.documentElement.style.setProperty('--ml-perf-h', `${h}px`);
+  });
+
+  onDestroy(() => {
+    destroyed = true;
+    unlisten?.();
+    clearTimeout(timer);
+    document.documentElement.style.removeProperty('--ml-perf-h');
+  });
+
+  const rows = $derived(sample ? perfRows(sample) : []);
+</script>
+
+{#if enabled && sample}
+  <div class="perf" aria-hidden="true" bind:this={box} bind:clientHeight={height}>
+    {#each rows as row (row.kind)}
+      {@const Icon = ICONS[row.kind]}
+      <Icon class="icon" />
+      <span class="load">
+        {#if row.load != null}
+          <i class="meter" style:--v="{Math.min(100, Math.max(0, row.load))}%"></i>
+          <span class="num">{perfPercent(row.load)}</span>
+        {/if}
+      </span>
+      <span class="num bytes">{perfBytes(row.bytes)}</span>
+    {/each}
+  </div>
+{/if}
+
+<style>
+  .perf {
+    position: fixed;
+    left: var(--ml-sp-2, 8px);
+    bottom: var(--ml-sp-2, 8px);
+    /* 最前面：通知（60）、走査線（100）より上位 */
+    z-index: 1000;
+    pointer-events: none;
+    display: grid;
+    grid-template-columns: auto 6ch 7ch;
+    align-items: center;
+    column-gap: var(--ml-sp-2, 8px);
+    row-gap: var(--ml-sp-1, 4px);
+    padding: var(--ml-sp-1, 4px) var(--ml-sp-2, 8px);
+    background: color-mix(in srgb, var(--ml-px-black, #111) 85%, transparent);
+    border: 1px solid var(--ml-px-faint, #444);
+    color: var(--ml-px-cream, #eee);
+    font-family: var(--ml-font-mono, monospace);
+    font-size: 14px;
+    line-height: 1;
+    font-variant-numeric: tabular-nums;
+  }
+  .perf :global(.icon) {
+    width: 14px;
+    height: 14px;
+    color: var(--ml-px-amber, #ffb547);
+  }
+  .num {
+    text-align: right;
+    white-space: nowrap;
+  }
+  .load {
+    position: relative;
+    display: flex;
+    justify-content: flex-end;
+    align-items: center;
+    height: 16px;
+    padding-right: 2px;
+    /* 目盛の背景（0〜100% の全幅） */
+    background: color-mix(in srgb, var(--ml-px-amber, #ffb547) 12%, transparent);
+  }
+  .load:not(:has(.meter)) {
+    background: none;
+  }
+  .load .num {
+    position: relative;
+  }
+  /* 負荷の目盛：数値の背面へ横棒（変化を動きでも表示） */
+  .meter {
+    position: absolute;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    width: var(--v);
+    background: color-mix(in srgb, var(--ml-px-amber, #ffb547) 45%, transparent);
+    transition: width 0.4s steps(4, end);
+  }
+</style>

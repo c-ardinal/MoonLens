@@ -24,7 +24,9 @@
     heldHotkeys,
     fieldMatches,
     getPath,
+    isSecretSection,
     savable,
+    searchScope,
     saveDelay,
     setPath
   } from '$lib/settings-meta';
@@ -78,15 +80,17 @@
   /** 直近の保存開始以降に編集した項目（保存中に元の値へ復帰させた項目を含む）。 */
   // eslint-disable-next-line svelte/prefer-svelte-reactivity -- 再描画の対象外（内部管理用）
   let edited = new Set<string>();
+  /** 検索語の完全一致時のみ開発者設定を表示（その際は絞込みなし）。 */
+  const scope = $derived(searchScope(query));
   const visible = $derived(
-    SECTIONS.map((s) => ({
+    SECTIONS.filter((s) => scope.secret || !isSecretSection(s.id)).map((s) => ({
       section: s,
-      fields: 'fields' in s ? s.fields.filter((f) => fieldMatches(f, s, query)) : []
+      fields: 'fields' in s ? s.fields.filter((f) => fieldMatches(f, s, scope.filter)) : []
     })).filter(
       ({ section, fields }) =>
         fields.length > 0 ||
         ('component' in section &&
-          (!query.trim() || `${section.title} ${section.description ?? ''} ${t(section.title)} ${t(section.description ?? '')}`.toLowerCase().includes(query.trim().toLowerCase())))
+          (!scope.filter.trim() || `${section.title} ${section.description ?? ''} ${t(section.title)} ${t(section.description ?? '')}`.toLowerCase().includes(scope.filter.trim().toLowerCase())))
     )
   );
 
@@ -309,7 +313,7 @@
   $effect(() => {
     const target = page.url.hash.replace(/^#section-/, '');
     // 依存はハッシュのみ（編集のたびに選択項目が先頭へ戻る事態を回避）
-    if (target && untrack(() => draft) && SECTIONS.some((x) => x.id === target)) untrack(() => jump(target));
+    if (target && untrack(() => draft) && SECTIONS.some((x) => x.id === target && !isSecretSection(x.id))) untrack(() => jump(target));
   });
 
   /** 枠内の項目入替の方向：分類・タブの並び順（後方は右から、前方は左から）。枠・タブは固定。 */

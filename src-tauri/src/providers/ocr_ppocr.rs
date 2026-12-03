@@ -1107,7 +1107,16 @@ pub mod engine {
     type Loaded = (PathBuf, Want, bool, Option<Generation>, Vec<&'static str>);
 
     /// The loaded engine and when it was last asked for.
-    static CACHE: Mutex<Option<(Loaded, Arc<PpOcr>, std::time::Instant)>> = Mutex::new(None);
+    /// Also the memory its load added (for the performance overlay).
+    #[allow(clippy::type_complexity)]
+    static CACHE: Mutex<
+        Option<(
+            Loaded,
+            Arc<PpOcr>,
+            std::time::Instant,
+            crate::perf::Footprint,
+        )>,
+    > = Mutex::new(None);
 
     /// The backend the last load settled on. A reload after
     /// [`unload_idle`] takes it without measuring the candidates again.
@@ -1128,7 +1137,7 @@ pub mod engine {
             ocr_scripts::installed(dir).iter().map(|s| s.id).collect(),
         );
         let mut guard = CACHE.lock();
-        if let Some((k, e, used)) = guard.as_mut() {
+        if let Some((k, e, used, _)) = guard.as_mut() {
             if *k == key {
                 *used = std::time::Instant::now();
                 return Ok(e.clone());
@@ -1136,8 +1145,14 @@ pub mod engine {
         }
         // Free the old engine before loading its replacement.
         *guard = None;
+        let before = crate::perf::process_bytes();
         let e = Arc::new(load_remembering(dir, want, &key)?);
-        *guard = Some((key, e.clone(), std::time::Instant::now()));
+        *guard = Some((
+            key,
+            e.clone(),
+            std::time::Instant::now(),
+            crate::perf::Footprint::since(before),
+        ));
         Ok(e)
     }
 
@@ -1161,7 +1176,7 @@ pub mod engine {
 
     /// Count the loaded engine as used now (see [`unload_idle`]).
     pub fn touch() {
-        if let Some((_, _, used)) = CACHE.lock().as_mut() {
+        if let Some((_, _, used, _)) = CACHE.lock().as_mut() {
             *used = std::time::Instant::now();
         }
     }
@@ -1172,7 +1187,7 @@ pub mod engine {
         let mut guard = CACHE.lock();
         let unused = matches!(
             guard.as_ref(),
-            Some((_, e, used)) if Arc::strong_count(e) == 1 && used.elapsed() >= limit
+            Some((_, e, used, _)) if Arc::strong_count(e) == 1 && used.elapsed() >= limit
         );
         if unused {
             *guard = None;

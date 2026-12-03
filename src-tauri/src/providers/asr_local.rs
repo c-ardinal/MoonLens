@@ -348,6 +348,8 @@ mod engine {
         /// GPU device whisper.cpp computes on the CPU anyway.
         on_gpu: bool,
         ctx: *mut WhisperContext,
+        /// Memory the load added, for the performance overlay.
+        _footprint: crate::perf::Footprint,
     }
     // The context is only touched while holding `ENGINE`'s lock.
     unsafe impl Send for Loaded {}
@@ -372,6 +374,7 @@ mod engine {
         // CPUs.
         // whisper.cpp shares llama.cpp's ggml: same GPU check first.
         crate::gpu::prepare();
+        let before = crate::perf::process_bytes();
         let mut ctx = unsafe { mlw_init(c.as_ptr(), use_gpu, use_gpu) };
         let mut gpu = use_gpu;
         if ctx.is_null() && use_gpu {
@@ -391,6 +394,7 @@ mod engine {
             use_gpu,
             on_gpu: gpu && !crate::gpu::offload_devices().is_empty(),
             ctx,
+            _footprint: crate::perf::Footprint::since(before),
         })
     }
 

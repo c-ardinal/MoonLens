@@ -1,0 +1,1 @@
+- Hidden developer settings: typing exactly `Shub-Niggurath` in the settings search shows every setting plus a Developer group. It holds a performance overlay that keeps CPU load, memory (app, loaded models and web view separately) and, on Windows, GPU load and dedicated GPU memory on top at the bottom-left of the main window.

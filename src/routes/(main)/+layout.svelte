@@ -14,6 +14,7 @@
   import AppNav from '$lib/components/AppNav.svelte';
   import CommandPalette from '$lib/components/CommandPalette.svelte';
   import Toaster from '$lib/components/Toaster.svelte';
+  import PerfOverlay from '$lib/components/PerfOverlay.svelte';
   import { watchFileDrop } from '$lib/file-drop.svelte';
   import { loadSetupGate, setupGate } from '$lib/setup-gate.svelte';
   import { holdReady } from '$lib/window-ready';
@@ -66,4 +67,5 @@
 {@render children()}
 <CommandPalette />
 <Toaster />
+<PerfOverlay />
 <div class="px-wipe" aria-hidden="true" bind:this={band}></div>

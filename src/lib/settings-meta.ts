@@ -73,7 +73,8 @@ export type SectionComponent =
  * 大分類（左の一覧）。各分類は SECTIONS の小分類（右枠上部のタブ）を束ねる。
  * 小分類が 1 個の分類はタブ非表示。
  */
-export type Group = { id: string; title: string; sections: string[] };
+/** secret：通常は非表示（検索語 {@link DEVELOPER_WORD} の完全一致時のみ表示）。 */
+export type Group = { id: string; title: string; sections: string[]; secret?: boolean };
 
 const LANGUAGE_OPTIONS: Option[] = LANGUAGES.map((l) => ({ value: l.code, label: l.label }));
 const SOURCE_LANGUAGE_OPTIONS: Option[] = SOURCE_LANGUAGES.map((l) => ({
@@ -697,6 +698,19 @@ const ALL_SECTIONS: Section[] = [
         ]
       }
     ]
+  },
+  {
+    id: 'developer',
+    title: 'settings:developer',
+    description: 'settings:developer_description',
+    fields: [
+      {
+        kind: 'toggle',
+        path: 'developer.perf_overlay',
+        label: 'settings:perf_overlay',
+        help: 'settings:perf_overlay_help'
+      }
+    ]
   }
 ];
 
@@ -713,8 +727,25 @@ const ALL_GROUPS: Group[] = [
   { id: 'plugins', title: 'settings:extensions', sections: ['plugins'] },
   { id: 'appearance', title: 'settings:appearance', sections: ['appearance', 'appearance-main', 'appearance-window'] },
   { id: 'performance', title: 'settings:performance', sections: ['performance', 'performance-translation'] },
-  { id: 'system', title: 'settings:system', sections: ['startup', 'data', 'advanced'] }
+  { id: 'system', title: 'settings:system', sections: ['startup', 'data', 'advanced'] },
+  { id: 'developer', title: 'settings:developer', sections: ['developer'], secret: true }
 ];
+
+/** 開発者設定の表示条件：検索欄の完全一致（大文字・小文字、記号、前後の空白も区別）。 */
+export const DEVELOPER_WORD = 'Shub-Niggurath';
+
+/**
+ * 検索欄の入力から表示範囲を決定。
+ * 完全一致時：絞込みなし（未入力時と同一の全項目）＋非表示の大分類。それ以外：通常の部分一致検索。
+ */
+export function searchScope(query: string): { filter: string; secret: boolean } {
+  return query === DEVELOPER_WORD ? { filter: '', secret: true } : { filter: query, secret: false };
+}
+
+/** 非表示の大分類（secret）に属する小分類。 */
+export function isSecretSection(sectionId: string): boolean {
+  return GROUPS.some((g) => g.secret && g.sections.includes(sectionId));
+}
 
 /** 無効中の機能の小分類・大分類を除外（EXTENSIONS_ENABLED）。 */
 const HIDDEN_SECTIONS = new Set(EXTENSIONS_ENABLED ? [] : ['plugins']);

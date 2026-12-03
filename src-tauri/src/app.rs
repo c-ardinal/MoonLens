@@ -156,6 +156,7 @@ macro_rules! all_commands {
             ipc::file_subtitle_media,
             ipc::clear_history,
             ipc::translation_cache_usage,
+            ipc::perf_sample,
             ipc::clear_translation_cache,
             ipc::list_notices,
             ipc::dismiss_notice,

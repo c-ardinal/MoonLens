@@ -43,6 +43,7 @@ pub mod model_idle;
 pub mod models_dir;
 pub mod notices;
 pub mod ocr_cleanup;
+pub mod perf;
 pub mod pipeline;
 #[cfg(test)]
 mod pipeline_tests;

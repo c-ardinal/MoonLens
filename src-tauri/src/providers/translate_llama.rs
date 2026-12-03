@@ -688,6 +688,8 @@ mod engine {
         /// [`warm_up`] ran on this load: the GPU's pipelines are built,
         /// and a second run would only drop the prompt cache.
         warmed: bool,
+        /// Memory the load added, for the performance overlay.
+        _footprint: crate::perf::Footprint,
         /// Boxed so its address is stable for the session's borrow.
         model: Box<LlamaModel>,
     }
@@ -832,6 +834,7 @@ mod engine {
             _ => params.n_gpu_layers,
         };
         let mut on_gpu = layers > 0 && !crate::gpu::offload_devices().is_empty();
+        let before = crate::perf::process_bytes();
         let model = match load(layers) {
             Ok(m) => Ok(m),
             // Not enough GPU memory after all, or a driver that cannot
@@ -867,6 +870,7 @@ mod engine {
             cpu_bound,
             template,
             warmed: false,
+            _footprint: crate::perf::Footprint::since(before),
             model: Box::new(model),
         });
         Ok(())

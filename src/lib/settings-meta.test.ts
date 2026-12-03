@@ -10,7 +10,9 @@ import {
   fieldMatches,
   GROUPS,
   getPath,
+  isSecretSection,
   schemaDefault,
+  searchScope,
   SECTIONS,
   setPath
 } from './settings-meta';
@@ -58,6 +60,18 @@ describe('settings-meta', () => {
     expect(SECTIONS.some((s) => s.id === 'plugins')).toBe(false);
     expect(GROUPS.some((g) => g.id === 'plugins' || g.sections.includes('plugins'))).toBe(false);
     expect(GROUPS.every((g) => g.sections.length > 0)).toBe(true);
+  });
+
+  it('reveals the developer group only for the exact search word', () => {
+    expect(searchScope('Shub-Niggurath')).toEqual({ filter: '', secret: true });
+    for (const q of ['', 'Shub-Niggurat', 'ShubNiggurath', 'Shub', 'Nig', 'shub-niggurath', ' Shub-Niggurath', 'Shub-Niggurath ']) {
+      expect(searchScope(q), q).toEqual({ filter: q, secret: false });
+    }
+    expect(isSecretSection('developer')).toBe(true);
+    expect(isSecretSection('performance')).toBe(false);
+    // 開発者の大分類は末尾
+    expect(GROUPS.at(-1)?.id).toBe('developer');
+    expect(GROUPS.filter((g) => g.secret).map((g) => g.id)).toEqual(['developer']);
   });
 
   it('puts every section in exactly one group', () => {

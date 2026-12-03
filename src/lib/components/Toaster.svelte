@@ -35,7 +35,8 @@
   .toaster {
     position: fixed;
     left: var(--ml-page-x, 24px);
-    bottom: var(--ml-sp-4, 16px);
+    /* 性能表示（開発者設定、同じく左下）の表示中：その上へ退避（本要素の拡縮率で換算） */
+    bottom: calc(var(--ml-sp-4, 16px) + var(--ml-perf-h, 0px) / var(--ml-z, 1));
     z-index: 60;
     display: flex;
     flex-direction: column;
@@ -46,7 +47,7 @@
   }
   /* 設定画面の通知バー（画面下端固定）表示中：バーの上へ退避 */
   :global(:root:has(.savebar)) .toaster {
-    bottom: calc(var(--ml-sp-16, 64px) + var(--ml-sp-4, 16px));
+    bottom: calc(var(--ml-sp-16, 64px) + var(--ml-sp-4, 16px) + var(--ml-perf-h, 0px) / var(--ml-z, 1));
   }
   .toast {
     display: flex;
