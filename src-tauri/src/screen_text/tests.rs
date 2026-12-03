@@ -386,3 +386,11 @@ fn an_answer_belongs_to_its_area() {
     settled(&ahead, area(0));
     assert!(ahead.take(area(50), &[], &img).is_empty());
 }
+
+#[test]
+fn a_capture_read_once_waits_for_the_text() {
+    let (ahead, img) = hello_page();
+    let got = ahead.read_now(area(0), &[], &img);
+    assert_eq!(got.len(), 1);
+    assert_eq!(got[0].line.text, "Hello");
+}

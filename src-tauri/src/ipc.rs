@@ -2643,7 +2643,7 @@ pub async fn capture_lens_now(
     let pipeline = state.pipeline.clone();
     let app_clone = app.clone();
     let id_clone = id.clone();
-    let options = lens::GrabOptions::of(&state.settings.snapshot());
+    let options = lens::GrabOptions::of(&state.settings.snapshot()).once();
     let (png, visible, known) = tokio::task::spawn_blocking(move || {
         lens::capture_lens(&app_clone, &lenses, &id_clone, options)
     })

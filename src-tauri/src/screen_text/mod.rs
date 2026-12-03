@@ -150,6 +150,19 @@ impl Ahead {
         still(&before, picture, known)
     }
 
+    /// The text of `area` asked for now, as lines of `picture` (a
+    /// capture of `area` taken before asking): for a capture with none
+    /// after it to take the answer.
+    pub fn read_now(
+        &self,
+        area: GlobalRect,
+        see_through: &[isize],
+        picture: &RgbaImage,
+    ) -> Vec<KnownLine> {
+        let lines = self.source.read(area, see_through).unwrap_or_default();
+        known_lines(picture, (area.x, area.y), &lines)
+    }
+
     fn request(&self, request: Request) {
         let mut requests = self.requests.lock();
         let sender = requests.get_or_insert_with(|| self.start());
