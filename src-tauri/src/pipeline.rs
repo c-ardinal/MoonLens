@@ -900,7 +900,8 @@ impl Pipeline {
             };
         }
 
-        let mut ocr_boxes = match self.settings.snapshot().developer.ocr_boxes {
+        let developer = self.settings.snapshot().developer.clone();
+        let mut ocr_boxes = match developer.enabled && developer.ocr_boxes {
             true => ocr_boxes_of(&lines, &text_blocks),
             false => Vec::new(),
         }
@@ -1658,7 +1659,7 @@ pub struct LensBlock {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub vertical: bool,
     /// The OCR readings the block was made of, before rows were merged.
-    /// Filled only for the developer setting `developer.ocr_boxes`, which
+    /// Filled only while `developer.enabled` and `developer.ocr_boxes`, which
     /// draws them over the window.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ocr: Vec<OcrBox>,

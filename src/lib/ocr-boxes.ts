@@ -1,5 +1,10 @@
 // 文字認識の検出枠（設定 › 開発者 › developer.ocr_boxes）：ウィンドウ翻訳の段落枠と OCR 行枠の配置計算。
-import type { LensBlock } from '$lib/ipc';
+import type { LensBlock, Settings } from '$lib/ipc';
+
+/** 表示条件：開発者機能（一括 ON/OFF）と検出枠の双方が ON。 */
+export function ocrBoxesOn(s: Settings | null | undefined): boolean {
+  return s?.developer?.enabled === true && s?.developer?.ocr_boxes === true;
+}
 
 /** 信頼度の要注意域の境界（未満：橙）。OCR の追加文字体系の再読判定と同値。 */
 export const OCR_DOUBTFUL = 0.85;

@@ -16,6 +16,7 @@
   import AttachMenu from '$lib/components/AttachMenu.svelte';
   import AsideText, { type AsideItem } from '$lib/components/AsideText.svelte';
   import OcrBoxes from '$lib/components/OcrBoxes.svelte';
+  import { ocrBoxesOn } from '$lib/ocr-boxes';
   import { DEFAULT_DISPLAY, blockLines, type DisplayMode } from '$lib/lens-display';
   import {
     ATTACH_EVENT,
@@ -741,7 +742,7 @@
         const p = s?.hotkeys?.toggle_window_pause;
         pauseKey = p ? displayAccelerator(p) : '';
         autoHide = autoHideSwitch(s);
-        ocrBoxes = s?.developer?.ocr_boxes === true;
+        ocrBoxes = ocrBoxesOn(s);
       })
       .catch(() => {})
       // Also when the view could not be read: the window then runs in
@@ -791,7 +792,7 @@
       unlisteners.push(
         await onSettingsChanged((s) => {
           autoHide = autoHideSwitch(s);
-          const on = s?.developer?.ocr_boxes === true;
+          const on = ocrBoxesOn(s);
           // 表示中の段落は OCR 行の情報が無いため再読取を要求（連続読取時のみ。変化無しでも再読取）
           if (on && !ocrBoxes && continuous && blocks.length) invoke('refresh_lens', { id }).catch(() => {});
           ocrBoxes = on;

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { LensBlock } from '$lib/ipc';
-import { confidenceLabel, ocrFrames } from './ocr-boxes';
+import type { Settings } from '$lib/ipc';
+import { confidenceLabel, ocrBoxesOn, ocrFrames } from './ocr-boxes';
 
 const block = (source: string, bbox: LensBlock['bbox'], ocr?: LensBlock['ocr'], extra: Partial<LensBlock> = {}): LensBlock => ({
   bbox,
@@ -47,5 +48,15 @@ describe('confidenceLabel', () => {
     expect(confidenceLabel(1)).toBe('1.00');
     expect(confidenceLabel(0.5)).toBe('0.50');
     expect(confidenceLabel(0.57)).toBe('0.57');
+  });
+});
+
+describe('ocrBoxesOn', () => {
+  it('開発者機能の一括 OFF 中は検出枠 ON でも非表示', () => {
+    const at = (enabled: boolean, ocr_boxes: boolean) => ocrBoxesOn({ developer: { enabled, ocr_boxes } } as unknown as Settings);
+    expect(at(true, true)).toBe(true);
+    expect(at(false, true)).toBe(false);
+    expect(at(true, false)).toBe(false);
+    expect(ocrBoxesOn(null)).toBe(false);
   });
 });
