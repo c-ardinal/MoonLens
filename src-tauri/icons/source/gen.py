@@ -19,7 +19,7 @@ MINI_RUNES = [['.#.', '###', '.#.', '#.#', '.#.'], ['#.#', '.#.', '###', '.#.', 
               ['#.#', '###', '#.#', '.#.', '.#.'], ['..#', '.##', '#.#', '.##', '..#']]
 BAYER = np.array([[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]])
 # 格子寸法 → 魔法陣の半径
-RADIUS = {16: 8, 24: 12, 32: 16, 48: 23, 64: 30}
+RADIUS = {16: 8, 20: 10, 24: 12, 32: 16, 40: 19, 48: 23, 64: 30}
 
 
 def rgba(hex_):
@@ -125,13 +125,14 @@ def scaled(n, k, pad_to=None):
 def main():
     out = Path(__file__).resolve().parent.parent
     # Windows / Linux：余白なし。
-    full = {16: scaled(16, 1), 24: scaled(24, 1), 32: scaled(32, 1), 48: scaled(48, 1), 64: scaled(64, 1),
-            128: scaled(64, 2), 256: scaled(64, 4), 512: scaled(64, 8)}
+    full = {n: scaled(n, 1) for n in RADIUS}
+    full.update({128: scaled(64, 2), 256: scaled(64, 4), 512: scaled(64, 8)})
     full[32].save(out / '32x32.png')
     full[128].save(out / '128x128.png')
     full[256].save(out / '128x128@2x.png')
     full[512].save(out / 'icon.png')
-    sizes = [16, 24, 32, 48, 64, 128, 256]
+    # Windows の小・大アイコン寸法（100/125/150/200 %：16/20/24/32・32/40/48/64）を全部収録。
+    sizes = [16, 20, 24, 32, 40, 48, 64, 128, 256]
     full[256].save(out / 'icon.ico', sizes=[(s, s) for s in sizes], append_images=[full[s] for s in sizes[:-1]])
     # macOS：図案 75 %、周囲は余白。
     mac = [scaled(64, 12, 1024), scaled(64, 6, 512), scaled(64, 3, 256), scaled(48, 2, 128),

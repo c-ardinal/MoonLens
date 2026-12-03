@@ -40,10 +40,6 @@ const TIMER_ID: usize = 1;
 const ICON_SIZE: i32 = 112;
 const ICON_TOP: i32 = 36;
 
-/// The app icon tauri-build embeds (the id Windows uses as the default
-/// application icon).
-const ICON_RESOURCE: u16 = 32512;
-
 /// What the window procedure draws, owned by the splash thread.
 struct State {
     /// Dots per inch of the screen (96 = 100 %).
@@ -100,7 +96,7 @@ fn run() {
             let icon = px(ICON_SIZE, dpi);
             s.icon = LoadImageW(
                 Some(instance.into()),
-                PCWSTR(ICON_RESOURCE as usize as *const u16),
+                PCWSTR(crate::app_icon::RESOURCE as usize as *const u16),
                 IMAGE_ICON,
                 icon,
                 icon,
