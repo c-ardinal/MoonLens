@@ -28,6 +28,7 @@ use crate::{
         schema::{FallbackCondition, TaskChain},
         SettingsStore,
     },
+    step_timing::{self, StepTiming},
     storage::Storage,
     translate_plan,
     translation_cache::{self, CachedTranslation, DiskCache, Lookup, TranslationCache},
@@ -234,6 +235,18 @@ impl Pipeline {
     /// (`Some("")` = text that belongs to no app), or all of them.
     pub fn clear_translation_cache(&self, app: Option<&str>) -> anyhow::Result<usize> {
         self.cache.clear(app)
+    }
+
+    /// Developer setting: translate every paragraph, without reading or
+    /// writing the translation cache (until the next launch). Only while
+    /// developer features are on; switching them off ends it too.
+    pub fn set_translation_cache_bypassed(&self, on: bool) {
+        self.cache
+            .set_bypassed(on && self.settings.snapshot().developer.enabled);
+    }
+
+    pub fn translation_cache_bypassed(&self) -> bool {
+        self.cache.bypassed()
     }
 
     /// Size of the translation cache on disk.
@@ -620,11 +633,13 @@ impl Pipeline {
 
         // 2) OCR → layout → translate. Always attempted for text-like or
         //    unknown regions.
+        let started = Instant::now();
         let lines = self.read_lines(image_png).await?;
-        let bundle = match visible {
+        let mut bundle = match visible {
             Some(v) => self.blocks_of(&img, &v.keep_lines(lines.clone()), visible, false),
             None => self.blocks_of(&img, &lines, None, false),
         };
+        bundle.timing.ocr_ms = step_timing::ms(started.elapsed());
         Ok((bundle, lines))
     }
 
@@ -650,6 +665,7 @@ impl Pipeline {
         if let Some(bundle) = self.decode_qr(&img, visible).await? {
             return Ok((bundle, vec![]));
         }
+        let started = Instant::now();
         let masked = crate::capture::png_bytes(&crate::screen_text::mask(&img, known))
             .map_err(|e| ProviderError::Other(e.to_string()))?;
         let mut ocr = match self.read_lines(masked).await {
@@ -677,7 +693,8 @@ impl Pipeline {
             Some(v) => v.keep_lines(lines.clone()),
             None => lines.clone(),
         };
-        let bundle = self.blocks_of_with(&img, &shown, visible, false, false);
+        let mut bundle = self.blocks_of_with(&img, &shown, visible, false, false);
+        bundle.timing.ocr_ms = step_timing::ms(started.elapsed());
         Ok((bundle, lines))
     }
 
@@ -711,6 +728,10 @@ impl Pipeline {
         let TaskOutput::Text(payload) = &res.output else {
             return None;
         };
+        let timing = StepTiming {
+            decode_ms: Some(res.latency_ms),
+            ..Default::default()
+        };
         self.record_history(
             history_kind::QR,
             None,
@@ -718,6 +739,7 @@ impl Pipeline {
             Some(&res.used_provider),
             res.used_model.as_deref(),
             res.via_cloud,
+            Some(&timing),
         );
         Some(CaptureFlowResult {
             intent: Intent::Qr,
@@ -731,6 +753,7 @@ impl Pipeline {
             app: None,
             earlier: Vec::new(),
             on_screen: Vec::new(),
+            timing: StepTiming::default(),
         })
     }
 
@@ -888,6 +911,7 @@ impl Pipeline {
                 app: None,
                 earlier: Vec::new(),
                 on_screen: Vec::new(),
+                timing: StepTiming::default(),
                 result: TaskResult {
                     task: "capture".into(),
                     output: TaskOutput::Intent(intent),
@@ -900,6 +924,12 @@ impl Pipeline {
             };
         }
 
+        let developer = self.settings.snapshot().developer.clone();
+        let mut ocr_boxes = match developer.enabled && developer.ocr_boxes {
+            true => ocr_boxes_of(&lines, &text_blocks),
+            false => Vec::new(),
+        }
+        .into_iter();
         let erase_time = std::cell::Cell::new(Duration::ZERO);
         let mut blocks: Vec<LensBlock> = text_blocks
             .iter()
@@ -976,6 +1006,7 @@ impl Pipeline {
                     erase,
                     size_group: b.size_group,
                     vertical: b.vertical,
+                    ocr: ocr_boxes.next().unwrap_or_default(),
                 }
             })
             .collect();
@@ -1001,6 +1032,7 @@ impl Pipeline {
             app: None,
             earlier: Vec::new(),
             on_screen: Vec::new(),
+            timing: StepTiming::default(),
             result: TaskResult {
                 task: "ocr".into(),
                 output: TaskOutput::Empty,
@@ -1045,7 +1077,13 @@ impl Pipeline {
             }
             // Still on screen from the reading before: the same
             // occurrence keeps its translation, whatever was read since.
-            if let Some((_, kept)) = on_screen.iter().find(|(s, _)| s.trim() == b.source.trim()) {
+            // Not while the cache is bypassed: every paragraph is
+            // translated anew.
+            if let Some((_, kept)) = on_screen
+                .iter()
+                .filter(|_| !self.cache.bypassed())
+                .find(|(s, _)| s.trim() == b.source.trim())
+            {
                 b.translation = Some(kept.clone());
                 b.from_cache = true;
                 continue;
@@ -1370,6 +1408,7 @@ impl Pipeline {
             return Ok(());
         };
         let whole = outputs.join(layout::BLOCK_SEPARATOR);
+        bundle.timing.translate_ms = step_timing::ms(started.elapsed());
         self.record_history(
             kind,
             Some(&sources.join(layout::BLOCK_SEPARATOR)),
@@ -1377,6 +1416,7 @@ impl Pipeline {
             Some(&first.used_provider),
             first.used_model.as_deref(),
             first.via_cloud,
+            Some(&bundle.timing),
         );
         // The capture's text in reading order, including blocks served
         // from the cache or already in the target language: `whole` only
@@ -1454,7 +1494,9 @@ impl Pipeline {
     }
 
     /// Append one row to history unless the user turned history off,
-    /// then apply the retention settings.
+    /// then apply the retention settings. `timing`: the time its steps
+    /// took (see [`StepTiming`]).
+    #[allow(clippy::too_many_arguments)]
     pub fn record_history(
         &self,
         kind: &str,
@@ -1463,6 +1505,7 @@ impl Pipeline {
         provider: Option<&str>,
         model: Option<&str>,
         via_cloud: bool,
+        timing: Option<&StepTiming>,
     ) {
         self.record_history_of(
             kind,
@@ -1472,6 +1515,7 @@ impl Pipeline {
             model,
             via_cloud,
             None,
+            timing,
         );
     }
 
@@ -1487,6 +1531,7 @@ impl Pipeline {
         model: Option<&str>,
         via_cloud: bool,
         path: Option<&str>,
+        timing: Option<&StepTiming>,
     ) -> Option<i64> {
         let s = self.settings.snapshot();
         if !s.storage.keep_history || kind == history_kind::UNRECORDED {
@@ -1500,6 +1545,7 @@ impl Pipeline {
             model,
             via_cloud,
             path,
+            timing.filter(|t| !t.is_empty()),
         ) {
             Ok(id) => Some(id),
             Err(e) => {
@@ -1597,6 +1643,10 @@ pub struct CaptureFlowResult {
     /// of what was read since.
     #[serde(skip)]
     pub on_screen: Vec<(String, String)>,
+    /// Time the steps that made this result took, kept with its history
+    /// row. Set by whoever ran each step.
+    #[serde(skip)]
+    pub timing: StepTiming,
 }
 
 /// One paragraph of recognised text, positioned in the captured image.
@@ -1651,6 +1701,46 @@ pub struct LensBlock {
     /// to left, and `line_height` is the column width.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub vertical: bool,
+    /// The OCR readings the block was made of, before rows were merged.
+    /// Filled only while `developer.enabled` and `developer.ocr_boxes`, which
+    /// draws them over the window.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ocr: Vec<OcrBox>,
+}
+
+/// One OCR reading of a [`LensBlock`] (see [`LensBlock::ocr`]).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct OcrBox {
+    /// `[x, y, w, h]`, the same pixels as the block's `bbox`.
+    pub bbox: [f32; 4],
+    pub confidence: f32,
+}
+
+/// The OCR readings of each block: a reading belongs to the first block
+/// one of whose rows (merged from the readings) holds its centre.
+fn ocr_boxes_of(lines: &[OcrLine], blocks: &[layout::TextBlock]) -> Vec<Vec<OcrBox>> {
+    let inside = |r: &layout::BBox, x: f32, y: f32| {
+        x >= r[0] && x <= r[0] + r[2] && y >= r[1] && y <= r[1] + r[3]
+    };
+    let mut out = vec![Vec::new(); blocks.len()];
+    for l in lines.iter().filter(|l| !l.text.trim().is_empty()) {
+        let (x, y) = (l.bbox[0] + l.bbox[2] / 2.0, l.bbox[1] + l.bbox[3] / 2.0);
+        let owner = blocks.iter().position(|b| {
+            let rows = if b.lines.is_empty() {
+                std::slice::from_ref(&b.bbox)
+            } else {
+                &b.lines[..]
+            };
+            rows.iter().any(|r| inside(r, x, y))
+        });
+        if let Some(i) = owner {
+            out[i].push(OcrBox {
+                bbox: l.bbox,
+                confidence: l.confidence,
+            });
+        }
+    }
+    out
 }
 
 impl LensBlock {
@@ -2007,5 +2097,43 @@ mod cache_stamp_tests {
         };
         assert_ne!(at("1", "1"), at("1", "2"));
         assert_eq!(at("1", "1"), at("2", "1"));
+    }
+}
+
+#[cfg(test)]
+mod ocr_box_tests {
+    use super::*;
+
+    fn line(text: &str, bbox: [f32; 4], confidence: f32) -> OcrLine {
+        OcrLine {
+            text: text.into(),
+            bbox,
+            confidence,
+        }
+    }
+
+    #[test]
+    fn each_reading_goes_to_the_paragraph_that_holds_it() {
+        // A heading apart from a paragraph of two rows, and a reading
+        // beside the paragraph that makes a block of its own.
+        let lines = vec![
+            line("Heading", [10.0, 0.0, 200.0, 30.0], 0.99),
+            line("The quick", [10.0, 60.0, 90.0, 20.0], 0.95),
+            line("brown fox", [104.0, 60.0, 90.0, 20.0], 0.62),
+            line("jumps over", [10.0, 84.0, 100.0, 20.0], 0.91),
+            line("   ", [300.0, 300.0, 10.0, 10.0], 0.1),
+        ];
+        let blocks = layout::group_lines(&lines);
+        let boxes = ocr_boxes_of(&lines, &blocks);
+        assert_eq!(boxes.len(), blocks.len());
+        let of = |text: &str| {
+            let i = blocks.iter().position(|b| b.text.contains(text)).unwrap();
+            boxes[i].iter().map(|o| o.confidence).collect::<Vec<_>>()
+        };
+        assert_eq!(of("Heading"), vec![0.99]);
+        assert_eq!(of("quick"), vec![0.95, 0.91]);
+        assert_eq!(of("brown"), vec![0.62]);
+        // A reading without text makes no paragraph and no frame.
+        assert_eq!(boxes.iter().map(Vec::len).sum::<usize>(), 4);
     }
 }

@@ -131,6 +131,9 @@ pub struct RecordTranslationArgs {
     pub model: Option<String>,
     #[serde(default)]
     pub via_cloud: bool,
+    /// Time the translation took, as the page measured it.
+    #[serde(default)]
+    pub translate_ms: Option<u64>,
 }
 
 /// Save one text-translation page result to history (honours the
@@ -152,6 +155,10 @@ pub async fn record_translation(
         args.provider.as_deref(),
         args.model.as_deref(),
         args.via_cloud,
+        Some(&crate::step_timing::StepTiming {
+            translate_ms: args.translate_ms,
+            ..Default::default()
+        }),
     );
     Ok(())
 }
@@ -356,6 +363,7 @@ fn record_image_file(state: &AppState, path: &str, turn: i64, result: &CaptureFl
         result.result.used_model.as_deref(),
         result.result.via_cloud,
         Some(path),
+        Some(&result.timing),
     );
     if let Some(id) = id {
         crate::history_file::keep_page(
@@ -2112,6 +2120,18 @@ pub async fn clear_translation_cache(
         .map_err(|e| e.to_string())
 }
 
+/// Developer setting: translate without the translation cache. Lives
+/// until the app quits (not in config.toml).
+#[tauri::command]
+pub fn translation_cache_bypassed(state: State<'_, AppState>) -> bool {
+    state.pipeline.translation_cache_bypassed()
+}
+
+#[tauri::command]
+pub fn set_translation_cache_bypassed(on: bool, state: State<'_, AppState>) {
+    state.pipeline.set_translation_cache_bypassed(on);
+}
+
 #[tauri::command]
 pub async fn toggle_subtitle(app: AppHandle, state: State<'_, AppState>) -> Result<bool, String> {
     if state.subtitle.has_windows() {
@@ -2730,17 +2750,21 @@ pub async fn capture_lens_now(
     let pipeline = state.pipeline.clone();
     let app_clone = app.clone();
     let id_clone = id.clone();
-    let options = lens::GrabOptions::of(&state.settings.snapshot());
+    let options = lens::GrabOptions::of(&state.settings.snapshot()).once();
+    let started = std::time::Instant::now();
     let (png, visible, known) = tokio::task::spawn_blocking(move || {
         lens::capture_lens(&app_clone, &lenses, &id_clone, options)
     })
     .await
     .map_err(|e| e.to_string())?
     .map_err(|e| e.to_string())?;
+    let capture = started.elapsed();
     let (mut bundle, _) = pipeline
         .analyze_capture_known(png, Some(visible), &known)
         .await
         .map_err(|e| user_error::provider(&e, Capability::Ocr))?;
+    // Kept with the history row next to the OCR and translation times.
+    bundle.timing.capture_ms = crate::step_timing::ms(capture);
     if bundle.needs_translation() {
         let target = state
             .lenses

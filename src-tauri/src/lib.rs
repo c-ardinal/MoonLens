@@ -62,6 +62,7 @@ pub mod speech;
 #[cfg(windows)]
 mod splash;
 pub mod startup;
+pub mod step_timing;
 pub mod storage;
 pub mod stream;
 pub mod subtitle;

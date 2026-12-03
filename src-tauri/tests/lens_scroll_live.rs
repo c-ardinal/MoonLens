@@ -99,6 +99,7 @@ impl Run<'_> {
             geometry,
             visible: None,
             known: Vec::new(),
+            capture_ms: None,
         };
         let t = Instant::now();
         let tick = self.tracker.tick(frame, false, &env).await.unwrap();

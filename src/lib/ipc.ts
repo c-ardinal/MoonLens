@@ -92,6 +92,14 @@ export interface LensBlock {
    * left, and `line_height` is the column width.
    */
   vertical?: boolean;
+  /** OCR readings of the block before rows were merged (developer setting `developer.ocr_boxes` only). */
+  ocr?: OcrBox[];
+}
+
+/** One OCR reading of a block: `bbox` in the block's pixels, `confidence` 0–1. */
+export interface OcrBox {
+  bbox: [number, number, number, number];
+  confidence: number;
 }
 
 /** Text-only erase picture of a block. */
@@ -450,6 +458,8 @@ export const recordTranslation = (args: {
   provider: string | null;
   model: string | null;
   via_cloud: boolean;
+  /** Time the translation took (ms), kept with the history row. */
+  translate_ms?: number;
 }) => safeInvoke<void>('record_translation', { args });
 
 export const runIntent = (imagePng: Uint8Array) =>
@@ -759,6 +769,16 @@ export interface HistoryEntry {
   model?: string | null;
   /** 本文は先頭のみ（一覧）。全文は `getHistoryEntry`。 */
   truncated?: boolean;
+  /** 処理時間の内訳（記録前の履歴・字幕・PDF は null）。 */
+  timing?: StepTiming | null;
+}
+
+/** 翻訳 1 回の工程別の所要時間（ms）。未経由の工程は null。 */
+export interface StepTiming {
+  capture_ms: number | null;
+  ocr_ms: number | null;
+  decode_ms: number | null;
+  translate_ms: number | null;
 }
 
 /** 履歴の 1 件（全文）。該当なしは null。 */
@@ -954,6 +974,11 @@ export const translationCacheUsage = () =>
 /** 訳文キャッシュの消去。app 省略：全消去。戻り値：消去件数。 */
 export const clearTranslationCache = (app?: string) =>
   safeInvoke<number>('clear_translation_cache', { app: app ?? null }, 0);
+
+/** 開発者設定：訳文キャッシュの不使用（照会・登録の停止）。保存なし、起動時に OFF。 */
+export const translationCacheBypassed = () => safeInvoke<boolean>('translation_cache_bypassed', undefined, false);
+export const setTranslationCacheBypassed = (on: boolean) =>
+  safeInvoke<void>('set_translation_cache_bypassed', { on }, undefined);
 
 /** 本アプリの使用状況（性能表示用、1 回分）。 */
 export interface PerfSample {

@@ -255,6 +255,7 @@ mod tests {
             app: None,
             earlier: vec![],
             on_screen: vec![],
+            timing: Default::default(),
         }
     }
 

@@ -118,6 +118,7 @@ fn bundle(texts: &[String]) -> CaptureFlowResult {
                 erase: None,
                 size_group: None,
                 vertical: false,
+                ocr: Vec::new(),
             })
             .collect(),
         image_size: Some([100, 100]),
@@ -126,6 +127,7 @@ fn bundle(texts: &[String]) -> CaptureFlowResult {
         app: None,
         earlier: Vec::new(),
         on_screen: Vec::new(),
+        timing: Default::default(),
     }
 }
 

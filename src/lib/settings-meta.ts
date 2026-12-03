@@ -688,9 +688,15 @@ const ALL_SECTIONS: Section[] = [
     fields: [
       {
         kind: 'toggle',
-        path: 'developer.perf_overlay',
-        label: 'settings:perf_overlay',
-        help: 'settings:perf_overlay_help'
+        path: 'developer.enabled',
+        label: 'settings:developer_features',
+        help: 'settings:developer_features_help'
+      },
+      {
+        kind: 'toggle',
+        path: 'developer.ocr_boxes',
+        label: 'settings:ocr_boxes',
+        help: 'settings:ocr_boxes_help'
       },
       {
         kind: 'select',

@@ -48,7 +48,7 @@ use crate::{
     pipeline::{CaptureFlowResult, LensBlock, Pipeline, TranslationProgress},
     providers::{Capability, ProviderError, TaskOutput},
     scan_margin::Visible,
-    scroll, translate_plan, user_error,
+    scroll, step_timing, translate_plan, user_error,
 };
 
 /// Longest side of the thumbnail used for change detection.
@@ -159,6 +159,9 @@ pub struct Frame {
     /// Text of the capture known without OCR, in capture pixels (see
     /// [`crate::screen_text`]). Empty: OCR reads everything.
     pub known: Vec<crate::providers::OcrLine>,
+    /// Time taking the picture took, kept with the history row of a
+    /// translation read from it.
+    pub capture_ms: Option<u64>,
 }
 
 /// What the caller supplies to [`Tracker::tick`].
@@ -258,6 +261,21 @@ pub struct Tracker {
     /// shown blocks matched it. The same picture after the move shows
     /// the same text: no OCR, no translation.
     moved_from: Option<Thumb>,
+    /// The text known without OCR ([`Frame::known`]) the last reading
+    /// had, by [`known_key`]. Known text arrives a capture after the
+    /// picture it was read for (`screen_text::Ahead`): text not read
+    /// with yet is a reason to read a picture that did not change.
+    read_known: u64,
+}
+
+/// What [`Frame::known`] says, for comparing two frames.
+fn known_key(known: &[crate::providers::OcrLine]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    for l in known {
+        l.text.hash(&mut h);
+    }
+    h.finish()
 }
 
 /// A reading of new text, kept until the next tick confirms it.
@@ -378,6 +396,10 @@ impl Tracker {
             return Ok(Tick::Moved);
         }
         self.last_geometry = Some(frame.geometry);
+        let known = known_key(&frame.known);
+        // Text the applications reported since the last reading: read
+        // again, the same picture too, so it replaces what OCR read.
+        let fresh_known = !frame.known.is_empty() && known != self.read_known;
         let shown_for = shown_for(env);
         if self.carried_for.0 != env.mode || self.carried_for.1 != shown_for {
             self.carried_for = (env.mode, shown_for.clone());
@@ -397,7 +419,7 @@ impl Tracker {
             if self.moved_from.take().is_some() {
                 self.forget_place();
             }
-        } else if self.same_after_move(&thumb, force, env) {
+        } else if self.same_after_move(&thumb, force || fresh_known, env) {
             return Ok(Tick::Unchanged);
         }
         let previous = self.last_thumb.replace(thumb.clone());
@@ -409,6 +431,7 @@ impl Tracker {
         // follows another application: read and translate again.
         if !changed
             && !force
+            && !fresh_known
             && !language_changed
             && self.pending.is_none()
             && self.shown.stale.is_empty()
@@ -465,16 +488,18 @@ impl Tracker {
             }
         }
 
+        self.read_known = known;
         let picture = fingerprint(&frame.image);
         let (mut bundle, pending_key) = match self.pending.take() {
             // The very picture whose reading waits to settle: OCR would
             // return the same again, so that reading stands.
-            Some(p) if p.picture == picture && !force => (p.bundle, Some(p.key)),
+            Some(p) if p.picture == picture && !force && !fresh_known => (p.bundle, Some(p.key)),
             waiting => {
                 // With known text the whole capture is read again: the
                 // applications report the lines a scroll brought in.
                 // Lines the scroll took out of the capture stay, so a
                 // paragraph partly out of view still reads whole.
+                let started = std::time::Instant::now();
                 let analyzed = match &step {
                     Some(step) if frame.known.is_empty() => {
                         self.read_scrolled(&frame, step, env).await
@@ -490,7 +515,15 @@ impl Tracker {
                     e.to_string()
                 })?;
                 match analyzed {
-                    Ok(bundle) => (bundle, waiting.map(|p| p.key)),
+                    Ok(mut bundle) => {
+                        // A reading waiting to settle keeps these: the
+                        // capture and OCR its translation comes from.
+                        bundle.timing.capture_ms = frame.capture_ms;
+                        if bundle.timing.decode_ms.is_none() {
+                            bundle.timing.ocr_ms = step_timing::ms(started.elapsed());
+                        }
+                        (bundle, waiting.map(|p| p.key))
+                    }
                     Err(e) => {
                         // Still unread: the next tick tries again, also
                         // when the picture holds still from here on.
@@ -525,13 +558,16 @@ impl Tracker {
             decoded.as_deref().map_or(text.as_str(), |d| d)
         );
 
-        // A refresh retries blocks left untranslated (a failed request).
+        // A refresh retries blocks left untranslated (a failed request),
+        // and translates everything again while the translation cache is
+        // bypassed (developer setting: measuring the translator).
         let incomplete = self
             .shown
             .blocks
             .iter()
             .any(|b| !b.same_language && b.translation.is_none());
-        if self.shown.text.as_deref() == Some(key.as_str()) && !(force && incomplete) {
+        let retranslate = incomplete || env.pipeline.translation_cache_bypassed();
+        if self.shown.text.as_deref() == Some(key.as_str()) && !(force && retranslate) {
             // Same text as on screen (only the background changed, or
             // the region moved over the same text): show what was hidden
             // again, at the new positions.
@@ -784,6 +820,9 @@ impl Tracker {
                 }
                 for row in &mut block.lines {
                     *row = scroll::shifted(*row, step.dy);
+                }
+                for o in &mut block.ocr {
+                    o.bbox = scroll::shifted(o.bbox, step.dy);
                 }
             }
             if matches!(fate, scroll::Fate::Covered | scroll::Fate::Changed)
@@ -1062,6 +1101,7 @@ mod tests {
 
     fn block(source: &str, bbox: [f32; 4]) -> LensBlock {
         LensBlock {
+            ocr: Vec::new(),
             bbox,
             line_height: 20.0,
             source: source.into(),
@@ -1081,6 +1121,7 @@ mod tests {
 
     fn erased(source: &str, bbox: [f32; 4]) -> LensBlock {
         LensBlock {
+            ocr: Vec::new(),
             erase: Some(crate::erase::ErasePatch {
                 rect: [0, 0, 1, 1],
                 image: String::new(),
