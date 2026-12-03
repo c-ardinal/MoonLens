@@ -17,7 +17,7 @@ const sample = (gpu) => ({
 });
 const mock = (on, gpu = true) => {
   const m = JSON.parse(MOCK);
-  for (const k of ['get_settings', 'get_default_settings']) m[k].developer = { perf_overlay: k === 'get_settings' && on };
+  for (const k of ['get_settings', 'get_default_settings']) m[k].developer = { ...m[k].developer, perf_overlay: k === 'get_settings' && on };
   m.perf_sample = sample(gpu);
   return JSON.stringify(m);
 };

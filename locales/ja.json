@@ -798,7 +798,6 @@
   "settings:scan_margin": "読取余白",
   "settings:search": "設定を検索",
   "settings:settings_categories": "設定の分類",
-  "settings:settings_for_troubleshooting": "不具合調査用の設定。",
   "settings:settings_shared_by_window_and_audio": "ウィンドウ翻訳・音声翻訳の共通設定。",
   "settings:shared_by_window_and_audio_translation_the": "ウィンドウ翻訳・音声翻訳に共通。ウィンドウ翻訳のツールバーでも一時変更可能。",
   "settings:short_lower_delay_long_more_context_and": "短：低遅延。長：文脈保持・訳質安定。",

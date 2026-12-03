@@ -289,7 +289,7 @@ pub fn collect(settings: &Settings, config_path: &Path) -> Facts {
         gpu_probe: gpu_probe(),
         gpus,
         offload_devices: crate::gpu::offload_devices(),
-        log_level: format!("{:?}", settings.privacy.log_level).to_lowercase(),
+        log_level: format!("{:?}", settings.developer.log_level).to_lowercase(),
         idle_unload_minutes: settings.performance.model_idle_unload_minutes,
         usage: usage_now(),
         models: crate::perf::loaded_models(),
