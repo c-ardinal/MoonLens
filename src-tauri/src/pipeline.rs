@@ -236,6 +236,16 @@ impl Pipeline {
         self.cache.clear(app)
     }
 
+    /// Developer setting: translate every paragraph, without reading or
+    /// writing the translation cache (until the next launch).
+    pub fn set_translation_cache_bypassed(&self, on: bool) {
+        self.cache.set_bypassed(on);
+    }
+
+    pub fn translation_cache_bypassed(&self) -> bool {
+        self.cache.bypassed()
+    }
+
     /// Size of the translation cache on disk.
     pub fn translation_cache_usage(&self) -> anyhow::Result<translation_cache::Usage> {
         self.cache.usage()

@@ -955,6 +955,11 @@ export const translationCacheUsage = () =>
 export const clearTranslationCache = (app?: string) =>
   safeInvoke<number>('clear_translation_cache', { app: app ?? null }, 0);
 
+/** 開発者設定：訳文キャッシュの不使用（照会・登録の停止）。保存なし、起動時に OFF。 */
+export const translationCacheBypassed = () => safeInvoke<boolean>('translation_cache_bypassed', undefined, false);
+export const setTranslationCacheBypassed = (on: boolean) =>
+  safeInvoke<void>('set_translation_cache_bypassed', { on }, undefined);
+
 /** 本アプリの使用状況（性能表示用、1 回分）。 */
 export interface PerfSample {
   /** 本体プロセスの CPU 負荷（全論理 CPU 基準、0〜100）。 */

@@ -830,6 +830,8 @@
   "settings:theme": "Theme",
   "settings:title_sections": "{title} sections",
   "settings:trace": "Trace",
+  "settings:translation_cache_bypass": "Bypass translation cache",
+  "settings:translation_cache_bypass_help": "Translate every time without the cache. Turns off at launch",
   "settings:translation_correction": "Correction",
   "settings:translation_correction_description": "Improves translations by retranslating once a sentence is recognized.",
   "settings:translation_display": "Text style",

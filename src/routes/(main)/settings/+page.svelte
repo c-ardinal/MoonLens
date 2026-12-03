@@ -50,6 +50,7 @@
   import { close as closeToast, undoable } from '$lib/toast.svelte';
   import InferenceDevice from '$lib/components/InferenceDevice.svelte';
   import TranslationCacheUsage from '$lib/components/TranslationCacheUsage.svelte';
+  import TranslationCacheBypass from '$lib/components/TranslationCacheBypass.svelte';
   import { replay, wheelStep, type Effect } from '$lib/pixel/transition';
   import { externalLink } from '$lib/external-link';
 
@@ -498,6 +499,9 @@
                 </SettingRow>
               {/if}
             {/each}
+            {#if shown.section.id === 'developer'}
+              <TranslationCacheBypass />
+            {/if}
           {/if}
           </div>
         </div>

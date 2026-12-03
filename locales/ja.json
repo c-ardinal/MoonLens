@@ -830,6 +830,8 @@
   "settings:theme": "テーマ",
   "settings:title_sections": "{title}の小分類",
   "settings:trace": "トレース",
+  "settings:translation_cache_bypass": "訳文キャッシュの不使用",
+  "settings:translation_cache_bypass_help": "キャッシュの照会・登録を停止し、毎回翻訳。起動時に OFF へ復帰",
   "settings:translation_correction": "訳文補正",
   "settings:translation_correction_description": "認識完了後の再翻訳による訳文の改善。",
   "settings:translation_display": "訳文表示",

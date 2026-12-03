@@ -158,6 +158,8 @@ macro_rules! all_commands {
             ipc::translation_cache_usage,
             ipc::perf_sample,
             ipc::clear_translation_cache,
+            ipc::translation_cache_bypassed,
+            ipc::set_translation_cache_bypassed,
             ipc::list_notices,
             ipc::dismiss_notice,
             ipc::list_config_issues,
