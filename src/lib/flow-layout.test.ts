@@ -204,6 +204,20 @@ describe('flowLayout fill', () => {
     }
   });
 
+  it('enlarges a group member no further than the size the group shares', () => {
+    const r = flowLayout('あ'.repeat(60), {
+      width: 400,
+      height: 132,
+      rows: rows(5),
+      align: 'left',
+      maxFont: 16,
+      fillMax: 16,
+      measure
+    });
+    expect(r.fontSize).toBe(16);
+    expect(r.lines.map((l) => l.text).join('')).toBe('あ'.repeat(60));
+  });
+
   it('does not spread a much shorter translation further than 2.5 × the font', () => {
     // 20 chars at 22.5 px take 2 lines; spreading them over 5 rows would
     // leave 112 px between them.

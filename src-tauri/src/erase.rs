@@ -72,6 +72,10 @@ pub struct Target<'a> {
     pub line_height: f32,
     /// Text colour, used when the picture does not single one out.
     pub foreground: [u8; 3],
+    /// 消去の範囲の上限（表のセルの罫線の内側）。罫線・セル外の画素は不変。
+    pub bounds: Option<Rect>,
+    /// 無地の背景でも消去画像を作成（表のセル：塗りつぶしで罫線・透かしを隠さない）。
+    pub plain_too: bool,
 }
 
 /// Pixel rect, right and bottom exclusive.
@@ -137,11 +141,14 @@ fn plan(img: &RgbaImage, t: &Target<'_>) -> Option<Plan> {
         .filter_map(|(i, r)| {
             let limit = t.limits.get(i).copied().unwrap_or(f32::INFINITY);
             let right = (r[0] + r[2] + margin).min(limit.max(r[0] + r[2]));
-            area_of(
-                [r[0] - margin, r[1] - margin, right, r[1] + r[3] + margin],
-                iw,
-                ih,
-            )
+            let [x0, y0, x1, y1] = [r[0] - margin, r[1] - margin, right, r[1] + r[3] + margin];
+            let [x0, y0, x1, y1] = match t.bounds {
+                Some([bx, by, bw, bh]) => {
+                    [x0.max(bx), y0.max(by), x1.min(bx + bw), y1.min(by + bh)]
+                }
+                None => [x0, y0, x1, y1],
+            };
+            area_of([x0, y0, x1, y1], iw, ih)
         })
         .collect();
     let area = rows.iter().copied().reduce(|a, b| Area {
@@ -188,7 +195,7 @@ fn plan(img: &RgbaImage, t: &Target<'_>) -> Option<Plan> {
         (at(hi) - at(lo), at(0.5))
     };
     let channels: Vec<(i32, i32)> = (0..3).map(|c| spread(0.05, 0.95, &|p| p[c])).collect();
-    if channels.iter().all(|(s, _)| *s < TEXTURED_SPREAD) {
+    if !t.plain_too && channels.iter().all(|(s, _)| *s < TEXTURED_SPREAD) {
         return None;
     }
     let luma = |p: &[i32; 3]| (299 * p[0] + 587 * p[1] + 114 * p[2]) / 1000;
@@ -558,6 +565,8 @@ mod tests {
             limits: &[],
             line_height: 20.0,
             foreground: [255, 255, 255],
+            bounds: None,
+            plain_too: false,
         }
     }
 
@@ -599,6 +608,35 @@ mod tests {
     fn plain_background_keeps_the_box() {
         let img = picture(|_, _| [30, 30, 34]);
         assert_eq!(patch(&img, &target(&[ROW])), None);
+    }
+
+    #[test]
+    fn a_table_cell_erases_its_text_only_and_keeps_the_rules() {
+        // 無地の背景、セルの罫線（x = 10・229、y = 12・47）。
+        let mut img = picture(|_, _| [30, 30, 34]);
+        for (x, y, px) in img.enumerate_pixels_mut() {
+            if x == 10 || x == 229 || y == 12 || y == 47 {
+                *px = Rgba([255, 255, 255, 255]);
+            }
+        }
+        let rows = [ROW];
+        let t = Target {
+            bounds: Some([12.0, 14.0, 216.0, 32.0]),
+            plain_too: true,
+            ..target(&rows)
+        };
+        let p = patch(&img, &t).expect("patch");
+        let [x, y, w, h] = p.rect;
+        assert!(
+            x >= 12 && y >= 14 && x + w <= 228 && y + h <= 46,
+            "{:?}",
+            p.rect
+        );
+        // 文字の画素は背景色で再描画。
+        let out = decode(&p);
+        let px = out.get_pixel(22 - x as u32, 30 - y as u32).0;
+        assert_eq!(px[3], 255);
+        assert!(px[0] < 60, "{px:?}");
     }
 
     #[test]

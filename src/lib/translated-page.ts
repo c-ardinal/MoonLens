@@ -14,11 +14,9 @@ import {
   type BlockPaint,
   type CssRect,
   type FittedSize,
-  type MaskBand
+  type MaskBand,
+  padOf
 } from '$lib/lens-overlay';
-
-/** 箱の余白（描画先の画素、画面の重ね表示と同一）。 */
-const PAD = 2;
 
 /** 1 ブロックの描画内容（描画先の画素、箱の左上が原点）。 */
 export interface BlockLayout {
@@ -30,6 +28,8 @@ export interface BlockLayout {
   weight: number;
   /** 行内の揃え（縦書きの原文を横書きの訳文で描画する場合は中央）。 */
   align: 'left' | 'center' | 'right';
+  /** 箱の余白（描画先の画素）。 */
+  pad: number;
 }
 
 /** 字幅の計測（フォントサイズ 1 px の幅）。 */
@@ -37,6 +37,8 @@ export type MeasureFor = (weight: number) => (text: string) => number;
 
 function rowsOf(b: LensBlock, scale: number): Row[] {
   const [bx, by] = b.bbox;
+  // 箱の余白（描画先の画素、画面の重ね表示と同一）。
+  const PAD = padOf(b);
   return (b.lines ?? []).map(([x, y, w, h], i) => {
     const limit = b.row_limits?.[i];
     return {
@@ -67,6 +69,7 @@ export function pageLayout(result: CaptureFlowResult, scale: number, measureFor:
     const measure = measureFor(weight);
     const columns = !!b.vertical && writesVertically(text);
     const across = !!b.vertical && !columns;
+    const PAD = padOf(b);
     const width = b.bbox[2] / scale + PAD * 2;
     const height = b.bbox[3] / scale + PAD * 2;
     const maxFont = (b.line_height / scale) * 0.9;
@@ -91,14 +94,15 @@ export function pageLayout(result: CaptureFlowResult, scale: number, measureFor:
 
   return plan.map((p) => {
     const cap = caps.get(String(p.i));
-    const layout = cap != null && cap < p.fit.fontSize ? p.flow(p.text, { ...p.options, maxFont: cap }) : p.fit;
+    const layout = cap != null && cap < p.fit.fontSize ? p.flow(p.text, { ...p.options, maxFont: cap, fillMax: cap }) : p.fit;
     return {
-      rect: blockCssRect(p.b, crop, scale, PAD),
-      paint: blockPaint(p.b, scale, PAD),
-      bands: maskBands(p.b, scale, PAD),
+      rect: blockCssRect(p.b, crop, scale),
+      paint: blockPaint(p.b, scale),
+      bands: maskBands(p.b, scale),
       layout,
       weight: p.weight,
-      align: p.b.vertical && !layout.vertical ? 'center' : (p.b.align ?? 'left')
+      align: p.b.vertical && !layout.vertical ? 'center' : (p.b.align ?? 'left'),
+      pad: padOf(p.b)
     };
   });
 }
@@ -173,7 +177,7 @@ async function paintBlock(ctx: CanvasRenderingContext2D, l: BlockLayout, fontFam
     // 行幅を超える訳文：右側の背景を塗り（画面の重ね表示と同一）
     if (line.textWidth > line.width && paint.background !== 'transparent') {
       ctx.fillStyle = paint.background;
-      ctx.fillRect(line.left, line.top, line.textWidth + PAD, line.height);
+      ctx.fillRect(line.left, line.top, line.textWidth + l.pad, line.height);
     }
     const room = Math.max(line.width, line.textWidth);
     const x = l.align === 'center' ? line.left + room / 2 : l.align === 'right' ? line.left + room : line.left;

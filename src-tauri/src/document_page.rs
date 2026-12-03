@@ -5,6 +5,7 @@
 //! テキスト層の無いページ（スキャン画像等）は画像翻訳と同一の経路（OCR）。
 
 use crate::providers::OcrLine;
+use crate::table_rules::Rules;
 use serde::Deserialize;
 
 /// PDF ファイルの読込の上限。
@@ -20,6 +21,52 @@ const MAX_EARLIER: usize = 16;
 pub struct PageLine {
     pub text: String,
     pub bbox: [f32; 4],
+    /// 行を構成する文字列片（2 片以上の行のみ）。表の罫線の位置での分割に使用。
+    #[serde(default)]
+    pub parts: Vec<LinePart>,
+}
+
+/// 行の文字列片：連結時の空白を含む文字列と横方向の範囲（`x`〜`x + w`）。
+#[derive(Debug, Clone, Deserialize)]
+pub struct LinePart {
+    pub text: String,
+    pub x: f32,
+    pub w: f32,
+}
+
+/// 罫線を挟む文字列片の行の分割（セルごとの行へ）。片の無い行・罫線の無い行はそのまま。
+fn split_by_rules(line: &PageLine, rules: &Rules) -> Vec<(String, [f32; 4])> {
+    let spans = rules.split_spans(line.bbox);
+    if spans.len() < 2 || line.parts.len() < 2 {
+        return vec![(line.text.clone(), line.bbox)];
+    }
+    let [_, y, _, h] = line.bbox;
+    spans
+        .iter()
+        .filter_map(|&(a, z)| {
+            let parts: Vec<&LinePart> = line
+                .parts
+                .iter()
+                .filter(|p| {
+                    let c = p.x + p.w / 2.0;
+                    c >= a && c <= z
+                })
+                .collect();
+            let text = parts
+                .iter()
+                .map(|p| p.text.as_str())
+                .collect::<String>()
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ");
+            let x0 = parts.iter().map(|p| p.x).fold(f32::INFINITY, f32::min);
+            let x1 = parts
+                .iter()
+                .map(|p| p.x + p.w)
+                .fold(f32::NEG_INFINITY, f32::max);
+            (!text.is_empty() && x1 > x0).then_some((text, [x0, y, x1 - x0, h]))
+        })
+        .collect()
 }
 
 /// 要求の付帯情報。
@@ -77,13 +124,15 @@ pub fn parse_request(body: &[u8]) -> Result<PageRequest<'_>, String> {
 }
 
 /// テキスト層の行を OCR の行へ変換。空文字・寸法なし・画像外の行は除外。
-pub fn ocr_lines(lines: &[PageLine], width: u32, height: u32) -> Vec<OcrLine> {
+/// 表の罫線（`rules`）を挟む行はセルごとに分割。
+pub fn ocr_lines(lines: &[PageLine], width: u32, height: u32, rules: &Rules) -> Vec<OcrLine> {
     let (w, h) = (width as f32, height as f32);
     lines
         .iter()
-        .filter_map(|l| {
-            let text = l.text.trim();
-            let [x, y, bw, bh] = l.bbox;
+        .flat_map(|l| split_by_rules(l, rules))
+        .filter_map(|(text, bbox)| {
+            let text = text.trim();
+            let [x, y, bw, bh] = bbox;
             if text.is_empty() || !(bw > 0.0 && bh > 0.0) || !x.is_finite() || !y.is_finite() {
                 return None;
             }
@@ -159,6 +208,7 @@ mod tests {
         let line = |text: &str, bbox: [f32; 4]| PageLine {
             text: text.into(),
             bbox,
+            parts: vec![],
         };
         let got = ocr_lines(
             &[
@@ -171,11 +221,46 @@ mod tests {
             ],
             200,
             100,
+            &Rules::default(),
         );
         let texts: Vec<&str> = got.iter().map(|l| l.text.as_str()).collect();
         assert_eq!(texts, ["Title", "edge"]);
         assert_eq!(got[0].bbox, [10.0, 10.0, 100.0, 20.0]);
         assert_eq!(got[1].bbox, [180.0, 90.0, 20.0, 10.0]);
         assert_eq!(got[0].confidence, 1.0);
+    }
+
+    #[test]
+    fn splits_lines_at_table_rules() {
+        use crate::table_rules::Rule;
+        let rule = |pos: f32| Rule {
+            pos,
+            start: 0.0,
+            end: 60.0,
+            thick: 1.0,
+        };
+        let rules = Rules {
+            horizontal: vec![],
+            vertical: vec![rule(50.0), rule(100.0)],
+        };
+        let part = |text: &str, x: f32, w: f32| LinePart {
+            text: text.into(),
+            x,
+            w,
+        };
+        let line = PageLine {
+            text: "rw 13 Calibration Register".into(),
+            bbox: [10.0, 20.0, 180.0, 14.0],
+            parts: vec![
+                part("rw", 10.0, 20.0),
+                part(" 13", 60.0, 20.0),
+                part(" Calibration", 110.0, 50.0),
+                part(" Register", 162.0, 28.0),
+            ],
+        };
+        let got = ocr_lines(&[line], 200, 100, &rules);
+        let texts: Vec<&str> = got.iter().map(|l| l.text.as_str()).collect();
+        assert_eq!(texts, ["rw", "13", "Calibration Register"]);
+        assert_eq!(got[2].bbox, [110.0, 20.0, 80.0, 14.0]);
     }
 }

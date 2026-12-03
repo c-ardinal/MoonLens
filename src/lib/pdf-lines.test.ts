@@ -12,6 +12,17 @@ const piece = (text: string, x: number, y: number, width: number, extra: Partial
 });
 
 describe('buildLines', () => {
+  it('keeps the pieces of a joined line for splitting at table rules', () => {
+    const r = buildLines([piece('rw', 10, 100, 20), piece('13', 50, 100, 20), piece('Register', 90, 100, 80)]);
+    expect(r.lines[0].text).toBe('rw 13 Register');
+    expect(r.lines[0].parts).toEqual([
+      { text: 'rw', x: 10, w: 20 },
+      { text: ' 13', x: 50, w: 20 },
+      { text: ' Register', x: 90, w: 80 }
+    ]);
+    expect(buildLines([piece('alone', 10, 100, 50)]).lines[0].parts).toBeUndefined();
+  });
+
   it('joins pieces on one baseline and adds the space a gap stands for', () => {
     const r = buildLines([piece('Hello', 10, 100, 50), piece('world', 70, 100, 50)]);
     expect(r.lines).toHaveLength(1);

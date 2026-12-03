@@ -92,6 +92,10 @@ export interface LensBlock {
    * left, and `line_height` is the column width.
    */
   vertical?: boolean;
+  /** 段落を囲む表のセル（罫線の内側、`[x, y, w, h]`）。訳文・塗りつぶしはセル外へ不伸長。 */
+  cell?: [number, number, number, number] | null;
+  /** セル内の唯一の段落：`bbox` はセルと同一。塗りつぶしは罫線の手前まで（余白なし）。 */
+  fills_cell?: boolean;
   /** OCR readings of the block before rows were merged (developer setting `developer.ocr_boxes` only). */
   ocr?: OcrBox[];
 }

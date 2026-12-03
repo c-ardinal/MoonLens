@@ -883,7 +883,10 @@ impl Pipeline {
                 ocr_cleanup::restore_word_gaps(&rgba, line);
             }
         }
-        let mut text_blocks = layout::group_lines(&lines);
+        // 表の罫線：罫線越しの段落の連結の禁止・セルへの訳文の収容。
+        let rules =
+            crate::table_rules::Rules::of_pixels(rgba.width(), rgba.height(), rgba.as_raw(), 4);
+        let mut text_blocks = layout::group_lines_with(&lines, &rules);
         let height = img.height() as f32;
         let (view_top, view_bottom) =
             visible.map_or((0.0, height), |v| (v.y as f32, v.y as f32 + v.h as f32));
@@ -931,9 +934,11 @@ impl Pipeline {
         }
         .into_iter();
         let erase_time = std::cell::Cell::new(Duration::ZERO);
+        let cells = table_cells(&rules, &text_blocks);
         let mut blocks: Vec<LensBlock> = text_blocks
             .iter()
-            .map(|b| {
+            .zip(cells)
+            .map(|(b, cell)| {
                 // Colours and stroke weight are read from one row: the
                 // box of a paragraph may also hold a picture beside it.
                 // Of the rows in the picture: a scroll may have taken
@@ -951,7 +956,8 @@ impl Pipeline {
                     true => b.bbox,
                     false => layout::sample_row(&in_picture),
                 };
-                let colors = (b.bbox[2] > 0.0).then(|| layout::estimate_colors(&rgba, sample));
+                let colors = (b.bbox[2] > 0.0)
+                    .then(|| layout::estimate_colors_in(&rgba, sample, cell.map(|(c, _)| c)));
                 // Against the sampled row's own height: the font-size hint
                 // of a block may come from its neighbours (see
                 // `layout::group_lines`).
@@ -973,6 +979,8 @@ impl Pipeline {
                 } else {
                     &b.lines
                 };
+                // セルを満たす段落：罫線・透かしを残し、原文の文字の画素のみ消去。
+                let plain_cell = cell.is_some_and(|(_, alone)| alone);
                 let started = Instant::now();
                 let erase = colors.and_then(|c| {
                     erase::patch(
@@ -982,17 +990,29 @@ impl Pipeline {
                             limits: &row_limits,
                             line_height: b.line_height,
                             foreground: c.foreground,
+                            bounds: cell.filter(|(_, alone)| *alone).map(|(c, _)| c),
+                            plain_too: plain_cell,
                         },
                     )
                 });
                 erase_time.set(erase_time.get() + started.elapsed());
                 // On a picture the erase reads the text colour better.
+                // 無地のセル：コントラスト基準の色（消去の色は透かし等の淡色を誤検出）。
                 let colors = colors.map(|c| layout::BlockColors {
-                    foreground: erase.as_ref().map_or(c.foreground, |e| e.foreground),
+                    foreground: erase
+                        .as_ref()
+                        .filter(|_| !plain_cell)
+                        .map_or(c.foreground, |e| e.foreground),
                     ..c
                 });
                 LensBlock {
-                    bbox: b.bbox,
+                    // セル内の唯一の段落：セルの全体を訳文の範囲へ（罫線の内側で改行・縮小）。
+                    bbox: match cell {
+                        Some((c, true)) => c,
+                        _ => b.bbox,
+                    },
+                    cell: cell.map(|(c, _)| c),
+                    fills_cell: cell.is_some_and(|(_, alone)| alone),
                     line_height: b.line_height,
                     source: b.text.clone(),
                     translation: None,
@@ -1016,6 +1036,7 @@ impl Pipeline {
             blocks.len(),
             erase_time.get().as_secs_f64() * 1e3
         );
+        table_size_groups(&mut blocks);
         if let Some(v) = visible {
             v.to_window(&mut blocks);
         }
@@ -1054,7 +1075,9 @@ impl Pipeline {
     pub fn mark_same_language(bundle: &mut CaptureFlowResult, target: &str) {
         bundle.target_language = Some(target.to_string());
         for b in &mut bundle.blocks {
-            b.same_language = lang::already_in(&b.source, target);
+            // 表のセルの型番・記号・数値（`CAL2_L`・`rw`・`0D`）は原文のまま。
+            b.same_language = lang::already_in(&b.source, target)
+                || (b.cell.is_some() && lang::looks_like_code(&b.source));
             b.translation = b.same_language.then(|| b.source.clone());
             b.from_cache = false;
         }
@@ -1701,11 +1724,106 @@ pub struct LensBlock {
     /// to left, and `line_height` is the column width.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub vertical: bool,
+    /// 段落を囲む表のセル（罫線の内側、`[x, y, w, h]`）。訳文・塗りつぶしはセル外へ不伸長。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cell: Option<[f32; 4]>,
+    /// セル内の唯一の段落：`bbox` はセル（[`Self::cell`]）と同一。塗りつぶしは罫線の手前まで。
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub fills_cell: bool,
     /// The OCR readings the block was made of, before rows were merged.
     /// Filled only while `developer.enabled` and `developer.ocr_boxes`, which
     /// draws them over the window.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ocr: Vec<OcrBox>,
+}
+
+/// 各ブロックを囲むセル（罫線の内側、横書きのみ）と、セル内の唯一のブロックか否か。
+fn table_cells(
+    rules: &crate::table_rules::Rules,
+    blocks: &[layout::TextBlock],
+) -> Vec<Option<(layout::BBox, bool)>> {
+    if rules.vertical.is_empty() || rules.horizontal.is_empty() {
+        return vec![None; blocks.len()];
+    }
+    let cells: Vec<Option<layout::BBox>> = blocks
+        .iter()
+        .map(|b| {
+            (!b.vertical && b.bbox[2] > 0.0)
+                .then(|| rules.cell_of(b.bbox))
+                .flatten()
+        })
+        .collect();
+    let inside = |c: &layout::BBox, b: &layout::BBox| {
+        let (x, y) = (b[0] + b[2] / 2.0, b[1] + b[3] / 2.0);
+        x >= c[0] && x <= c[0] + c[2] && y >= c[1] && y <= c[1] + c[3]
+    };
+    cells
+        .iter()
+        .enumerate()
+        .map(|(i, c)| {
+            c.map(|c| {
+                let alone = blocks
+                    .iter()
+                    .enumerate()
+                    .all(|(j, o)| j == i || !inside(&c, &o.bbox));
+                (c, alone)
+            })
+        })
+        .collect()
+}
+
+/// 表の文字サイズの統一：同一の列・行のセル（罫線の位置の一致）の段落を 1 組へ。
+/// 文字サイズの近い段落（行の高さの比 1.3 倍以内）のみ連結。組の行の高さは中央値。
+fn table_size_groups(blocks: &mut [LensBlock]) {
+    /// 他の組（[`layout::TextBlock::size_group`]）と重複しない組番号の起点。
+    const FIRST_ID: u32 = 1 << 24;
+    let cells: Vec<usize> = (0..blocks.len())
+        .filter(|&i| blocks[i].fills_cell)
+        .collect();
+    if cells.len() < 2 {
+        return;
+    }
+    let mut parent: Vec<usize> = (0..cells.len()).collect();
+    fn root(p: &mut [usize], mut i: usize) -> usize {
+        while p[i] != i {
+            p[i] = p[p[i]];
+            i = p[i];
+        }
+        i
+    }
+    let near = |a: f32, b: f32| (a - b).abs() <= 3.0;
+    for a in 0..cells.len() {
+        for b in a + 1..cells.len() {
+            let (x, y) = (&blocks[cells[a]], &blocks[cells[b]]);
+            let [ax, ay, aw, ah] = x.bbox;
+            let [bx, by, bw, bh] = y.bbox;
+            let column = near(ax, bx) && near(ax + aw, bx + bw);
+            let row = near(ay, by) && near(ay + ah, by + bh);
+            let ratio =
+                x.line_height.max(y.line_height) / x.line_height.min(y.line_height).max(1.0);
+            if (column || row) && ratio <= 1.3 {
+                let (ra, rb) = (root(&mut parent, a), root(&mut parent, b));
+                parent[ra] = rb;
+            }
+        }
+    }
+    let mut groups: std::collections::HashMap<usize, Vec<usize>> = Default::default();
+    for (k, &block) in cells.iter().enumerate() {
+        let r = root(&mut parent, k);
+        groups.entry(r).or_default().push(block);
+    }
+    for (r, members) in groups {
+        if members.len() < 2 {
+            continue;
+        }
+        let mut heights: Vec<f32> = members.iter().map(|&i| blocks[i].line_height).collect();
+        heights.sort_by(f32::total_cmp);
+        let median = heights[heights.len() / 2];
+        for i in members {
+            blocks[i].size_group = Some(FIRST_ID + r as u32);
+            blocks[i].line_height = median;
+        }
+    }
 }
 
 /// One OCR reading of a [`LensBlock`] (see [`LensBlock::ocr`]).
@@ -2135,5 +2253,98 @@ mod ocr_box_tests {
         assert_eq!(of("brown"), vec![0.62]);
         // A reading without text makes no paragraph and no frame.
         assert_eq!(boxes.iter().map(Vec::len).sum::<usize>(), 4);
+    }
+}
+
+#[cfg(test)]
+mod table_tests {
+    use super::*;
+    use crate::table_rules::{Rule, Rules};
+
+    fn cell_block(bbox: [f32; 4], line_height: f32) -> LensBlock {
+        LensBlock {
+            ocr: Vec::new(),
+            bbox,
+            line_height,
+            source: String::new(),
+            translation: None,
+            colors: None,
+            same_language: false,
+            from_cache: false,
+            align: Default::default(),
+            bold: false,
+            lines: vec![],
+            row_limits: vec![],
+            erase: None,
+            size_group: None,
+            vertical: false,
+            cell: Some(bbox),
+            fills_cell: true,
+        }
+    }
+
+    #[test]
+    fn cells_of_a_column_and_a_row_share_one_size() {
+        let mut blocks = vec![
+            cell_block([0.0, 0.0, 100.0, 20.0], 14.0),
+            cell_block([0.0, 22.0, 100.0, 20.0], 15.0),
+            cell_block([102.0, 22.0, 80.0, 20.0], 16.0),
+            // 見出しの大きな文字：別の組。
+            cell_block([0.0, 44.0, 100.0, 40.0], 30.0),
+            LensBlock {
+                fills_cell: false,
+                ..cell_block([300.0, 0.0, 100.0, 20.0], 14.0)
+            },
+        ];
+        table_size_groups(&mut blocks);
+        let g = blocks[0].size_group;
+        assert!(g.is_some());
+        assert!(blocks[1..3]
+            .iter()
+            .all(|b| b.size_group == g && b.line_height == 15.0));
+        assert_eq!(blocks[3].size_group, None);
+        assert_eq!(blocks[4].size_group, None);
+    }
+
+    #[test]
+    fn only_the_single_block_of_a_cell_takes_the_cell() {
+        let h = |pos: f32| Rule {
+            pos,
+            start: 0.0,
+            end: 200.0,
+            thick: 1.0,
+        };
+        let v = |pos: f32| Rule {
+            pos,
+            start: 0.0,
+            end: 100.0,
+            thick: 1.0,
+        };
+        let rules = Rules {
+            horizontal: vec![h(0.0), h(50.0), h(100.0)],
+            vertical: vec![v(0.0), v(200.0)],
+        };
+        let tb = |bbox: [f32; 4]| layout::TextBlock {
+            text: "x".into(),
+            bbox,
+            line_height: 14.0,
+            line_count: 1,
+            align: Default::default(),
+            lines: vec![bbox],
+            size_group: None,
+            vertical: false,
+        };
+        let cells = table_cells(
+            &rules,
+            &[
+                tb([10.0, 10.0, 50.0, 14.0]),
+                tb([10.0, 60.0, 50.0, 14.0]),
+                tb([10.0, 80.0, 50.0, 14.0]),
+            ],
+        );
+        assert_eq!(cells[0], Some(([1.5, 1.5, 197.0, 47.0], true)));
+        // 2 段落のセル：セルは保持、セルの全体への拡張は対象外。
+        assert_eq!(cells[1], Some(([1.5, 51.5, 197.0, 47.0], false)));
+        assert_eq!(cells[2], Some(([1.5, 51.5, 197.0, 47.0], false)));
     }
 }

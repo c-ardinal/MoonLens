@@ -138,6 +138,25 @@ pub fn already_in(text: &str, target: &str) -> bool {
     target == "ja" && c.kana == 0 && c.han > 0 && c.han <= 4 && c.latin == 0
 }
 
+/// 型番・記号・数値の類（`CAL2_L`・`rw`・`0D`・`LSB/g`・`mg/°C`）：空白の無い 1 語で、
+/// `/` で区切った各部が数字・`_` を含むか、英字 2 文字以下。
+/// 表のセルの訳出の対象外の判定。語（`Typical`・`DESCRIPTION`・`YES`・`Input/Output`）は対象外。
+pub fn looks_like_code(text: &str) -> bool {
+    let t = text.trim();
+    if t.is_empty() || t.chars().any(char::is_whitespace) {
+        return false;
+    }
+    if t.chars()
+        .any(|c| c.is_alphabetic() && !c.is_ascii_alphabetic())
+    {
+        return false;
+    }
+    t.split('/').all(|part| {
+        part.chars().any(|c| c.is_ascii_digit() || c == '_')
+            || part.chars().filter(char::is_ascii_alphabetic).count() <= 2
+    })
+}
+
 /// Dominant language over several texts, weighted by UTF-8 length (a
 /// CJK character carries roughly as much as three Latin letters).
 pub fn dominant<'a>(texts: impl IntoIterator<Item = &'a str>) -> Option<&'static str> {
@@ -157,6 +176,38 @@ pub fn dominant<'a>(texts: impl IntoIterator<Item = &'a str>) -> Option<&'static
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn code_like_cells() {
+        for t in [
+            "CAL2_L",
+            "rw",
+            "r",
+            "0D",
+            "00001101",
+            "%/°C",
+            "±2",
+            "mg/°C",
+            "TIMESTAMP_LOW",
+        ] {
+            assert!(looks_like_code(t), "{t}");
+        }
+        for t in [
+            "Typical",
+            "Unit",
+            "Accelerometer",
+            "Board Level",
+            "Comments",
+            "DESCRIPTION",
+            "ENABLED",
+            "YES",
+            "Input/Output",
+            "FIFO",
+            "設定",
+        ] {
+            assert!(!looks_like_code(t), "{t}");
+        }
+    }
 
     #[test]
     fn detects_cjk_scripts() {

@@ -460,7 +460,9 @@ pub async fn translate_document_page(
     .await
     .map_err(|e| e.to_string())?
     .map_err(|_| user_error::coded("error", tr!("file:could_not_read_the_pdf_page")))?;
-    let lines = crate::document_page::ocr_lines(&meta.lines, img.width(), img.height());
+    let rgba = img.to_rgba8();
+    let rules = crate::table_rules::Rules::of_pixels(rgba.width(), rgba.height(), rgba.as_raw(), 4);
+    let lines = crate::document_page::ocr_lines(&meta.lines, img.width(), img.height(), &rules);
     let mut bundle = if lines.is_empty() {
         state
             .pipeline

@@ -136,6 +136,11 @@ impl Visible {
                 e.rect[0] -= self.x;
                 e.rect[1] -= self.y;
             }
+            // セルは右端の制限のみに使用：ウィンドウの範囲への切詰めは不要。
+            if let Some(c) = &mut b.cell {
+                c[0] -= self.x as f32;
+                c[1] -= self.y as f32;
+            }
             // Drawn as read (the window clips them), for the developer
             // view of what OCR found.
             for o in &mut b.ocr {
@@ -203,6 +208,8 @@ mod tests {
             erase: None,
             size_group: None,
             vertical: false,
+            cell: None,
+            fills_cell: false,
         }
     }
 

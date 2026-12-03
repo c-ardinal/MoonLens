@@ -67,7 +67,14 @@ async fn main() -> anyhow::Result<()> {
             meta.earlier = before.clone();
         }
         let img = image::load_from_memory(&png)?;
-        let lines = ocr_lines(&meta.lines, img.width(), img.height());
+        let rgba = img.to_rgba8();
+        let rules = moonlens_lib::table_rules::Rules::of_pixels(
+            rgba.width(),
+            rgba.height(),
+            rgba.as_raw(),
+            4,
+        );
+        let lines = ocr_lines(&meta.lines, img.width(), img.height(), &rules);
         let started = std::time::Instant::now();
         let mut bundle = if lines.is_empty() {
             pipeline.analyze_capture(png).await?
