@@ -92,6 +92,8 @@ export interface LensBlock {
    * left, and `line_height` is the column width.
    */
   vertical?: boolean;
+  /** 表のセル内の段落：`bbox` はセルの罫線の内側。訳文はセル外へ不伸長。 */
+  in_cell?: boolean;
   /** OCR readings of the block before rows were merged (developer setting `developer.ocr_boxes` only). */
   ocr?: OcrBox[];
 }

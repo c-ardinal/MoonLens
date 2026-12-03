@@ -206,12 +206,13 @@ export function splitStreaming(text: string, n: number): (string | null)[] {
  * stopping short of the next block on the same row and of `limitRight`
  * (the right edge of the captured area, in the blocks' coordinates).
  * Multi-row blocks keep their width so paragraphs keep their margins, and
- * vertical text its columns.
+ * vertical text its columns. A block in a table cell stays inside it.
  */
 export function growRoom(blocks: LensBlock[], i: number, limitRight: number): number {
   const b = blocks[i];
   const [x, y, w, h] = b.bbox;
-  if ((b.lines?.length ?? 1) > 1 || b.vertical || w <= 0) return 0;
+  // セル内の段落はセルの罫線の内側（bbox）まで。
+  if ((b.lines?.length ?? 1) > 1 || b.vertical || b.in_cell || w <= 0) return 0;
   let right = Math.min(limitRight, x + w + Math.max(w, h * 8));
   blocks.forEach((o, j) => {
     const [ox, oy, ow, oh] = o.bbox;

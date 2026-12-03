@@ -61,6 +61,12 @@ export interface FlowOptions {
    * its size, like an in-place translator widens the mask.
    */
   grow?: number;
+  /**
+   * Largest font a shorter translation may enlarge to when it fills its
+   * block (default: FILL_GROW × `maxFont`). A size shared by a group (a
+   * table column) caps it, so a short member does not outgrow the rest.
+   */
+  fillMax?: number;
 }
 
 /** Characters that must not start a line (Japanese kinsoku + Latin). */
@@ -290,7 +296,7 @@ export function flowLayout(text: string, o: FlowOptions): FlowResult {
    * largest font and the widest pitch instead.
    */
   const fill = (fs0: number, base: string[]): FlowResult => {
-    const top = Math.max(fs0, Math.floor(fs0 * FILL_GROW * 2) / 2);
+    const top = Math.max(fs0, Math.floor(Math.min(fs0 * FILL_GROW, o.fillMax ?? Infinity) * 2) / 2);
     type Fill = { fs: number; lines: string[]; n: number };
     let best: Fill | null = null;
     let short: Fill | null = null;

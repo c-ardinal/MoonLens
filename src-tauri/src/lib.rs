@@ -71,6 +71,7 @@ pub mod subtitle_filter;
 pub mod subtitle_mouse;
 pub mod subtitle_record;
 pub mod subtitle_revise;
+pub mod table_rules;
 pub mod translate_plan;
 pub mod translation_cache;
 pub mod trigger;

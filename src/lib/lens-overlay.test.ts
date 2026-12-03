@@ -206,6 +206,9 @@ describe('growRoom', () => {
   it('keeps paragraphs at their width', () => {
     expect(growRoom([b([10, 10, 300, 60], 3)], 0, 1000)).toBe(0);
   });
+  it('keeps a label in a table cell inside the cell', () => {
+    expect(growRoom([{ ...b([10, 10, 60, 20]), in_cell: true }], 0, 1000)).toBe(0);
+  });
 });
 
 describe('maskClip', () => {

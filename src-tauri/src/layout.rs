@@ -22,6 +22,7 @@ use image::RgbaImage;
 use serde::{Deserialize, Serialize};
 
 use crate::providers::OcrLine;
+use crate::table_rules::Rules;
 
 /// Axis-aligned rect in image pixels: `[x, y, w, h]`.
 pub type BBox = [f32; 4];
@@ -164,6 +165,12 @@ struct Building {
 /// Lines with an empty/zero bbox (OCR engines that do not report
 /// geometry) are put in a single block so callers still get text.
 pub fn group_lines(lines: &[OcrLine]) -> Vec<TextBlock> {
+    group_lines_with(lines, &Rules::default())
+}
+
+/// [`group_lines`] on a page with table rules: lines a rule stands
+/// between (rows of a table, a caption above the table) never join.
+pub fn group_lines_with(lines: &[OcrLine], rules: &Rules) -> Vec<TextBlock> {
     let usable: Vec<OcrLine> = lines
         .iter()
         .filter(|l| !l.text.trim().is_empty())
@@ -188,7 +195,7 @@ pub fn group_lines(lines: &[OcrLine]) -> Vec<TextBlock> {
     }
 
     let (columns, rows) = split_columns(usable);
-    let mut out = group_rows(rows, false);
+    let mut out = group_rows(rows, false, rules);
     harmonize_line_heights(&mut out);
     // Vertical text: the columns turned into rows (right to left becomes
     // top to bottom, the top of a column its left edge) take the same
@@ -200,12 +207,16 @@ pub fn group_lines(lines: &[OcrLine]) -> Vec<TextBlock> {
             ..l
         })
         .collect();
-    out.extend(group_rows(turned, true).into_iter().map(|b| TextBlock {
-        bbox: from_rows(b.bbox),
-        lines: b.lines.iter().map(|&r| from_rows(r)).collect(),
-        vertical: true,
-        ..b
-    }));
+    out.extend(
+        group_rows(turned, true, &Rules::default())
+            .into_iter()
+            .map(|b| TextBlock {
+                bbox: from_rows(b.bbox),
+                lines: b.lines.iter().map(|&r| from_rows(r)).collect(),
+                vertical: true,
+                ..b
+            }),
+    );
     sort_reading_order(&mut out);
     out
 }
@@ -312,7 +323,7 @@ fn split_columns(lines: Vec<OcrLine>) -> (Vec<OcrLine>, Vec<OcrLine>) {
 /// the rows are turned columns of vertical text, where a paragraph
 /// starts with an indent rather than after a short line (columns of
 /// speech balloons end wherever the letterer broke them).
-fn group_rows(mut usable: Vec<OcrLine>, columns: bool) -> Vec<TextBlock> {
+fn group_rows(mut usable: Vec<OcrLine>, columns: bool, rules: &Rules) -> Vec<TextBlock> {
     if usable.is_empty() {
         return vec![];
     }
@@ -359,6 +370,9 @@ fn group_rows(mut usable: Vec<OcrLine>, columns: bool) -> Vec<TextBlock> {
             } else {
                 right(&b.bbox).max(right(&lb))
             };
+            // 表のセル内の行：折返しの位置はセルの右端（罫線）。
+            let cell = rules.cell_of(b.last).filter(|_| !columns);
+            let reach = cell.map_or(reach, |c| reach.max(c[0] + c[2]));
             let centred = (center(&lb) - center(&b.last)).abs() <= h * 0.75
                 && (lb[0] - b.last[0]).abs() > h * 0.75;
             let indented = lb[0] - b.bbox[0] >= h * 0.5;
@@ -396,15 +410,20 @@ fn group_rows(mut usable: Vec<OcrLine>, columns: bool) -> Vec<TextBlock> {
             // separate columns / UI labels.
             // Short capitalised rows stacked under each other are list
             // items / menu entries, not a wrapped sentence.
+            // セルの右端で折返した行の次の行は続き（見出し・一覧の判定の対象外）。
+            let wrapped_in_cell = cell.is_some() && !ended;
             let list_item = gap > 0.0
                 && (starts_list_item(&line.text)
-                    || (is_list_row(prev_text, &b.last, h) && is_list_row(&line.text, &lb, h)));
+                    || (!wrapped_in_cell
+                        && is_list_row(prev_text, &b.last, h)
+                        && is_list_row(&line.text, &lb, h)));
             if gap <= max_gap
                 && !list_item
                 && gap >= -prev_h * 0.5
                 && (size_ratio <= MAX_LINE_HEIGHT_RATIO || marks_column)
                 && overlap > 0.0
                 && aligned
+                && !rules.separates(b.last, lb)
             {
                 target = Some(i);
                 break;
@@ -1027,6 +1046,43 @@ mod tests {
                 [10.0, 30.0, 200.0, 16.0],
                 [10.0, 50.0, 40.0, 16.0]
             ]
+        );
+    }
+
+    /// 1 列 × 2 行の表：セル（x 0〜200、y 0〜60・60〜100）。
+    fn two_row_table() -> Rules {
+        use crate::table_rules::Rule;
+        let h = |pos: f32| Rule {
+            pos,
+            start: 0.0,
+            end: 200.0,
+            thick: 1.0,
+        };
+        let v = |pos: f32| Rule {
+            pos,
+            start: 0.0,
+            end: 100.0,
+            thick: 1.0,
+        };
+        Rules {
+            horizontal: vec![h(0.0), h(60.0), h(100.0)],
+            vertical: vec![v(0.0), v(200.0)],
+        }
+    }
+
+    #[test]
+    fn table_rows_stay_apart_and_cell_lines_join() {
+        // 上のセル：セルの右端で折返した 2 行（行末に次の語の入る余地は無い）。
+        // 下のセル：罫線を挟む行。
+        let lines = vec![
+            line("Temperature Coefficient of", 6.0, 10.0, 150.0, 16.0),
+            line("Offset (TCO)", 6.0, 30.0, 70.0, 16.0),
+            line("Board Level", 6.0, 70.0, 70.0, 16.0),
+        ];
+        let texts = |b: Vec<TextBlock>| b.into_iter().map(|b| b.text).collect::<Vec<_>>();
+        assert_eq!(
+            texts(group_lines_with(&lines, &two_row_table())),
+            ["Temperature Coefficient of Offset (TCO)", "Board Level"]
         );
     }
 

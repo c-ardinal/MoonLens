@@ -92,7 +92,7 @@
     const flow = columns ? flowColumns : flowLayout;
     const fit = flow(text, options);
 
-    const placed = fontCap < fit.fontSize ? flow(text, { ...options, maxFont: fontCap }) : fit;
+    const placed = fontCap < fit.fontSize ? flow(text, { ...options, maxFont: fontCap, fillMax: fontCap }) : fit;
     layout = placed;
     onlayout?.(placed, fit.fontSize);
   });

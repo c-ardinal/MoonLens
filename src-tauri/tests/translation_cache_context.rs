@@ -116,6 +116,7 @@ fn capture(texts: &[&str], earlier: &[(&str, &str)]) -> CaptureFlowResult {
                 erase: None,
                 size_group: None,
                 vertical: false,
+                in_cell: false,
                 ocr: Vec::new(),
             })
             .collect(),

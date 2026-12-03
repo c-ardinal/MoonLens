@@ -27,6 +27,15 @@ export interface TextPiece {
 export interface PageLine {
   text: string;
   bbox: [number, number, number, number];
+  /** 行を構成する文字列片（2 片以上の行のみ）。本体側で表の罫線の位置での分割に使用。 */
+  parts?: LinePart[];
+}
+
+/** 行の文字列片：連結時の空白を含む文字列と横方向の範囲（`x`〜`x + w`）。 */
+export interface LinePart {
+  text: string;
+  x: number;
+  w: number;
 }
 
 /** 文字の上端・下端（ベースライン基準、文字の高さの比）。 */
@@ -68,6 +77,7 @@ interface Building {
   bottom: number;
   baseline: number;
   size: number;
+  parts: LinePart[];
 }
 
 /** テキスト層の組立結果。 */
@@ -101,7 +111,8 @@ export function buildLines(pieces: TextPiece[]): PageText {
     if (!cur) return;
     const text = cur.text.replace(/\s+/g, ' ').trim();
     if (text) {
-      lines.push({ text, bbox: [cur.left, cur.top, cur.right - cur.left, cur.bottom - cur.top] });
+      const bbox: PageLine['bbox'] = [cur.left, cur.top, cur.right - cur.left, cur.bottom - cur.top];
+      lines.push(cur.parts.length > 1 ? { text, bbox, parts: cur.parts } : { text, bbox });
       chars += countChars(text);
       badChars += text.match(BAD)?.length ?? 0;
     }
@@ -129,8 +140,9 @@ export function buildLines(pieces: TextPiece[]): PageText {
       p.x - c.right <= Math.max(c.size, p.size) * MAX_GAP;
     if (c && joins) {
       const gap = p.x - c.right;
-      if (gap > Math.min(c.size, p.size) * SPACE_GAP && needsSpace(c.text, p.text)) c.text += ' ';
-      c.text += p.text;
+      const space = gap > Math.min(c.size, p.size) * SPACE_GAP && needsSpace(c.text, p.text) ? ' ' : '';
+      c.text += space + p.text;
+      c.parts.push({ text: space + p.text, x: p.x, w: Math.max(p.width, 0) });
       c.left = Math.min(c.left, p.x);
       c.right = Math.max(c.right, right);
       c.top = Math.min(c.top, top);
@@ -138,7 +150,16 @@ export function buildLines(pieces: TextPiece[]): PageText {
       c.size = Math.max(c.size, p.size);
     } else {
       close();
-      cur = { text: p.text, left: p.x, right, top, bottom, baseline: p.y, size: p.size };
+      cur = {
+        text: p.text,
+        left: p.x,
+        right,
+        top,
+        bottom,
+        baseline: p.y,
+        size: p.size,
+        parts: [{ text: p.text, x: p.x, w: Math.max(p.width, 0) }]
+      };
     }
     if (p.eol) close();
   }

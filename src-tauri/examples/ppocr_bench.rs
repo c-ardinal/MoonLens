@@ -75,14 +75,26 @@ fn main() -> anyhow::Result<()> {
                 );
             }
             let rgba = img.to_rgba8();
-            for b in layout::group_lines(&lines) {
+            let rules = moonlens_lib::table_rules::Rules::of_pixels(
+                rgba.width(),
+                rgba.height(),
+                rgba.as_raw(),
+                4,
+            );
+            println!(
+                "rules: {} horizontal, {} vertical",
+                rules.horizontal.len(),
+                rules.vertical.len()
+            );
+            for b in layout::group_lines_with(&lines, &rules) {
                 let colors = layout::estimate_colors(&rgba, b.bbox);
                 let stroke = layout::stroke_ratio(&rgba, b.bbox, colors, b.line_height);
                 println!(
-                    "BLOCK {:?} {:?} stroke={:?}\n  {}",
+                    "BLOCK {:?} {:?} stroke={:?} cell={:?}\n  {}",
                     b.bbox.map(|v| v.round()),
                     b.align,
                     stroke,
+                    rules.cell_of(b.bbox).map(|c| c.map(|v| v.round())),
                     b.text
                 );
             }

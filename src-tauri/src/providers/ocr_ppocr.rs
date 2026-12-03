@@ -994,6 +994,53 @@ pub mod engine {
         pub(super) cut_by: Option<(u32, u32)>,
     }
 
+    /// 検出枠（読取り用の `crop`・報告用の `reported`）の罫線の位置での分割。
+    /// 各区間は罫線の内側の文字の範囲へ縮小。文字の無い区間は除外。
+    pub(super) fn split_at_rules(
+        rules: &crate::table_rules::Rules,
+        luma: &crate::table_rules::Luma,
+        crop: post::DetBox,
+        reported: post::DetBox,
+    ) -> Vec<(post::DetBox, post::DetBox)> {
+        let r = [
+            reported.x0,
+            reported.y0,
+            reported.x1 - reported.x0,
+            reported.y1 - reported.y0,
+        ];
+        let spans = rules.split_spans(r);
+        if spans.len() < 2 {
+            return vec![(crop, reported)];
+        }
+        let (y0, y1) = (reported.y0.max(0.0) as usize, reported.y1.ceil() as usize);
+        spans
+            .into_iter()
+            .filter_map(|(a, z)| {
+                let (i0, i1) = crate::table_rules::ink_span(
+                    luma,
+                    a.max(0.0).ceil() as usize,
+                    z as usize,
+                    y0,
+                    y1,
+                )?;
+                let (i0, i1) = (i0 as f32, i1 as f32);
+                // 読取り用：罫線の内側の余白を保持。報告用：文字の範囲。
+                let pad = (reported.y1 - reported.y0) * 0.25;
+                let piece = post::DetBox {
+                    x0: (i0 - pad).max(a).max(crop.x0),
+                    x1: (i1 + pad).min(z).min(crop.x1),
+                    ..crop
+                };
+                let shown = post::DetBox {
+                    x0: (i0 - 1.0).max(reported.x0),
+                    x1: (i1 + 1.0).min(reported.x1),
+                    ..reported
+                };
+                (piece.x1 - piece.x0 >= 2.0).then_some((piece, shown))
+            })
+            .collect()
+    }
+
     /// See [`Seen::cut_by`].
     pub(super) fn cut_by(rgb: &RgbImage, [x, y, w, h]: [u32; 4]) -> Option<(u32, u32)> {
         (x == 0 || y == 0 || x + w >= rgb.width() || y + h >= rgb.height())
@@ -1481,11 +1528,22 @@ pub mod engine {
             // Crop generously so glyph edges are intact, but report a
             // tighter box: it is what the overlay paints over and what
             // paragraph grouping measures line gaps with.
+            // 表のセルをまたぐ検出（罫線越しに連結した行）は罫線の位置で分割。
+            let luma = crate::table_rules::luma_of(rgb.as_raw(), 3);
+            let luma = crate::table_rules::Luma {
+                w: rgb.width() as usize,
+                h: rgb.height() as usize,
+                px: &luma,
+            };
+            let rules = crate::table_rules::Rules::detect(&luma);
             let detected: Vec<Seen> = boxes
                 .into_iter()
-                .map(|raw| {
+                .flat_map(|raw| {
                     let b = post::unclip(&raw, p.unclip_ratio, fw, fh);
                     let reported = post::unclip(&raw, REPORT_UNCLIP_RATIO, fw, fh);
+                    split_at_rules(&rules, &luma, b, reported)
+                })
+                .map(|(b, reported)| {
                     let x = b.x0.floor() as u32;
                     let y = b.y0.floor() as u32;
                     let w = (b.x1.ceil() as u32).min(rgb.width()).saturating_sub(x);
