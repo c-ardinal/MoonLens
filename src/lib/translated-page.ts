@@ -9,12 +9,15 @@ import {
   blockPaint,
   groupFontCaps,
   growRoom,
+  fontOf,
   maskBands,
   sizeGroupKey,
+  textLook,
   type BlockPaint,
   type CssRect,
   type FittedSize,
   type MaskBand,
+  type TextLook,
   padOf
 } from '$lib/lens-overlay';
 
@@ -25,15 +28,16 @@ export interface BlockLayout {
   /** 箱の切抜き（画像の横の行）。空：箱全体。 */
   bands: MaskBand[];
   layout: FlowResult;
-  weight: number;
+  /** 原文準拠の書式（ウェイト・字幅・斜体）。 */
+  look: TextLook;
   /** 行内の揃え（縦書きの原文を横書きの訳文で描画する場合は中央）。 */
   align: 'left' | 'center' | 'right';
   /** 箱の余白（描画先の画素）。 */
   pad: number;
 }
 
-/** 字幅の計測（フォントサイズ 1 px の幅）。 */
-export type MeasureFor = (weight: number) => (text: string) => number;
+/** 字幅の計測（フォントサイズ 1 px の幅、字幅の倍率は適用前）。 */
+export type MeasureFor = (look: TextLook) => (text: string) => number;
 
 function rowsOf(b: LensBlock, scale: number): Row[] {
   const [bx, by] = b.bbox;
@@ -65,14 +69,15 @@ export function pageLayout(result: CaptureFlowResult, scale: number, measureFor:
 
   const plan = drawn.map(({ b, i }) => {
     const text = b.translation ?? '';
-    const weight = b.bold ? 700 : 500;
-    const measure = measureFor(weight);
+    const look = textLook(b, scale);
+    const plain = measureFor(look);
+    const measure = (t: string) => plain(t) * look.stretch;
     const columns = !!b.vertical && writesVertically(text);
     const across = !!b.vertical && !columns;
     const PAD = padOf(b);
     const width = b.bbox[2] / scale + PAD * 2;
     const height = b.bbox[3] / scale + PAD * 2;
-    const maxFont = (b.line_height / scale) * 0.9;
+    const maxFont = look.maxFont;
     const options = {
       width,
       height,
@@ -84,7 +89,7 @@ export function pageLayout(result: CaptureFlowResult, scale: number, measureFor:
     } as const;
     const flow = columns ? flowColumns : flowLayout;
     const fit = flow(text, options);
-    return { b, i, text, weight, flow, options, fit, across };
+    return { b, i, text, look, flow, options, fit, across };
   });
 
   const fits = new Map<string, FittedSize>(
@@ -100,7 +105,7 @@ export function pageLayout(result: CaptureFlowResult, scale: number, measureFor:
       paint: blockPaint(p.b, scale),
       bands: maskBands(p.b, scale),
       layout,
-      weight: p.weight,
+      look: p.look,
       align: p.b.vertical && !layout.vertical ? 'center' : (p.b.align ?? 'left'),
       pad: padOf(p.b)
     };
@@ -160,7 +165,7 @@ async function paintBlock(ctx: CanvasRenderingContext2D, l: BlockLayout, fontFam
     ctx.fillRect(0, 0, rect.width, rect.height);
   }
   const size = layout.fontSize;
-  ctx.font = `${l.weight} ${size}px ${fontFamily}`;
+  ctx.font = fontOf(l.look, size, fontFamily);
   ctx.textBaseline = 'middle';
   for (const line of layout.lines) {
     if (layout.vertical) {
@@ -183,7 +188,13 @@ async function paintBlock(ctx: CanvasRenderingContext2D, l: BlockLayout, fontFam
     const x = l.align === 'center' ? line.left + room / 2 : l.align === 'right' ? line.left + room : line.left;
     ctx.textAlign = l.align === 'center' ? 'center' : l.align === 'right' ? 'right' : 'left';
     ctx.fillStyle = paint.color;
-    drawText(ctx, line.text, x, line.top + line.height / 2, paint.outline, size);
+    // 長体：行の起点を基準に横方向へ縮小。
+    const squeeze = l.look.stretch;
+    ctx.save();
+    ctx.translate(x, 0);
+    ctx.scale(squeeze, 1);
+    drawText(ctx, line.text, 0, line.top + line.height / 2, paint.outline, size);
+    ctx.restore();
   }
   ctx.restore();
 }
@@ -220,8 +231,8 @@ export async function paintTranslation(
   const scale = result.image_size[0] / canvas.width;
   const probe = document.createElement('canvas').getContext('2d');
   if (!probe) throw new Error('canvas unavailable');
-  const measureFor: MeasureFor = (weight) => {
-    const font = `${weight} 100px ${fontFamily}`;
+  const measureFor: MeasureFor = (look) => {
+    const font = fontOf(look, 100, fontFamily);
     return (text) => {
       probe.font = font;
       return probe.measureText(text).width / 100;

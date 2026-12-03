@@ -56,6 +56,11 @@ pub struct Item {
     pub foreground: [u8; 3],
     #[serde(default)]
     pub bold: bool,
+    /// Font weight, 100 to 900. 0: from `bold`.
+    #[serde(default)]
+    pub weight: u16,
+    #[serde(default)]
+    pub italic: bool,
     /// Font family name. Empty: the default font.
     #[serde(default)]
     pub font: String,
@@ -82,6 +87,8 @@ impl Default for Item {
             background: [0; 3],
             foreground: [0; 3],
             bold: false,
+            weight: 0,
+            italic: false,
             font: String::new(),
             opacity: opaque(),
             font_px: 0.0,

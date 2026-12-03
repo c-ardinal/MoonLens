@@ -23,11 +23,16 @@ async fn main() -> anyhow::Result<()> {
         .try_init();
     let tmp = tempfile::tempdir()?;
     // `MOONLENS_TARGET=fr` translates into another language than the default.
+    let mut config = String::new();
     if let Ok(lang) = std::env::var("MOONLENS_TARGET") {
-        std::fs::write(
-            tmp.path().join("config.toml"),
-            format!("[subtitle]\ntarget_language = \"{lang}\"\n"),
-        )?;
+        config += &format!("[subtitle]\ntarget_language = \"{lang}\"\n");
+    }
+    // `MOONLENS_OCR_BOXES=1` adds each block's OCR readings and confidences.
+    if std::env::var_os("MOONLENS_OCR_BOXES").is_some() {
+        config += "[developer]\nenabled = true\nocr_boxes = true\n";
+    }
+    if !config.is_empty() {
+        std::fs::write(tmp.path().join("config.toml"), config)?;
     }
     let store = Arc::new(SettingsStore::load_from(tmp.path().join("config.toml"))?);
     let plugins = Arc::new(PluginRegistry::load_from(

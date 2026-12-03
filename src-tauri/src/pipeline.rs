@@ -30,7 +30,7 @@ use crate::{
     },
     step_timing::{self, StepTiming},
     storage::Storage,
-    translate_plan,
+    text_style, translate_plan,
     translation_cache::{self, CachedTranslation, DiskCache, Lookup, TranslationCache},
 };
 
@@ -928,8 +928,10 @@ impl Pipeline {
         }
 
         let developer = self.settings.snapshot().developer.clone();
+        let readings = ocr_boxes_of(&lines, &text_blocks);
+        let decorative = decorative_blocks(&text_blocks, &readings);
         let mut ocr_boxes = match developer.enabled && developer.ocr_boxes {
-            true => ocr_boxes_of(&lines, &text_blocks),
+            true => readings,
             false => Vec::new(),
         }
         .into_iter();
@@ -938,7 +940,8 @@ impl Pipeline {
         let mut blocks: Vec<LensBlock> = text_blocks
             .iter()
             .zip(cells)
-            .map(|(b, cell)| {
+            .zip(decorative)
+            .map(|((b, cell), decorative)| {
                 // Colours and stroke weight are read from one row: the
                 // box of a paragraph may also hold a picture beside it.
                 // Of the rows in the picture: a scroll may have taken
@@ -969,6 +972,11 @@ impl Pipeline {
                 let bold = colors.is_some_and(|c| {
                     layout::looks_bold(&b.text, layout::stroke_ratio(&rgba, sample, c, row_height))
                 });
+                // 原文の書式（文字サイズ・ウェイト・字幅・斜体）。縦書きは対象外。
+                let metrics = colors
+                    .filter(|_| !b.vertical && !in_picture.lines.is_empty())
+                    .and_then(|c| text_style::measure(&rgba, sample, c));
+                let style = metrics.map(|m| text_style::estimate(&m, &b.text, &in_picture.lines));
                 let row_limits = colors
                     .map(|c| layout::row_limits(&rgba, b, c.background))
                     .unwrap_or_default();
@@ -1021,6 +1029,8 @@ impl Pipeline {
                     from_cache: false,
                     align: b.align,
                     bold,
+                    style,
+                    decorative,
                     lines: b.lines.clone(),
                     row_limits,
                     erase,
@@ -1077,6 +1087,7 @@ impl Pipeline {
         for b in &mut bundle.blocks {
             // 表のセルの型番・記号・数値（`CAL2_L`・`rw`・`0D`）は原文のまま。
             b.same_language = lang::already_in(&b.source, target)
+                || b.decorative
                 || (b.cell.is_some() && lang::looks_like_code(&b.source));
             b.translation = b.same_language.then(|| b.source.clone());
             b.from_cache = false;
@@ -1730,6 +1741,12 @@ pub struct LensBlock {
     /// セル内の唯一の段落：`bbox` はセル（[`Self::cell`]）と同一。塗りつぶしは罫線の手前まで。
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub fills_cell: bool,
+    /// 原文の書式の推定値（`None`：推定不可）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub style: Option<text_style::TextStyle>,
+    /// ロゴ等の装飾文字（大型かつ低信頼度の読取り）：訳文で上書きせず原文のまま。
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub decorative: bool,
     /// The OCR readings the block was made of, before rows were merged.
     /// Filled only while `developer.enabled` and `developer.ocr_boxes`, which
     /// draws them over the window.
@@ -1832,6 +1849,31 @@ pub struct OcrBox {
     /// `[x, y, w, h]`, the same pixels as the block's `bbox`.
     pub bbox: [f32; 4],
     pub confidence: f32,
+}
+
+/// ロゴ等の装飾文字の段落：1 行、読取りの信頼度 0.8 未満、かつ文字の高さが
+/// 画面内の段落の行の高さの中央値の 2 倍以上。装飾書体の誤読（`PeKMoN`）を
+/// 訳文で上書きすると判読性を損なうため、原文のまま表示。
+fn decorative_blocks(blocks: &[layout::TextBlock], readings: &[Vec<OcrBox>]) -> Vec<bool> {
+    let mut heights: Vec<f32> = blocks.iter().map(|b| b.line_height).collect();
+    heights.sort_unstable_by(f32::total_cmp);
+    // 下側の中央値：大型の文字が多い画面（ゲームのタイトル）でも本文の高さを基準へ。
+    let median = heights
+        .get(heights.len().saturating_sub(1) / 2)
+        .copied()
+        .unwrap_or(0.0);
+    blocks
+        .iter()
+        .zip(readings)
+        .map(|(b, r)| {
+            let confidence = r.iter().map(|o| o.confidence).fold(1.0, f32::min);
+            blocks.len() > 1
+                && b.line_count == 1
+                && !b.vertical
+                && confidence < 0.8
+                && b.line_height >= median * 2.0
+        })
+        .collect()
 }
 
 /// The OCR readings of each block: a reading belongs to the first block
@@ -2280,6 +2322,8 @@ mod table_tests {
             vertical: false,
             cell: Some(bbox),
             fills_cell: true,
+            style: None,
+            decorative: false,
         }
     }
 
@@ -2346,5 +2390,52 @@ mod table_tests {
         // 2 段落のセル：セルは保持、セルの全体への拡張は対象外。
         assert_eq!(cells[1], Some(([1.5, 51.5, 197.0, 47.0], false)));
         assert_eq!(cells[2], Some(([1.5, 51.5, 197.0, 47.0], false)));
+    }
+}
+
+#[cfg(test)]
+mod decorative_tests {
+    use super::*;
+
+    fn row(text: &str, h: f32) -> layout::TextBlock {
+        layout::TextBlock {
+            text: text.into(),
+            bbox: [0.0, 0.0, h * 4.0, h],
+            line_height: h,
+            line_count: 1,
+            align: layout::Align::Left,
+            lines: vec![[0.0, 0.0, h * 4.0, h]],
+            size_group: None,
+            vertical: false,
+        }
+    }
+
+    fn read(confidence: f32) -> Vec<OcrBox> {
+        vec![OcrBox {
+            bbox: [0.0; 4],
+            confidence,
+        }]
+    }
+
+    #[test]
+    fn a_large_misread_logo_keeps_its_source() {
+        // ゲームのタイトル画面：ロゴ（誤読・大型）、題名（大型・正読）、本文。
+        let blocks = [
+            row("PeKMoN", 126.0),
+            row("THE LAST FIRE RED", 86.0),
+            row("PRESS START", 25.0),
+            row("© 2021", 25.0),
+        ];
+        let readings = [read(0.66), read(0.96), read(1.0), read(0.98)];
+        assert_eq!(
+            decorative_blocks(&blocks, &readings),
+            [true, false, false, false]
+        );
+        // 本文と同程度の大きさの誤読は対象外（訳文で上書き）。
+        let small = [row("Setfings", 25.0), row("PRESS START", 25.0)];
+        assert_eq!(
+            decorative_blocks(&small, &[read(0.6), read(1.0)]),
+            [false, false]
+        );
     }
 }

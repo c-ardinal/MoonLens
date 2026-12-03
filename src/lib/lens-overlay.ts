@@ -69,6 +69,36 @@ export function padOf(block: LensBlock): number {
   return block.fills_cell ? 0 : 2;
 }
 
+/** 訳文の書式：原文の推定値（`style`）から算出、推定不可の場合は行の高さ・太字判定から。 */
+export interface TextLook {
+  /** 文字サイズの上限（CSS px）。 */
+  maxFont: number;
+  /** CSS の font-weight。 */
+  weight: number;
+  /** 字幅の倍率（長体：1 未満）。 */
+  stretch: number;
+  italic: boolean;
+}
+
+/**
+ * 原文に準拠した訳文の書式。`weight`：利用者の指定（null：原文準拠）。
+ * 原文の細字・標準（400 以下）は判読性のため 500。縦書きの原文は字幅・斜体の対象外。
+ */
+export function textLook(block: LensBlock, scale: number, weight: number | null = null): TextLook {
+  const s = block.style;
+  return {
+    maxFont: (s ? s.font_px : block.line_height * 0.9) / scale,
+    weight: weight ?? (s ? Math.max(500, s.weight) : block.bold ? 700 : 500),
+    stretch: block.vertical ? 1 : (s?.stretch ?? 1),
+    italic: !block.vertical && !!s?.italic
+  };
+}
+
+/** canvas・CSS の font 指定（`font-style font-weight size family`）。 */
+export function fontOf(look: TextLook, size: number, family: string): string {
+  return `${look.italic ? 'italic ' : ''}${look.weight} ${size}px ${family}`;
+}
+
 export function blockCssRect(block: LensBlock, crop: FrameRect, scale: number, pad = padOf(block)): CssRect {
   const [bx, by, bw, bh] = block.bbox;
   return {
@@ -221,7 +251,8 @@ export function growRoom(blocks: LensBlock[], i: number, limitRight: number): nu
   const [x, y, w, h] = b.bbox;
   // セルを満たす段落は伸長なし（bbox = セル）。
   if ((b.lines?.length ?? 1) > 1 || b.vertical || b.fills_cell || w <= 0) return 0;
-  let right = Math.min(limitRight, x + w + Math.max(w, h * 8));
+  // 範囲の右端（ウィンドウ・画像の端）の手前まで：文字が端へ接触・欠損しない余白。
+  let right = Math.min(limitRight - h * 0.2, x + w + Math.max(w, h * 8));
   // セル内の段落はセルの右端（罫線）の手前まで。
   if (b.cell) right = Math.min(right, b.cell[0] + b.cell[2] - h * 0.2);
   blocks.forEach((o, j) => {
