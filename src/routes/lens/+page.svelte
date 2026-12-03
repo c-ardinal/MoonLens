@@ -688,6 +688,8 @@
       // 待機中の配置・大きさの変更（割当て先の範囲・モニターの倍率）を反映
       vw = window.innerWidth;
       dpr = window.devicePixelRatio || 1;
+      // 待機中に他のウィンドウで変更された訳文の配置（共有の既定値）を再読込
+      placement = loadPlacement();
     }
     reportInsets();
     const onResize = () => (vw = window.innerWidth);
