@@ -2661,16 +2661,20 @@ pub async fn capture_lens_now(
     let app_clone = app.clone();
     let id_clone = id.clone();
     let options = lens::GrabOptions::of(&state.settings.snapshot()).once();
+    let started = std::time::Instant::now();
     let (png, visible, known) = tokio::task::spawn_blocking(move || {
         lens::capture_lens(&app_clone, &lenses, &id_clone, options)
     })
     .await
     .map_err(|e| e.to_string())?
     .map_err(|e| e.to_string())?;
+    let capture = started.elapsed();
     let (mut bundle, _) = pipeline
         .analyze_capture_known(png, Some(visible), &known)
         .await
         .map_err(|e| user_error::provider(&e, Capability::Ocr))?;
+    // Kept with the history row next to the OCR and translation times.
+    bundle.timing.capture_ms = crate::step_timing::ms(capture);
     if bundle.needs_translation() {
         let target = state
             .lenses
