@@ -634,8 +634,7 @@ impl Default for PerformanceSettings {
 pub struct DeveloperSettings {
     /// Developer features at once, such as the usage overlay at the
     /// bottom-left of the main window (`perf.rs`). Was `perf_overlay`
-    /// while the overlay was the only one.
-    #[serde(alias = "perf_overlay")]
+    /// while the overlay was the only one (see `rules.rs`).
     pub enabled: bool,
     /// Frames of the paragraphs and OCR readings (with confidence) over
     /// every window translation, for looking into missed text and
