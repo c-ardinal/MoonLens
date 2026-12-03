@@ -1,0 +1,239 @@
+name: unix-e2e
+
+# Screen → OCR → translation and live subtitles on a real desktop, on
+# macOS and Linux: the counterpart of the `lens-e2e` job in
+# `windows.yml`. Linux runs under Xvfb (X11); macOS on the hosted Apple
+# silicon runner. Neither runner has a usable GPU, so translation runs
+# on the CPU.
+#
+# Like the Windows job (30+ minutes), it runs only on PRs into `main` /
+# `release`, on PRs labelled `lens-e2e` (all platforms) or
+# `lens-e2e:linux` / `lens-e2e:macos` (that platform only), and on
+# manual runs. Never on ordinary `develop` PRs.
+#
+# Captures, report, app screenshot and log are uploaded as the
+# `lens-e2e-<os>` artifact.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: unix-e2e-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.action != 'labeled' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  CARGO_NET_GIT_FETCH_WITH_CLI: 'true'
+  # Release speed for OCR / llama.cpp without the shipping profile's
+  # full LTO link time.
+  CARGO_PROFILE_RELEASE_LTO: 'false'
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+
+jobs:
+  lens-e2e:
+    name: lens e2e (${{ matrix.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: linux
+            os: ubuntu-latest
+            models: ~/.local/share/io.moonlens.app/models
+            logs: ~/.local/share/io.moonlens.app/logs
+          - name: macos
+            os: macos-latest
+            models: ~/Library/Application Support/io.moonlens.app/models
+            logs: ~/Library/Application Support/io.moonlens.app/logs
+    # Adding some other label to a PR re-runs nothing.
+    if: >-
+      (github.event.action != 'labeled' || startsWith(github.event.label.name, 'lens-e2e'))
+      && (github.event_name == 'workflow_dispatch'
+      || github.base_ref == 'main'
+      || github.base_ref == 'release'
+      || contains(github.event.pull_request.labels.*.name, 'lens-e2e')
+      || contains(github.event.pull_request.labels.*.name, 'lens-e2e:linux')
+      || contains(github.event.pull_request.labels.*.name, 'lens-e2e:macos'))
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    env:
+      MOONLENS_E2E_OUT: ${{ github.workspace }}/e2e-out
+    steps:
+      # A platform label runs that platform only (the matrix `if` cannot
+      # see `matrix`, so the other platform ends here).
+      - name: Platform selected
+        id: on
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.base_ref }}
+          LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+        run: |
+          run=false
+          if [ "$EVENT" != pull_request ] || [ "$BASE" = main ] || [ "$BASE" = release ] \
+             || echo "$LABELS" | grep -q '"lens-e2e"' \
+             || echo "$LABELS" | grep -q '"lens-e2e:${{ matrix.name }}"'; then
+            run=true
+          fi
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+          echo "run on ${{ matrix.name }}: $run"
+
+      - uses: actions/checkout@v5
+        if: steps.on.outputs.run == 'true'
+
+      - name: Free disk space (linux)
+        if: steps.on.outputs.run == 'true' && matrix.name == 'linux'
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android \
+            /usr/local/share/boost /opt/ghc \
+            /opt/hostedtoolcache/CodeQL || true
+          sudo apt-get clean
+
+      # Build deps as in build.yml, plus the X server, Tk for the image
+      # window (scripts/e2e/show-image.py) and ImageMagick for the
+      # desktop screenshot. No Vulkan driver: the runner has no GPU, and
+      # the app must start and translate on the CPU without one.
+      - name: Linux system deps
+        if: steps.on.outputs.run == 'true' && matrix.name == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev \
+            patchelf libxdo-dev libasound2-dev libsoup-3.0-dev \
+            libpipewire-0.3-dev libspa-0.2-dev libgbm-dev \
+            libwayland-dev libegl1-mesa-dev libdrm-dev libxkbcommon-dev \
+            libvulkan-dev glslc spirv-headers \
+            xvfb x11-utils python3-tk imagemagick dbus-x11
+
+      - name: Start the X server (linux)
+        if: steps.on.outputs.run == 'true' && matrix.name == 'linux'
+        run: |
+          Xvfb :99 -screen 0 1920x1080x24 -nolisten tcp &
+          echo "DISPLAY=:99" >> "$GITHUB_ENV"
+          for _ in $(seq 1 50); do xdpyinfo -display :99 >/dev/null 2>&1 && break; sleep 0.2; done
+          xdpyinfo -display :99 | grep dimensions
+
+      # Python with Tk for the image window (the system Python on the
+      # macOS runner has no usable Tk).
+      - uses: actions/setup-python@v5
+        if: steps.on.outputs.run == 'true' && matrix.name == 'macos'
+        with:
+          python-version: '3.12'
+      - name: Python for the image window (macos)
+        if: steps.on.outputs.run == 'true' && matrix.name == 'macos'
+        run: |
+          python -c "import tkinter; print('Tk', tkinter.TkVersion)"
+          echo "MOONLENS_E2E_PYTHON=$(command -v python)" >> "$GITHUB_ENV"
+
+      # Whether this runner lets a process read the screen at all (the
+      # screen recording permission on macOS). The picture is kept.
+      - name: Screen capture permission (macos)
+        if: steps.on.outputs.run == 'true' && matrix.name == 'macos'
+        continue-on-error: true
+        run: |
+          mkdir -p "$MOONLENS_E2E_OUT"
+          screencapture -x "$MOONLENS_E2E_OUT/runner-desktop.png"
+          ls -l "$MOONLENS_E2E_OUT/runner-desktop.png"
+          system_profiler SPDisplaysDataType | sed -n '1,30p'
+
+      - uses: dtolnay/rust-toolchain@stable
+        if: steps.on.outputs.run == 'true'
+
+      - uses: Swatinem/rust-cache@v2
+        if: steps.on.outputs.run == 'true'
+        with:
+          workspaces: src-tauri
+          key: e2e-${{ matrix.name }}
+          save-if: ${{ github.ref == 'refs/heads/main' || github.ref == 'refs/heads/release' }}
+
+      # The real frontend, so the release app started below is the app
+      # users get (minus the package).
+      - uses: actions/setup-node@v5
+        if: steps.on.outputs.run == 'true'
+        with:
+          node-version: 22
+          cache: npm
+      - name: Frontend build
+        if: steps.on.outputs.run == 'true'
+        run: |
+          npm ci
+          npm run build
+
+      - name: Cache models
+        if: steps.on.outputs.run == 'true'
+        uses: actions/cache@v4
+        with:
+          path: ${{ matrix.models }}
+          key: moonlens-models-${{ matrix.name }}-v1
+
+      - name: Download models
+        if: steps.on.outputs.run == 'true'
+        working-directory: src-tauri
+        run: cargo run --release --locked --example fetch_models
+
+      - name: Screen → OCR → translation
+        if: steps.on.outputs.run == 'true'
+        working-directory: src-tauri
+        run: cargo test --release --locked --test lens_screen_unix_live -- --ignored --nocapture
+
+      # Recorded speech fed to the subtitle loop (recognition and
+      # translation). Loopback capture of what the computer plays is
+      # covered on Windows only.
+      - name: Speech → subtitles
+        if: always() && steps.on.outputs.run == 'true'
+        working-directory: src-tauri
+        run: cargo test --release --locked --test subtitle_live -- --ignored --nocapture --test-threads 1
+
+      - name: Build the release app
+        if: always() && steps.on.outputs.run == 'true'
+        working-directory: src-tauri
+        run: cargo build --release --locked --bin moonlens
+
+      # Start the release binary, let it warm up, keep a screenshot of
+      # the desktop and require a non-empty log with the start line.
+      - name: Release app starts and writes its log
+        if: always() && steps.on.outputs.run == 'true'
+        shell: bash
+        env:
+          LOGS: ${{ matrix.logs }}
+        run: |
+          logs="${LOGS/#\~/$HOME}"
+          log="$logs/moonlens.log"
+          rm -f "$log"
+          mkdir -p "$MOONLENS_E2E_OUT"
+          if [ "${{ matrix.name }}" = linux ]; then
+            dbus-launch src-tauri/target/release/moonlens > "$MOONLENS_E2E_OUT/app-stdout.txt" 2>&1 &
+          else
+            src-tauri/target/release/moonlens > "$MOONLENS_E2E_OUT/app-stdout.txt" 2>&1 &
+          fi
+          pid=$!
+          sleep 45
+          if [ "${{ matrix.name }}" = linux ]; then
+            import -window root "$MOONLENS_E2E_OUT/app-desktop.png" || true
+          else
+            screencapture -x "$MOONLENS_E2E_OUT/app-desktop.png" || true
+          fi
+          alive=false; kill -0 "$pid" 2>/dev/null && alive=true
+          kill "$pid" 2>/dev/null || true
+          sleep 2
+          kill -9 "$pid" 2>/dev/null || true
+          [ -f "$log" ] && cp "$log" "$MOONLENS_E2E_OUT/"
+          echo "app still running after 45 s: $alive"
+          [ -f "$log" ] || { echo "::error::no log file at $log"; exit 1; }
+          echo "log size: $(wc -c < "$log") bytes"
+          cat "$log"
+          grep -Eq 'MoonLens .* start' "$log" || { echo "::error::log lacks the start line"; exit 1; }
+          [ "$alive" = true ] || { echo "::error::app exited within 45 s"; exit 1; }
+
+      - name: Upload results
+        if: always() && steps.on.outputs.run == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: lens-e2e-${{ matrix.name }}
+          path: e2e-out
+          if-no-files-found: warn
