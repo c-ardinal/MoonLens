@@ -205,19 +205,14 @@
         if (paused) break;
       } catch (e) {
         const cancelled = String(e).includes('cancelled');
-        if (cancelled && paused) {
-          states = { ...states, [k]: 'pause' };
-          break;
-        }
-        states = { ...states, [k]: cancelled ? 'cancel' : 'error' };
+        states = { ...states, [k]: cancelled ? (paused ? 'pause' : 'cancel') : 'error' };
         if (!cancelled) errors = { ...errors, [k]: errorText(e) };
+        // 一時停止の要求中：失敗時も後続の取得を開始せず停止
+        if (paused) break;
       }
     }
     current = null;
-    if (paused) {
-      running = false;
-      return;
-    }
+    // 一時停止時も取得済みの選択は反映（開始の押下で設定を完了するため）
     try {
       await applySelection(done);
     } catch (e) {
