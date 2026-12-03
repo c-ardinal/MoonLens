@@ -98,6 +98,7 @@ jobs:
       - name: i18n lint
         run: |
           node --test scripts/i18n-lint.test.mjs
+          node --test scripts/locale-names-plugin.test.mjs
           npm run lint:i18n
 
       # Static analysis (CLAUDE.md): ESLint recommended rules for TS / Svelte /

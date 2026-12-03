@@ -48,4 +48,11 @@ describe('開発サーバー：言語ファイルの配信', () => {
       expect(r.status, `${url} の配信`).toBe(200);
     }
   });
+
+  it('言語名の仮想モジュールを配信（監視先の言語ファイルを依存先として解決可能）', async () => {
+    // 監視先が相対パス・Windows の区切り文字の場合、依存先の解決に失敗して 500（主画面の起動が未完了）
+    const res = await fetch(`${base}/@id/__x00__virtual:moonlens-locale-names`);
+    expect(res.status).toBe(200);
+    expect(await res.text()).toContain('"ja":');
+  });
 });
