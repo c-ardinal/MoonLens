@@ -91,6 +91,33 @@
   let current = $state<DownloadItem | null>(null);
   /** 待ち時間用パズルの浮動パネル（任意機能：利用者の操作時のみ表示）。 */
   let gameOpen = $state(false);
+  let gameDialog = $state<HTMLElement>();
+  let gameInvite = $state<HTMLElement>();
+  // ミニゲームの表示中：操作対象をパネル内へ限定（背景は inert）、開閉時に焦点を移動・復帰
+  let gameWasOpen = false;
+  /** パネル内のキー操作：Esc で閉じる、Tab の焦点移動はパネル内で循環。 */
+  function gameKey(e: KeyboardEvent) {
+    if (e.key === 'Escape') gameOpen = false;
+    if (e.key !== 'Tab' || !gameDialog) return;
+    const items = [...gameDialog.querySelectorAll<HTMLElement>('button:not([disabled]), [tabindex]:not([tabindex="-1"])')];
+    if (!items.length) return;
+    const first = items[0];
+    const last = items[items.length - 1];
+    const at = document.activeElement;
+    if (e.shiftKey && (at === first || at === gameDialog)) {
+      e.preventDefault();
+      last.focus();
+    } else if (!e.shiftKey && at === last) {
+      e.preventDefault();
+      first.focus();
+    }
+  }
+  $effect(() => {
+    const open = gameOpen;
+    if (open) gameDialog?.focus();
+    else if (gameWasOpen) gameInvite?.focus();
+    gameWasOpen = open;
+  });
   /** 一括取得の一時停止中（取得途中の分は再開時に続きから取得）。 */
   let paused = $state(false);
   const unlisteners: (() => void)[] = [];
@@ -303,7 +330,7 @@
 </script>
 
 <div class="setup">
-  <header class="head">
+  <header class="head" inert={gameOpen}>
     <div class="page-title"><PixelTitle text={t('common:setup')} tag="h1" height={40} fit /></div>
     <ol class="steps" aria-label={t('setup:steps')}>
       {#each STEPS as s, i (s.id)}
@@ -312,7 +339,7 @@
     </ol>
   </header>
 
-  <main class="body scrollbar-minimal" class:framed={step === 'plan' || step === 'custom' || step === 'download'} use:replay={{ key: step, effect: stepMotion }}>
+  <main inert={gameOpen} class="body scrollbar-minimal" class:framed={step === 'plan' || step === 'custom' || step === 'download'} use:replay={{ key: step, effect: stepMotion }}>
     {#if loadError}
       <p class="px-win error" role="alert">{t('setup:could_not_load_loaderror', { loadError })}</p>
     {:else if step === 'check'}
@@ -468,7 +495,7 @@
       </section>
       <!-- 任意機能の誘導：取得と無関係のため枠外の右下へ文言のみで控えめに配置（ホームの通知の誘導と同じ文言リンクの外観） -->
       <div class="invite">
-        <button class="link" onclick={() => (gameOpen = true)}>{t('setup:mini_game_invite')}<span class="px-tri" aria-hidden="true"></span></button>
+        <button class="link" bind:this={gameInvite} onclick={() => (gameOpen = true)}>{t('setup:mini_game_invite')}<span class="px-tri" aria-hidden="true"></span></button>
       </div>
     {/if}
   </main>
@@ -482,7 +509,8 @@
         aria-modal="true"
         aria-labelledby="mp-title"
         tabindex="-1"
-        onkeydown={(e) => e.key === 'Escape' && (gameOpen = false)}
+        bind:this={gameDialog}
+        onkeydown={gameKey}
       >
         <span class="px-win-title px-chip" data-tone="amber" id="mp-title" use:slant>{t('setup:mini_game')}</span>
         <MirrorPuzzle>
@@ -504,7 +532,7 @@
     </div>
   {/if}
 
-  <footer class="actions">
+  <footer class="actions" inert={gameOpen}>
     {#if step === 'check'}
       <button class="px-btn primary" disabled={!report || !usage || report.profile.cpu_supported === false} onclick={toPlan}>{t('setup:next')}</button>
     {:else if step === 'plan' || step === 'custom'}
