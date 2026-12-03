@@ -616,7 +616,7 @@ impl crate::loaded_models::Holder for Holder {
         engine::usage(key)
     }
     fn release(&self, key: &Path) {
-        engine::unload(key);
+        engine::release(key);
     }
     fn unload_idle(&self, limit: std::time::Duration) -> Vec<PathBuf> {
         engine::unload_idle(limit)
@@ -949,6 +949,25 @@ mod engine {
             .filter(|(_, cell, _)| cell.lock().is_some())
             .map(|(path, _, _)| path)
             .collect()
+    }
+
+    /// Free `path` once nobody holds its cell. It stays cached until
+    /// then: requests made meanwhile use it rather than loading a
+    /// second copy.
+    pub fn release(path: &Path) {
+        crate::loaded_models::when_unused(|| {
+            let cell = {
+                let mut c = cache().lock();
+                match c.iter().position(|e| e.0 == path) {
+                    Some(i) if Arc::strong_count(&c[i].1) > 1 => return false,
+                    Some(i) => c.remove(i).1,
+                    None => return true,
+                }
+            };
+            // The weights go outside the cache lock.
+            drop(cell);
+            true
+        });
     }
 
     /// A model somebody holds the cell of is loading or generating.
@@ -1409,12 +1428,17 @@ mod engine {
         use super::*;
         use std::time::Duration;
 
+        /// The cache is process-wide and keeps two models: tests on it
+        /// take turns.
+        static CACHE_TESTS: Mutex<()> = Mutex::new(());
+
         fn is_cached(path: &Path) -> bool {
             cache().lock().iter().any(|e| e.0 == path)
         }
 
         #[test]
         fn only_models_unused_for_the_limit_and_not_running_are_freed() {
+            let _turn = CACHE_TESTS.lock();
             let running = PathBuf::from("idle-test-running.gguf");
             let unused = PathBuf::from("idle-test-unused.gguf");
             let held = cell_for(&running);
@@ -1445,6 +1469,22 @@ mod engine {
             unload_idle(Duration::from_millis(20));
             assert!(!is_cached(&running));
             assert_eq!(usage(&running), None, "freed: no longer kept");
+        }
+
+        #[test]
+        fn release_by_hand_waits_for_the_running_request() {
+            let _turn = CACHE_TESTS.lock();
+            let path = PathBuf::from("release-test-running.gguf");
+            let held = cell_for(&path);
+            let release = std::thread::spawn({
+                let path = path.clone();
+                move || release(&path)
+            });
+            std::thread::sleep(Duration::from_millis(120));
+            assert!(is_cached(&path), "dropped from the cache while running");
+            drop(held);
+            release.join().unwrap();
+            assert!(!is_cached(&path));
         }
     }
 }
