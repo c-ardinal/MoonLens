@@ -181,11 +181,21 @@ impl crate::loaded_models::Holder for Holder {
         })
     }
 
+    /// Freed once no alignment runs on it.
     fn release(&self, key: &Path) {
-        let mut slot = slot().lock();
-        if slot.as_ref().is_some_and(|l| l.dir == key) {
-            slot.take();
-        }
+        crate::loaded_models::when_unused(|| {
+            let mut slot = slot().lock();
+            match slot.as_ref() {
+                Some(l) if l.dir == key => {
+                    if Arc::strong_count(&l.aligner) > 1 {
+                        return false;
+                    }
+                    slot.take();
+                    true
+                }
+                _ => true,
+            }
+        });
     }
 
     /// Free the model once it went unused for `limit` (see
@@ -283,8 +293,12 @@ mod tests {
         );
     }
 
+    /// The aligner's slot is process-wide: tests on it take turns.
+    static SLOT_TESTS: Mutex<()> = Mutex::new(());
+
     #[test]
     fn idle_unload_frees_only_after_the_limit() {
+        let _turn = SLOT_TESTS.lock();
         use crate::loaded_models::Holder as _;
         let dir = PathBuf::from("/models");
         *slot().lock() = Some(Loaded {
@@ -295,6 +309,30 @@ mod tests {
         });
         assert!(HOLDER.unload_idle(Duration::from_secs(60)).is_empty());
         assert_eq!(HOLDER.unload_idle(Duration::ZERO), [dir]);
+        assert!(slot().lock().is_none());
+    }
+
+    #[test]
+    fn release_by_hand_waits_for_a_running_alignment() {
+        let _turn = SLOT_TESTS.lock();
+        use crate::loaded_models::Holder as _;
+        let dir = PathBuf::from("/models-release");
+        let aligner: Arc<dyn PhraseAligner> = Arc::new(Fixed);
+        let running = aligner.clone();
+        *slot().lock() = Some(Loaded {
+            aligner,
+            used: Instant::now(),
+            dir: dir.clone(),
+            _footprint: crate::loaded_models::Footprint::of(0, listed(&dir)),
+        });
+        let release = std::thread::spawn({
+            let dir = dir.clone();
+            move || HOLDER.release(&dir)
+        });
+        std::thread::sleep(Duration::from_millis(120));
+        assert!(slot().lock().is_some(), "freed under a running alignment");
+        drop(running);
+        release.join().unwrap();
         assert!(slot().lock().is_none());
     }
 }

@@ -251,12 +251,22 @@ impl crate::loaded_models::Holder for Holder {
         })
     }
 
-    /// A running reading keeps its copy until it ends.
+    /// Freed once no reading runs on it; until then readings keep
+    /// using it rather than loading a second engine.
     fn release(&self, key: &Path) {
-        let mut guard = ENGINE.lock();
-        if guard.as_ref().is_some_and(|c| c.0 == key) {
-            *guard = None;
-        }
+        crate::loaded_models::when_unused(|| {
+            let mut guard = ENGINE.lock();
+            match guard.as_ref() {
+                Some((dir, e, ..)) if dir == key => {
+                    if Arc::strong_count(e) > 1 {
+                        return false;
+                    }
+                    *guard = None;
+                    true
+                }
+                _ => true,
+            }
+        });
     }
 
     /// Free the engine when nobody asked for it for `limit` and no

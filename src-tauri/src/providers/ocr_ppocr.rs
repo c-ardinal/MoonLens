@@ -1205,13 +1205,23 @@ pub mod engine {
         })
     }
 
-    /// Free the engine kept for `dir`; a running reading keeps its
-    /// copy until it ends.
+    /// Free the engine kept for `dir` once no reading runs on it. It
+    /// stays in the cache meanwhile: readings started before then use
+    /// it rather than loading a second engine.
     pub fn release(dir: &Path) {
-        let mut guard = CACHE.lock();
-        if guard.as_ref().is_some_and(|c| c.0 .0 == dir) {
-            *guard = None;
-        }
+        crate::loaded_models::when_unused(|| {
+            let mut guard = CACHE.lock();
+            match guard.as_ref() {
+                Some((k, e, ..)) if k.0 == dir => {
+                    if Arc::strong_count(e) > 1 {
+                        return false;
+                    }
+                    *guard = None;
+                    true
+                }
+                _ => true,
+            }
+        });
     }
 
     fn load_remembering(dir: &Path, want: Want, key: &Loaded) -> Result<PpOcr> {

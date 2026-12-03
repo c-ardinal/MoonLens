@@ -348,6 +348,15 @@ pub fn release(holders: &[&'static dyn Holder], ids: Option<&[u64]>) {
     }
 }
 
+/// Retry `try_free` until it frees the model (true): for holders whose
+/// jobs hold a copy of the model rather than a lock. Runs on the
+/// release thread ([`release`]).
+pub fn when_unused(mut try_free: impl FnMut() -> bool) {
+    while !try_free() {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
 /// GPU memory a load took, read from the OS: [`crate::perf::gpu_memory_bytes`]
 /// before and after. `None` where the OS does not tell.
 pub fn measured_vram(before: Option<u64>) -> Option<Vram> {
