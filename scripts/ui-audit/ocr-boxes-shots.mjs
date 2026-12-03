@@ -27,7 +27,7 @@ const mock = (on) =>
       appearance: { ui_language: 'ja' },
       subtitle: { target_language: 'ja', show_original: true, font_size_px: 22 },
       hotkeys: {},
-      developer: { ocr_boxes: on }
+      developer: { enabled: on, ocr_boxes: on }
     },
     list_lens_windows: [{ id: 'lens-1', target_language: 'ja' }],
     refresh_lens: true,
