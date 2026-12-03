@@ -525,7 +525,6 @@ pub struct PrivacySettings {
     pub allow_cloud_globally: bool,
     pub show_privacy_indicator: bool,
     pub notify_on_fallback_to_cloud: bool,
-    pub log_level: LogLevel,
     pub redact_sensitive_in_logs: bool,
 }
 
@@ -535,7 +534,6 @@ impl Default for PrivacySettings {
             allow_cloud_globally: false,
             show_privacy_indicator: true,
             notify_on_fallback_to_cloud: true,
-            log_level: LogLevel::Info,
             redact_sensitive_in_logs: true,
         }
     }
@@ -643,6 +641,8 @@ pub struct DeveloperSettings {
     /// every window translation, for looking into missed text and
     /// paragraph grouping (`LensBlock::ocr`). Only while `enabled`.
     pub ocr_boxes: bool,
+    /// Log output filter (`apply_log_level`); `RUST_LOG` wins when set.
+    pub log_level: LogLevel,
 }
 
 /* --------------------------------- startup ------------------------------- */
