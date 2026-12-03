@@ -900,6 +900,11 @@ impl Pipeline {
             };
         }
 
+        let mut ocr_boxes = match self.settings.snapshot().developer.ocr_boxes {
+            true => ocr_boxes_of(&lines, &text_blocks),
+            false => Vec::new(),
+        }
+        .into_iter();
         let erase_time = std::cell::Cell::new(Duration::ZERO);
         let mut blocks: Vec<LensBlock> = text_blocks
             .iter()
@@ -976,6 +981,7 @@ impl Pipeline {
                     erase,
                     size_group: b.size_group,
                     vertical: b.vertical,
+                    ocr: ocr_boxes.next().unwrap_or_default(),
                 }
             })
             .collect();
@@ -1651,6 +1657,46 @@ pub struct LensBlock {
     /// to left, and `line_height` is the column width.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub vertical: bool,
+    /// The OCR readings the block was made of, before rows were merged.
+    /// Filled only for the developer setting `developer.ocr_boxes`, which
+    /// draws them over the window.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ocr: Vec<OcrBox>,
+}
+
+/// One OCR reading of a [`LensBlock`] (see [`LensBlock::ocr`]).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct OcrBox {
+    /// `[x, y, w, h]`, the same pixels as the block's `bbox`.
+    pub bbox: [f32; 4],
+    pub confidence: f32,
+}
+
+/// The OCR readings of each block: a reading belongs to the first block
+/// one of whose rows (merged from the readings) holds its centre.
+fn ocr_boxes_of(lines: &[OcrLine], blocks: &[layout::TextBlock]) -> Vec<Vec<OcrBox>> {
+    let inside = |r: &layout::BBox, x: f32, y: f32| {
+        x >= r[0] && x <= r[0] + r[2] && y >= r[1] && y <= r[1] + r[3]
+    };
+    let mut out = vec![Vec::new(); blocks.len()];
+    for l in lines.iter().filter(|l| !l.text.trim().is_empty()) {
+        let (x, y) = (l.bbox[0] + l.bbox[2] / 2.0, l.bbox[1] + l.bbox[3] / 2.0);
+        let owner = blocks.iter().position(|b| {
+            let rows = if b.lines.is_empty() {
+                std::slice::from_ref(&b.bbox)
+            } else {
+                &b.lines[..]
+            };
+            rows.iter().any(|r| inside(r, x, y))
+        });
+        if let Some(i) = owner {
+            out[i].push(OcrBox {
+                bbox: l.bbox,
+                confidence: l.confidence,
+            });
+        }
+    }
+    out
 }
 
 impl LensBlock {
@@ -2007,5 +2053,43 @@ mod cache_stamp_tests {
         };
         assert_ne!(at("1", "1"), at("1", "2"));
         assert_eq!(at("1", "1"), at("2", "1"));
+    }
+}
+
+#[cfg(test)]
+mod ocr_box_tests {
+    use super::*;
+
+    fn line(text: &str, bbox: [f32; 4], confidence: f32) -> OcrLine {
+        OcrLine {
+            text: text.into(),
+            bbox,
+            confidence,
+        }
+    }
+
+    #[test]
+    fn each_reading_goes_to_the_paragraph_that_holds_it() {
+        // A heading apart from a paragraph of two rows, and a reading
+        // beside the paragraph that makes a block of its own.
+        let lines = vec![
+            line("Heading", [10.0, 0.0, 200.0, 30.0], 0.99),
+            line("The quick", [10.0, 60.0, 90.0, 20.0], 0.95),
+            line("brown fox", [104.0, 60.0, 90.0, 20.0], 0.62),
+            line("jumps over", [10.0, 84.0, 100.0, 20.0], 0.91),
+            line("   ", [300.0, 300.0, 10.0, 10.0], 0.1),
+        ];
+        let blocks = layout::group_lines(&lines);
+        let boxes = ocr_boxes_of(&lines, &blocks);
+        assert_eq!(boxes.len(), blocks.len());
+        let of = |text: &str| {
+            let i = blocks.iter().position(|b| b.text.contains(text)).unwrap();
+            boxes[i].iter().map(|o| o.confidence).collect::<Vec<_>>()
+        };
+        assert_eq!(of("Heading"), vec![0.99]);
+        assert_eq!(of("quick"), vec![0.95, 0.91]);
+        assert_eq!(of("brown"), vec![0.62]);
+        // A reading without text makes no paragraph and no frame.
+        assert_eq!(boxes.iter().map(Vec::len).sum::<usize>(), 4);
     }
 }

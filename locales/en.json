@@ -758,6 +758,8 @@
   "settings:no_results_for_query": "No results for \"{query}\"",
   "settings:no_window_open_opens_one_windows_open": "No window open: opens one. Windows open: closes all.",
   "settings:normal": "Normal",
+  "settings:ocr_boxes": "Text recognition boxes",
+  "settings:ocr_boxes_help": "Overlay paragraph frames, recognised line frames and confidence on window translations",
   "settings:off": "Off",
   "settings:older_items_are_deleted_automatically_0_keep": "Older items are deleted automatically. 0: keep forever.",
   "settings:opacity": "Opacity",

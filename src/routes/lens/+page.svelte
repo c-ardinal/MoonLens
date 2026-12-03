@@ -15,6 +15,7 @@
   import LensText from '$lib/components/LensText.svelte';
   import AttachMenu from '$lib/components/AttachMenu.svelte';
   import AsideText, { type AsideItem } from '$lib/components/AsideText.svelte';
+  import OcrBoxes from '$lib/components/OcrBoxes.svelte';
   import { DEFAULT_DISPLAY, blockLines, type DisplayMode } from '$lib/lens-display';
   import {
     ATTACH_EVENT,
@@ -145,6 +146,8 @@
   let dpr = $state(typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1);
   let vw = $state(typeof window !== 'undefined' ? window.innerWidth : 0);
   const boxes = $derived(liveBoxes(blocks, hidden, dpr, vw * dpr));
+  /** 開発者設定：文字認識の検出枠の重畳（`OcrBoxes.svelte`）。 */
+  let ocrBoxes = $state(false);
   const hasText = $derived(!!(source?.trim() || translation.trim()));
   /** Read new translations aloud (voices of the OS; `speech/mod.rs`). */
   let speakOn = $state(false);
@@ -738,6 +741,7 @@
         const p = s?.hotkeys?.toggle_window_pause;
         pauseKey = p ? displayAccelerator(p) : '';
         autoHide = autoHideSwitch(s);
+        ocrBoxes = s?.developer?.ocr_boxes === true;
       })
       .catch(() => {})
       // Also when the view could not be read: the window then runs in
@@ -784,7 +788,12 @@
       // Operate-mode hotkey (all windows at once).
       unlisteners.push(await win.listen<boolean>('moonlens://lens-operate', (e) => setOperate(e.payload)));
       unlisteners.push(await listenChrome(win, (shown) => (chromeShown = shown)));
-      unlisteners.push(await onSettingsChanged((s) => (autoHide = autoHideSwitch(s))));
+      unlisteners.push(
+        await onSettingsChanged((s) => {
+          autoHide = autoHideSwitch(s);
+          ocrBoxes = s?.developer?.ocr_boxes === true;
+        })
+      );
       unlisteners.push(
         await win.listen<[number, number] | null>('moonlens://lens-pointer', (e) => pointerAt(e.payload))
       );
@@ -993,6 +1002,10 @@
           {/if}
         </div>
       {/each}
+    {/if}
+
+    {#if ocrBoxes}
+      <OcrBoxes {blocks} {hidden} {dpr} />
     {/if}
 
     {#if textInside}

@@ -709,6 +709,12 @@ const ALL_SECTIONS: Section[] = [
         path: 'developer.perf_overlay',
         label: 'settings:perf_overlay',
         help: 'settings:perf_overlay_help'
+      },
+      {
+        kind: 'toggle',
+        path: 'developer.ocr_boxes',
+        label: 'settings:ocr_boxes',
+        help: 'settings:ocr_boxes_help'
       }
     ]
   }

@@ -758,6 +758,8 @@
   "settings:no_results_for_query": "「{query}」：該当なし",
   "settings:no_window_open_opens_one_windows_open": "ウィンドウなし：1 件表示。ウィンドウあり：全件終了。",
   "settings:normal": "標準",
+  "settings:ocr_boxes": "文字認識の検出枠",
+  "settings:ocr_boxes_help": "ウィンドウ翻訳へ段落枠と文字認識の行枠、信頼度を重畳表示",
   "settings:off": "無効",
   "settings:older_items_are_deleted_automatically_0_keep": "期間超過分を自動削除。0：無期限。",
   "settings:opacity": "不透明度",

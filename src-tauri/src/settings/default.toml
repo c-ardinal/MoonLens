@@ -152,6 +152,8 @@ launch_at_login = false
 [developer]
 # メインウィンドウ左下へ使用率（CPU・メモリ・GPU）を常時表示。
 perf_overlay = false
+# ウィンドウ翻訳へ段落枠と文字認識の行枠（信頼度付き）を重ね表示。
+ocr_boxes = false
 
 # Read-aloud of translations with the voices installed in the OS (no
 # model, nothing sent anywhere). Each window has its own on/off switch.

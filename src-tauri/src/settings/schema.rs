@@ -637,6 +637,10 @@ pub struct DeveloperSettings {
     /// CPU / memory / GPU usage of the app, always on top at the
     /// bottom-left of the main window (`perf.rs`).
     pub perf_overlay: bool,
+    /// Frames of the paragraphs and OCR readings (with confidence) over
+    /// every window translation, for looking into missed text and
+    /// paragraph grouping (`LensBlock::ocr`).
+    pub ocr_boxes: bool,
 }
 
 /* --------------------------------- startup ------------------------------- */
