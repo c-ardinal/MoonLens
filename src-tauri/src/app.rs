@@ -157,6 +157,7 @@ macro_rules! all_commands {
             ipc::clear_history,
             ipc::translation_cache_usage,
             ipc::perf_sample,
+            ipc::export_diagnostics,
             ipc::loaded_models,
             ipc::release_models,
             ipc::clear_translation_cache,

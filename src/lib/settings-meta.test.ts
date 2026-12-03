@@ -68,6 +68,7 @@ describe('settings-meta', () => {
       expect(searchScope(q), q).toEqual({ filter: q, secret: false });
     }
     expect(isSecretSection('developer')).toBe(true);
+    expect(isSecretSection('developer-diagnostics')).toBe(true);
     expect(isSecretSection('performance')).toBe(false);
     // 開発者の大分類は末尾
     expect(GROUPS.at(-1)?.id).toBe('developer');

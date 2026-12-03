@@ -2015,6 +2015,44 @@ pub async fn perf_sample() -> Result<crate::perf::Sample, String> {
         .map_err(|e| e.to_string())
 }
 
+/// 診断情報の zip を書出し（設定 › 開発者）。保存先は利用者がダイアログで指定。
+/// 取消は `None`、保存時は保存先のパス。
+#[tauri::command]
+pub async fn export_diagnostics(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<Option<String>, String> {
+    use tauri_plugin_dialog::DialogExt;
+    let name = crate::diagnostics::file_name(chrono::Local::now());
+    let folder = app.path().download_dir().ok().filter(|p| p.is_dir());
+    let dialog = app.dialog().clone();
+    let chosen = tokio::task::spawn_blocking(move || {
+        let mut dialog = dialog
+            .file()
+            .set_file_name(name)
+            .add_filter("ZIP", &["zip"]);
+        if let Some(folder) = folder {
+            dialog = dialog.set_directory(folder);
+        }
+        dialog.blocking_save_file()
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    let Some(file) = chosen else { return Ok(None) };
+    let path = file.into_path().map_err(|e| e.to_string())?;
+    let settings = state.settings.snapshot();
+    let config_path = state.settings.config_path().to_path_buf();
+    let models = models_now(&state);
+    let target = path.clone();
+    tokio::task::spawn_blocking(move || {
+        crate::diagnostics::export(&target, &settings, &config_path, models)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| format!("{e:#}"))?;
+    Ok(Some(path.to_string_lossy().to_string()))
+}
+
 /// What open screens wait for, so their models count as in use.
 fn waiting_for_models(state: &AppState) -> crate::loaded_models::Waiting {
     crate::loaded_models::Waiting {
@@ -2024,13 +2062,10 @@ fn waiting_for_models(state: &AppState) -> crate::loaded_models::Waiting {
     }
 }
 
-/// The models in memory now (settings › developer). Polled only while
-/// the list is shown.
-#[tauri::command]
-pub async fn loaded_models(
-    state: State<'_, AppState>,
-) -> Result<Vec<crate::loaded_models::Loaded>, String> {
-    let waiting = waiting_for_models(&state);
+/// The models in memory now, as settings › developer lists them (also
+/// the diagnostics export).
+fn models_now(state: &AppState) -> Vec<crate::loaded_models::Loaded> {
+    let waiting = waiting_for_models(state);
     let limit = crate::model_idle::limit(
         state
             .settings
@@ -2038,11 +2073,16 @@ pub async fn loaded_models(
             .performance
             .model_idle_unload_minutes,
     );
-    Ok(crate::loaded_models::list(
-        &crate::loaded_models::holders(),
-        &waiting,
-        limit,
-    ))
+    crate::loaded_models::list(&crate::loaded_models::holders(), &waiting, limit)
+}
+
+/// The models in memory now (settings › developer). Polled only while
+/// the list is shown.
+#[tauri::command]
+pub async fn loaded_models(
+    state: State<'_, AppState>,
+) -> Result<Vec<crate::loaded_models::Loaded>, String> {
+    Ok(models_now(&state))
 }
 
 /// Free the loaded models `ids`, or all of them without ids. Returns

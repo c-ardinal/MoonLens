@@ -1029,6 +1029,8 @@ export interface LoadedModel {
 export const loadedModels = () => safeInvoke<LoadedModel[]>('loaded_models', undefined, []);
 /** モデルの解放（ids 省略：全モデル）。処理中のモデルは処理終了後に解放。 */
 export const releaseModels = (ids?: number[]) => safeInvoke<void>('release_models', { ids: ids ?? null });
+/** 診断情報の zip を出力（保存先はダイアログで指定）。戻り値は保存先、取消は null。 */
+export const exportDiagnostics = () => safeInvoke<string | null>('export_diagnostics', undefined, null);
 
 /* ------------------------------ lifecycle ------------------------------ */
 

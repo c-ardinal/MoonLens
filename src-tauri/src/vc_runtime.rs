@@ -40,6 +40,22 @@ pub fn too_old(version: (u16, u16, u16, u16)) -> bool {
 #[cfg(windows)]
 const NOTICE_ID: &str = "vc-runtime-outdated";
 
+/// The PC's `MSVCP140.dll` version, or why it is unknown (diagnostics
+/// export). `None` off Windows.
+pub fn describe() -> Option<String> {
+    #[cfg(windows)]
+    {
+        Some(match platform::msvcp_version() {
+            Ok(v) => format!("{}.{}.{}.{}", v.0, v.1, v.2, v.3),
+            Err(e) => e,
+        })
+    }
+    #[cfg(not(windows))]
+    {
+        None
+    }
+}
+
 /// Whether the runtime ONNX Runtime would use is recent enough. `Err`:
 /// it is missing or too old (logged and shown as a notice); do not load
 /// ONNX Runtime.
