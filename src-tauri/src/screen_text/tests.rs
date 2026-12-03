@@ -241,3 +241,156 @@ fn lines_that_changed_between_two_captures_are_dropped() {
     assert_eq!(kept[0].text, "same");
     assert!(still(&before, &canvas(100, 60), known).is_empty());
 }
+
+/// Counts the reads that reach it and answers with `lines`, or with
+/// `None` (the user busy) when `busy`.
+struct Counting {
+    lines: Vec<ScreenLine>,
+    busy: bool,
+    asked: std::sync::atomic::AtomicUsize,
+}
+
+impl Counting {
+    fn new(lines: Vec<ScreenLine>, busy: bool) -> Self {
+        Self {
+            lines,
+            busy,
+            asked: std::sync::atomic::AtomicUsize::new(0),
+        }
+    }
+
+    fn asked(&self) -> usize {
+        self.asked.load(std::sync::atomic::Ordering::Relaxed)
+    }
+}
+
+impl ScreenText for &Counting {
+    fn read(&self, _area: GlobalRect, _see_through: &[isize]) -> Option<Vec<ScreenLine>> {
+        self.asked
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        (!self.busy).then(|| self.lines.clone())
+    }
+}
+
+fn area(x: i32) -> GlobalRect {
+    GlobalRect {
+        x,
+        y: 0,
+        w: 400,
+        h: 300,
+    }
+}
+
+#[test]
+fn an_area_that_reported_nothing_is_not_asked_again_at_once() {
+    let source = Counting::new(Vec::new(), false);
+    let backoff = Backoff::new(&source);
+    assert_eq!(backoff.read(area(0), &[]), Some(Vec::new()));
+    assert_eq!(backoff.read(area(0), &[]), None, "left to OCR");
+    assert_eq!(source.asked(), 1);
+    // Another area (the window moved) is asked.
+    assert_eq!(backoff.read(area(50), &[]), Some(Vec::new()));
+    assert_eq!(source.asked(), 2);
+}
+
+#[test]
+fn an_area_that_reports_text_is_asked_every_time() {
+    let line = ScreenLine {
+        text: "Hello".into(),
+        rect: [0, 0, 40, 12],
+        kind: LineKind::Line,
+    };
+    let source = Counting::new(vec![line.clone()], false);
+    let backoff = Backoff::new(&source);
+    for _ in 0..3 {
+        assert_eq!(backoff.read(area(0), &[]), Some(vec![line.clone()]));
+    }
+    assert_eq!(source.asked(), 3);
+}
+
+#[test]
+fn a_read_not_asked_while_the_user_is_busy_does_not_pause_the_area() {
+    let source = Counting::new(Vec::new(), true);
+    let backoff = Backoff::new(&source);
+    assert_eq!(backoff.read(area(0), &[]), None);
+    assert_eq!(backoff.read(area(0), &[]), None);
+    assert_eq!(source.asked(), 2);
+}
+
+#[test]
+fn the_pause_doubles_up_to_its_longest() {
+    let pauses: Vec<u64> = (1..=6)
+        .map(|n| Backoff::<Nothing>::pause(n).as_secs())
+        .collect();
+    assert_eq!(pauses, vec![2, 4, 8, 16, 30, 30]);
+}
+
+struct Reports(Vec<ScreenLine>);
+
+impl ScreenText for Reports {
+    fn read(&self, _area: GlobalRect, _see_through: &[isize]) -> Option<Vec<ScreenLine>> {
+        Some(self.0.clone())
+    }
+}
+
+/// Wait until no read of `area` is under way.
+fn settled(ahead: &Ahead, area: GlobalRect) {
+    let key = (area.x, area.y, area.w, area.h);
+    let until = Instant::now() + Duration::from_secs(5);
+    while ahead.areas.lock().get(&key).is_some_and(|s| s.reading) {
+        assert!(Instant::now() < until, "read never finished");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+fn hello_page() -> (Ahead, RgbaImage) {
+    let mut img = RgbaImage::from_pixel(400, 300, BG);
+    draw(&mut img, [30, 22, 60, 12]);
+    let ahead = Ahead::new(Arc::new(Reports(vec![line(
+        "Hello",
+        [26, 18, 70, 20],
+        LineKind::Line,
+    )])));
+    (ahead, img)
+}
+
+#[test]
+fn a_capture_takes_the_text_read_for_the_one_before() {
+    let (ahead, img) = hello_page();
+    assert!(
+        ahead.take(area(0), &[], &img).is_empty(),
+        "nothing read yet"
+    );
+    settled(&ahead, area(0));
+    let got = ahead.take(area(0), &[], &img);
+    assert_eq!(got.len(), 1);
+    assert_eq!(got[0].text, "Hello");
+    assert_eq!(got[0].bbox, [30.0, 22.0, 60.0, 12.0]);
+}
+
+#[test]
+fn text_whose_pixels_changed_since_its_read_is_left_to_ocr() {
+    let (ahead, img) = hello_page();
+    ahead.take(area(0), &[], &img);
+    settled(&ahead, area(0));
+    let mut scrolled = img.clone();
+    // Text added after the read, inside the reported rect.
+    draw(&mut scrolled, [91, 22, 4, 12]);
+    assert!(ahead.take(area(0), &[], &scrolled).is_empty());
+}
+
+#[test]
+fn an_answer_belongs_to_its_area() {
+    let (ahead, img) = hello_page();
+    ahead.take(area(0), &[], &img);
+    settled(&ahead, area(0));
+    assert!(ahead.take(area(50), &[], &img).is_empty());
+}
+
+#[test]
+fn a_capture_read_once_waits_for_the_text() {
+    let (ahead, img) = hello_page();
+    let got = ahead.read_now(area(0), &[], &img);
+    assert_eq!(got.len(), 1);
+    assert_eq!(got[0].line.text, "Hello");
+}

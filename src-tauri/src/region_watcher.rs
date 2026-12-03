@@ -258,6 +258,21 @@ pub struct Tracker {
     /// shown blocks matched it. The same picture after the move shows
     /// the same text: no OCR, no translation.
     moved_from: Option<Thumb>,
+    /// The text known without OCR ([`Frame::known`]) the last reading
+    /// had, by [`known_key`]. Known text arrives a capture after the
+    /// picture it was read for (`screen_text::Ahead`): text not read
+    /// with yet is a reason to read a picture that did not change.
+    read_known: u64,
+}
+
+/// What [`Frame::known`] says, for comparing two frames.
+fn known_key(known: &[crate::providers::OcrLine]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    for l in known {
+        l.text.hash(&mut h);
+    }
+    h.finish()
 }
 
 /// A reading of new text, kept until the next tick confirms it.
@@ -378,6 +393,10 @@ impl Tracker {
             return Ok(Tick::Moved);
         }
         self.last_geometry = Some(frame.geometry);
+        let known = known_key(&frame.known);
+        // Text the applications reported since the last reading: read
+        // again, the same picture too, so it replaces what OCR read.
+        let fresh_known = !frame.known.is_empty() && known != self.read_known;
         let shown_for = shown_for(env);
         if self.carried_for.0 != env.mode || self.carried_for.1 != shown_for {
             self.carried_for = (env.mode, shown_for.clone());
@@ -397,7 +416,7 @@ impl Tracker {
             if self.moved_from.take().is_some() {
                 self.forget_place();
             }
-        } else if self.same_after_move(&thumb, force, env) {
+        } else if self.same_after_move(&thumb, force || fresh_known, env) {
             return Ok(Tick::Unchanged);
         }
         let previous = self.last_thumb.replace(thumb.clone());
@@ -409,6 +428,7 @@ impl Tracker {
         // follows another application: read and translate again.
         if !changed
             && !force
+            && !fresh_known
             && !language_changed
             && self.pending.is_none()
             && self.shown.stale.is_empty()
@@ -465,11 +485,12 @@ impl Tracker {
             }
         }
 
+        self.read_known = known;
         let picture = fingerprint(&frame.image);
         let (mut bundle, pending_key) = match self.pending.take() {
             // The very picture whose reading waits to settle: OCR would
             // return the same again, so that reading stands.
-            Some(p) if p.picture == picture && !force => (p.bundle, Some(p.key)),
+            Some(p) if p.picture == picture && !force && !fresh_known => (p.bundle, Some(p.key)),
             waiting => {
                 // With known text the whole capture is read again: the
                 // applications report the lines a scroll brought in.
@@ -785,6 +806,9 @@ impl Tracker {
                 for row in &mut block.lines {
                     *row = scroll::shifted(*row, step.dy);
                 }
+                for o in &mut block.ocr {
+                    o.bbox = scroll::shifted(o.bbox, step.dy);
+                }
             }
             if matches!(fate, scroll::Fate::Covered | scroll::Fate::Changed)
                 && !self.shown.stale.contains(&i)
@@ -1062,6 +1086,7 @@ mod tests {
 
     fn block(source: &str, bbox: [f32; 4]) -> LensBlock {
         LensBlock {
+            ocr: Vec::new(),
             bbox,
             line_height: 20.0,
             source: source.into(),
@@ -1081,6 +1106,7 @@ mod tests {
 
     fn erased(source: &str, bbox: [f32; 4]) -> LensBlock {
         LensBlock {
+            ocr: Vec::new(),
             erase: Some(crate::erase::ErasePatch {
                 rect: [0, 0, 1, 1],
                 image: String::new(),

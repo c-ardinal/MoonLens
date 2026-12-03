@@ -1,5 +1,5 @@
 <script lang="ts">
-  // 性能表示（設定 › 開発者 › developer.perf_overlay）。メインウィンドウ左下、最前面へ常時表示。
+  // 性能表示（設定 › 開発者 › developer.enabled）。メインウィンドウ左下、最前面へ常時表示。
   // 行＝消費元（本体・モデル・WebView・GPU）、列＝負荷・メモリ。
   // 開発者向けの特殊な文脈：図標でなく文言で明示（通常画面の非言語方針の対象外）。
   // マウス操作は透過：下層の画面操作を阻害しない。非表示中は計測自体を停止。
@@ -23,7 +23,7 @@
   let unlisten: (() => void) | undefined;
   let destroyed = false;
 
-  const apply = (s: Settings) => (enabled = s.developer?.perf_overlay === true);
+  const apply = (s: Settings) => (enabled = s.developer?.enabled === true);
 
   onMount(async () => {
     try {

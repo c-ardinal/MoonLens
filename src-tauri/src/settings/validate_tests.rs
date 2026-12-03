@@ -89,6 +89,17 @@ fn log_level_moves_to_the_developer_section() {
 }
 
 #[test]
+fn the_old_performance_overlay_switch_turns_on_the_developer_features() {
+    let mut t = table("[developer]\nperf_overlay = true\n");
+    let done = migrate(&mut t, &RULES);
+    assert!(!done.is_empty());
+    assert_eq!(check_schema(&t, &schema()), vec![]);
+    let (s, report) = store::resolve_table(&t);
+    assert!(report.rejected.is_empty(), "{:?}", report.rejected);
+    assert!(s.developer.enabled);
+}
+
+#[test]
 fn alias_can_depend_on_the_task() {
     let mut t = table(
         "[providers.translate]\nchain = [\"embedded.llm\"]\n\

@@ -136,6 +136,12 @@ impl Visible {
                 e.rect[0] -= self.x;
                 e.rect[1] -= self.y;
             }
+            // Drawn as read (the window clips them), for the developer
+            // view of what OCR found.
+            for o in &mut b.ocr {
+                o.bbox[0] -= self.x as f32;
+                o.bbox[1] -= self.y as f32;
+            }
             // `row_limits` runs parallel to `lines`: a row that takes no
             // place in the window takes its limit along.
             let limited = b.row_limits.len() == b.lines.len();
@@ -182,6 +188,7 @@ mod tests {
 
     fn block(bbox: [f32; 4], lines: Vec<[f32; 4]>) -> LensBlock {
         LensBlock {
+            ocr: Vec::new(),
             bbox,
             line_height: 20.0,
             source: "text".into(),

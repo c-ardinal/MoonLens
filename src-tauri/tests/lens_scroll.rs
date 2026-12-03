@@ -548,3 +548,30 @@ async fn other_text_in_the_region_is_read_in_full_as_before() {
     assert_eq!(run.tick(840).await, Ok(Tick::Settling));
     assert_eq!(run.heights.lock().last(), Some(&H));
 }
+
+/// Text the applications report a capture later (it is asked for in
+/// the background) is read in although the picture did not change.
+#[tokio::test]
+async fn known_text_that_arrives_later_is_read_on_a_still_picture() {
+    let mut run = Run::new();
+    assert_eq!(run.tick(0).await, Ok(Tick::Settling));
+    assert!(matches!(run.tick(0).await, Ok(Tick::Translated { .. })));
+    assert_eq!(run.tick(0).await, Ok(Tick::Unchanged));
+    run.known = vec![OcrLine {
+        text: "label".into(),
+        bbox: [300.0, 150.0, 80.0, 16.0],
+        confidence: 1.0,
+    }];
+    assert_ne!(run.tick(0).await, Ok(Tick::Unchanged));
+    let mut shown = false;
+    for _ in 0..3 {
+        if run.shown().0.iter().any(|b| b.source == "label") {
+            shown = true;
+            break;
+        }
+        let _ = run.tick(0).await;
+    }
+    assert!(shown, "{:?}", run.shown().0);
+    // The same text once more: nothing new to read.
+    assert_eq!(run.tick(0).await, Ok(Tick::Unchanged));
+}
