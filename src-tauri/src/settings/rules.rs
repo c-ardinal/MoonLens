@@ -53,6 +53,12 @@ pub const RULES: Rules = Rules {
             from: "translation.default_target_language",
             to: "subtitle.target_language",
         },
+        // The developer switch turns every developer feature on, not
+        // only the performance overlay it started as.
+        Renamed {
+            from: "developer.perf_overlay",
+            to: "developer.enabled",
+        },
     ],
     removed: &[
         Removed {
