@@ -6,6 +6,8 @@
   import { goto } from '$app/navigation';
   import PixelTitle from '$lib/components/PixelTitle.svelte';
   import LicenseConsent from '$lib/components/LicenseConsent.svelte';
+  import MirrorPuzzle from '$lib/components/MirrorPuzzle.svelte';
+  import { Download, Pause, Play, X } from 'lucide-svelte';
   import { LICENSES } from '$lib/licenses';
   import { slant } from '$lib/pixel/slant';
   import { replay, wheelStep, type Effect } from '$lib/pixel/transition';
@@ -48,7 +50,7 @@
 
   /** plan（推奨構成）・custom（機能別の選択）は手順表示上「モデル選定」。 */
   type Step = 'check' | 'plan' | 'custom' | 'consent' | 'download';
-  type ItemState = 'wait' | 'run' | 'done' | 'error' | 'cancel';
+  type ItemState = 'wait' | 'run' | 'done' | 'error' | 'cancel' | 'pause';
 
   /** title は文言のキー ID（表示時に `t()` で取得）。 */
   const STEPS: { id: Exclude<Step, 'plan' | 'custom'> | 'select'; title: string }[] = [
@@ -87,6 +89,37 @@
   /** 取得失敗後の選定復帰で再読込中（確定操作を無効化）。 */
   let reloading = $state(false);
   let current = $state<DownloadItem | null>(null);
+  /** 待ち時間用パズルの浮動パネル（任意機能：利用者の操作時のみ表示）。 */
+  let gameOpen = $state(false);
+  let gameDialog = $state<HTMLElement>();
+  let gameInvite = $state<HTMLElement>();
+  // ミニゲームの表示中：操作対象をパネル内へ限定（背景は inert）、開閉時に焦点を移動・復帰
+  let gameWasOpen = false;
+  /** パネル内のキー操作：Esc で閉じる、Tab の焦点移動はパネル内で循環。 */
+  function gameKey(e: KeyboardEvent) {
+    if (e.key === 'Escape') gameOpen = false;
+    if (e.key !== 'Tab' || !gameDialog) return;
+    const items = [...gameDialog.querySelectorAll<HTMLElement>('button:not([disabled]), [tabindex]:not([tabindex="-1"])')];
+    if (!items.length) return;
+    const first = items[0];
+    const last = items[items.length - 1];
+    const at = document.activeElement;
+    if (e.shiftKey && (at === first || at === gameDialog)) {
+      e.preventDefault();
+      last.focus();
+    } else if (!e.shiftKey && at === last) {
+      e.preventDefault();
+      first.focus();
+    }
+  }
+  $effect(() => {
+    const open = gameOpen;
+    if (open) gameDialog?.focus();
+    else if (gameWasOpen) gameInvite?.focus();
+    gameWasOpen = open;
+  });
+  /** 一括取得の一時停止中（取得途中の分は再開時に続きから取得）。 */
+  let paused = $state(false);
   const unlisteners: (() => void)[] = [];
 
   const report = $derived(systemProfile.report);
@@ -107,6 +140,16 @@
   );
 
   const keyOf = (d: DownloadItem) => `${d.kind}:${d.id}`;
+  /** 全体の取得割合（容量で加重）：一覧の先頭行とミニゲームの下段の進捗表示用。 */
+  const overall = $derived.by(() => {
+    const sum = queue.reduce((a, d) => a + d.size, 0);
+    if (!sum) return 0;
+    const got = queue.reduce((a, d) => {
+      const st = states[keyOf(d)];
+      return a + d.size * (st === 'done' ? 1 : st === 'run' || st === 'pause' ? (fractions[keyOf(d)] ?? 0) : 0);
+    }, 0);
+    return got / sum;
+  });
   const choiceOf = (f: FeaturePlan) => f.choices.find((c) => c.id === f.selected);
   const stepMotion = (a: Step, b: Step): Effect => (ORDER.indexOf(b) >= ORDER.indexOf(a) ? 'slide-left' : 'slide-right');
   const tabMotion = (a: Feature, b: Feature): Effect =>
@@ -185,14 +228,18 @@
         await fetchOne(d);
         states = { ...states, [k]: 'done' };
         done.add(k);
+        // 文字認識の取得中の一時停止：完了直後に停止（途中停止の仕組みが無いため予約）
+        if (paused) break;
       } catch (e) {
         const cancelled = String(e).includes('cancelled');
-        states = { ...states, [k]: cancelled ? 'cancel' : 'error' };
+        states = { ...states, [k]: cancelled ? (paused ? 'pause' : 'cancel') : 'error' };
         if (!cancelled) errors = { ...errors, [k]: errorText(e) };
-        if (cancelled) break;
+        // 一時停止の要求中：失敗時も後続の取得を開始せず停止
+        if (paused) break;
       }
     }
     current = null;
+    // 一時停止時も取得済みの選択は反映（開始の押下で設定を完了するため）
     try {
       await applySelection(done);
     } catch (e) {
@@ -221,17 +268,28 @@
     step = 'plan';
   }
 
-  function cancel() {
+  /** 一括取得の一時停止：取得中のモデルを中断（途中までの分は保持）。文字認識は完了直後に停止。 */
+  function pause() {
     const d = current;
     if (!d) return;
+    paused = true;
     if (d.kind === 'llm') cancelLlmDownload(d.id);
     else if (d.kind === 'asr') cancelAsrDownload(d.id);
+  }
+
+  /** 一時停止・失敗からの再開：未完了のモデルの続きから取得（再試行を兼用）。 */
+  function resume() {
+    paused = false;
+    errors = {};
+    run();
   }
 
   /** 取得失敗後のモデル選定への復帰：取得状況を再読込（取得済みの選択は反映済み）。 */
   async function backToSelect() {
     // 取得段階から先に離脱（キューの消去で「完了」表示・開始ボタンが一時的に出現するのを防止）。
     step = 'plan';
+    paused = false;
+    gameOpen = false;
     reloading = true;
     queue = [];
     states = {};
@@ -249,20 +307,30 @@
     goto('/');
   }
 
-  /** 取得状況の図標（取得中：回転と割合、待機：砂時計、完了・失敗・取消）。 */
+  /** 各行の取得割合（完了：100%、待機：取得済みの割合＝通常 0%）。 */
+  const fractionOf = (d: DownloadItem) => (states[keyOf(d)] === 'done' ? 1 : (fractions[keyOf(d)] ?? 0));
+
+  /** 取得状況の図標と割合（全状態で割合を表示）。失敗の原因は図標の説明へ格納（行の高さを固定）。 */
   const stateMark = (d: DownloadItem) => {
     const s = states[keyOf(d)] ?? 'wait';
-    if (s === 'run') {
-      const pct = `${Math.round((fractions[keyOf(d)] ?? 0) * 100)}%`;
-      return statusMark('running', t('setup:downloading_pct', { pct }), pct);
-    }
-    const [kind, key] = ({ wait: ['queued', 'setup:waiting'], done: ['done', 'setup:done'], error: ['failed', 'setup:failed'], cancel: ['cancelled', 'common:cancel'] } as const)[s];
-    return statusMark(kind, t(key));
+    const pct = `${Math.round(fractionOf(d) * 100)}%`;
+    if (s === 'run') return statusMark('running', t('setup:downloading_pct', { pct }), pct);
+    const [kind, key] = (
+      {
+        wait: ['queued', 'setup:waiting'],
+        pause: ['paused', 'setup:pause'],
+        done: ['done', 'setup:done'],
+        error: ['failed', 'setup:failed'],
+        cancel: ['cancelled', 'common:cancel']
+      } as const
+    )[s];
+    const err = errors[keyOf(d)];
+    return statusMark(kind, err ? `${t(key)}: ${err}` : t(key), pct);
   };
 </script>
 
 <div class="setup">
-  <header class="head">
+  <header class="head" inert={gameOpen}>
     <div class="page-title"><PixelTitle text={t('common:setup')} tag="h1" height={40} fit /></div>
     <ol class="steps" aria-label={t('setup:steps')}>
       {#each STEPS as s, i (s.id)}
@@ -271,7 +339,7 @@
     </ol>
   </header>
 
-  <main class="body scrollbar-minimal" class:framed={step === 'plan' || step === 'custom'} use:replay={{ key: step, effect: stepMotion }}>
+  <main inert={gameOpen} class="body scrollbar-minimal" class:framed={step === 'plan' || step === 'custom' || step === 'download'} use:replay={{ key: step, effect: stepMotion }}>
     {#if loadError}
       <p class="px-win error" role="alert">{t('setup:could_not_load_loaderror', { loadError })}</p>
     {:else if step === 'check'}
@@ -383,10 +451,30 @@
         </section>
       {/each}
     {:else}
-      <section class="px-win panel" aria-labelledby="dl-title">
+      <section class="px-win panel dlp" aria-labelledby="dl-title">
         <span class="px-win-title px-chip" data-tone="amber" id="dl-title" use:slant>{t('setup:download')}</span>
         {#if queue.length === 0}
           <p>{t('setup:nothing_to_download_every_selected_model_is')}</p>
+        {/if}
+        {#if queue.length > 0}
+          <!-- 全体の進捗と一時停止・再開：一括取得の全体操作のため一覧の先頭へ配置 -->
+          <div class="summary">
+            <span class="total" class:done={finished} aria-hidden="true"><span style="width: {(overall * 100).toFixed(1)}%"></span></span>
+            <span class="pct">{Math.floor(overall * 100)}%</span>
+            {#if running}
+              <!-- 停止の予約中（文字認識の完了待ち）は無効 -->
+              <button class="sbtn icon neutral bare" title={t('setup:pause')} aria-label={t('setup:pause')} disabled={paused} onclick={pause}>
+                <Pause class="h-3.5 w-3.5" />
+              </button>
+            {:else if paused || failed}
+              <button class="sbtn icon neutral bare" title={t('setup:resume')} aria-label={t('setup:resume')} onclick={resume}>
+                <Play class="h-3.5 w-3.5" />
+              </button>
+            {:else}
+              <!-- 完了時：操作列の幅を保持（割合の位置を固定） -->
+              <span class="ctl-slot" aria-hidden="true"></span>
+            {/if}
+          </div>
         {/if}
         <ul class="dl">
           {#each queue as d (keyOf(d))}
@@ -396,22 +484,55 @@
               <span class="muted feats">{#each d.features as x (x)}<span>{t(FEATURE_TITLES[x])}</span>{/each}</span>
               <span class="size">{formatBytes(d.size)}</span>
               <span class="st"><StatusDetail detail={stateMark(d)} /></span>
-              {#if states[k] === 'run'}
-                <span class="pbar" aria-hidden="true"><span style="width: {((fractions[k] ?? 0) * 100).toFixed(1)}%"></span></span>
-              {/if}
-              {#if errors[k]}<p class="err">{errors[k]}</p>{/if}
+              <!-- 全体の行の操作列と同幅：割合の列を全体の行と縦に揃える -->
+              <span class="ctl-slot" aria-hidden="true"></span>
+              <!-- 進捗棒：区切り線と分離した行内の 2 段目（全行で常時表示、行の高さを固定） -->
+              <span class="pbar" aria-hidden="true"><span style="width: {(fractionOf(d) * 100).toFixed(1)}%"></span></span>
             </li>
           {/each}
         </ul>
         {#if errors.apply}<p class="err">{errors.apply}</p>{/if}
       </section>
-      {#if !running && (finished || queue.length === 0)}
-        <p class="lead" role="status">{t('setup:all_set_every_feature_is_ready_with')}</p>
-      {/if}
+      <!-- 任意機能の誘導：取得と無関係のため枠外の右下へ文言のみで控えめに配置（ホームの通知の誘導と同じ文言リンクの外観） -->
+      <div class="invite">
+        <button class="link" bind:this={gameInvite} onclick={() => (gameOpen = true)}>{t('setup:mini_game_invite')}<span class="px-tri" aria-hidden="true"></span></button>
+      </div>
     {/if}
   </main>
 
-  <footer class="actions">
+  {#if step === 'download'}
+    <!-- 待ち時間用のパズル：取得一覧の上へ浮動表示（取得は並行で継続、閉じても進行状況を保持） -->
+    <div class="float-back" role="presentation" hidden={!gameOpen}>
+      <div
+        class="px-win panel float"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="mp-title"
+        tabindex="-1"
+        bind:this={gameDialog}
+        onkeydown={gameKey}
+      >
+        <span class="px-win-title px-chip" data-tone="amber" id="mp-title" use:slant>{t('setup:mini_game')}</span>
+        <MirrorPuzzle>
+          {#snippet tail()}
+            <button class="close" title={t('common:close')} aria-label={t('common:close')} onclick={() => (gameOpen = false)}>
+              <X />
+            </button>
+          {/snippet}
+        </MirrorPuzzle>
+        {#if queue.length > 0}
+          <!-- 下端：全体の取得進捗（棒と割合の数値） -->
+          <div class="float-foot">
+            <Download class="dl-ico" aria-hidden="true" />
+            <span class="total" class:done={finished} aria-hidden="true"><span style="width: {(overall * 100).toFixed(1)}%"></span></span>
+            <span class="pct">{Math.floor(overall * 100)}%</span>
+          </div>
+        {/if}
+      </div>
+    </div>
+  {/if}
+
+  <footer class="actions" inert={gameOpen}>
     {#if step === 'check'}
       <button class="px-btn primary" disabled={!report || !usage || report.profile.cpu_supported === false} onclick={toPlan}>{t('setup:next')}</button>
     {:else if step === 'plan' || step === 'custom'}
@@ -429,18 +550,13 @@
       </button>
     {:else if step === 'consent'}
       <p class="sum">{t('setup:names_the_download_starts_once_you_agree', { names: pending.map((id) => (LICENSES[id] ? t(LICENSES[id].title) : id)).join(t('common:list_separator')) })}</p>
-    {:else if running}
-      <p class="sum">{t('setup:downloading_label', { label: current?.label ?? '' })}</p>
-      <button class="px-btn" disabled={current?.kind === 'ocr'} onclick={cancel}>{t('common:cancel')}</button>
     {:else}
-      {#if failed}
-        <p class="sum warn">{t('setup:some_downloads_did_not_finish_retry_or')}</p>
+      <!-- 操作欄は手順の移動のみ。前画面：一時停止中・失敗後のみ（取得中の移動は不可）。
+           開始：完了時、または必須機能のモデルの取得済みで有効 -->
+      {#if !running && (paused || failed)}
         <button class="px-btn" onclick={backToSelect}>{t('setup:back')}</button>
-        {#if requiredReady}<button class="px-btn" onclick={finish}>{t('setup:start')}</button>{/if}
-        <button class="px-btn primary" onclick={run}>{t('common:retry')}</button>
-      {:else}
-        <button class="px-btn primary" onclick={finish}>{t('setup:start')}</button>
       {/if}
+      <button class="px-btn primary" disabled={running || !(finished || queue.length === 0 || requiredReady)} onclick={finish}>{t('setup:start')}</button>
     {/if}
   </footer>
 </div>
@@ -577,10 +693,6 @@
     align-items: start;
     gap: var(--ml-sp-6);
   }
-  .lead {
-    margin: 0;
-    color: var(--ml-px-cream);
-  }
   .muted {
     margin: 0;
     color: var(--ml-px-mid);
@@ -654,23 +766,109 @@
   .off {
     opacity: 0.4;
   }
-  .dl {
+  /* 待ち時間用パズル：取得一覧の上へ浮動表示 */
+  .float-back {
+    position: fixed;
+    inset: 0;
+    z-index: 40;
+    display: grid;
+    place-items: center;
+    padding: var(--ml-sp-8);
+    background: color-mix(in srgb, var(--ml-px-black) 70%, transparent);
+  }
+  .float-back[hidden] {
+    display: none;
+  }
+  .float {
+    position: relative;
     display: flex;
     flex-direction: column;
+    width: min(960px, 100%);
+    height: min(600px, 100%);
+    box-shadow: 4px 4px 0 var(--ml-px-dim);
+  }
+  .float > :global(.mp) {
+    flex: 1;
+    min-height: 0;
+  }
+  .float-foot {
+    display: flex;
+    align-items: center;
+    gap: var(--ml-sp-3);
+    padding-top: var(--ml-sp-3);
+    margin-top: var(--ml-sp-3);
+    border-top: 2px solid var(--ml-px-dim);
+    color: var(--ml-px-mid);
+  }
+  .float-foot :global(.dl-ico) {
+    width: var(--ml-sp-6);
+    height: var(--ml-sp-6);
+    flex-shrink: 0;
+  }
+  /* 全体の取得進捗：一覧の進捗棒と同色 */
+  .total {
+    flex: 1;
+    height: var(--ml-sp-2);
+    background: var(--ml-px-dim);
+  }
+  .total > span {
+    display: block;
+    height: 100%;
+    background: var(--ml-px-cream);
+  }
+  .total.done > span {
+    background: var(--ml-px-amber);
+  }
+  .pct {
+    min-width: 4ch;
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+  }
+  /* 割合の列（全体の行と各行で共通の幅、右揃え） */
+  .summary .pct,
+  .dl .st {
+    flex-shrink: 0;
+    width: var(--dl-st-w);
+  }
+  .pct {
+    color: var(--ml-px-cream);
+    font-variant-numeric: tabular-nums;
+  }
+  .float .close {
+    display: grid;
+    place-items: center;
+    flex-shrink: 0;
+    width: var(--ml-sp-10);
+    height: var(--ml-sp-10);
+    color: var(--ml-px-mid);
+  }
+  .float .close:hover {
+    color: var(--ml-px-cream);
+  }
+  .float .close :global(svg) {
+    width: var(--ml-sp-6);
+    height: var(--ml-sp-6);
+  }
+  /* 列：モデル名、機能、容量、状態、操作列（全行で縦に揃える、全体の行と右側の 2 列を共有） */
+  .dl {
+    display: grid;
+    grid-template-columns: max-content minmax(0, 1fr) max-content var(--dl-st-w) 44px;
+    column-gap: var(--ml-sp-4);
     margin: 0;
     padding: 0;
     list-style: none;
   }
   .dl li {
     position: relative;
-    display: flex;
-    flex-wrap: wrap;
+    display: grid;
+    grid-column: 1 / -1;
+    grid-template-columns: subgrid;
     align-items: center;
-    gap: var(--ml-sp-1) var(--ml-sp-4);
-    padding: var(--ml-sp-2) 0;
+    padding: var(--ml-sp-1) 0 var(--ml-sp-2);
     border-bottom: 2px dotted var(--ml-px-dim);
   }
   .dl li:last-child {
+    padding-bottom: 0;
     border-bottom: 0;
   }
   .dl .name {
@@ -681,11 +879,70 @@
     column-gap: var(--ml-sp-3);
   }
   .dl .size {
-    margin-left: auto;
+    text-align: right;
     color: var(--ml-px-mid);
   }
+  /* 全体の一時停止・再開：枠無しの図標（進捗の行へ溶け込む操作） */
+  .sbtn.bare {
+    height: var(--ml-sp-7);
+    border-color: transparent;
+    background: transparent;
+  }
+  .sbtn.bare:hover {
+    border-color: transparent;
+    color: var(--ml-px-cream);
+  }
+  .ctl-slot {
+    flex-shrink: 0;
+    width: 44px;
+  }
+  .summary {
+    display: flex;
+    align-items: center;
+    gap: var(--ml-sp-4);
+    min-height: var(--ml-sp-7);
+    padding-bottom: 0;
+    border-bottom: 2px solid var(--ml-px-dim);
+  }
+  /* 行の操作列（右端）と分離：行の操作との誤認防止のため左寄せ */
+  /* 一括取得：枠は内容の高さまで、超過時は一覧のみスクロール（誘導文言を常時表示） */
+  .dlp {
+    /* 状態列：最大幅の表示（図標＋「100%」）に一致（図標 h-3.5、間隔 sp-1、数字 4 文字） */
+    --dl-st-w: calc(0.875rem + var(--ml-sp-1) + 4ch);
+    display: flex;
+    flex-direction: column;
+    flex: 0 1 auto;
+    min-height: 0;
+    padding-bottom: var(--ml-sp-2);
+  }
+  .dlp .dl {
+    min-height: 0;
+    overflow-y: auto;
+  }
+  /* 枠の直下へ寄せる（本文の段落間隔より狭く） */
+  .invite {
+    display: flex;
+    justify-content: flex-end;
+    margin-top: calc(var(--ml-sp-8) * -1);
+    line-height: 1;
+  }
+  .link {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--ml-sp-2);
+    color: var(--ml-px-amber);
+  }
+  .link:hover {
+    color: var(--ml-px-cream);
+  }
+  /* 状態列の内部：図標は左端、割合は右端で全行の位置を統一 */
+  .dl .st :global(.part) {
+    width: 100%;
+    justify-content: space-between;
+  }
   .dl .st {
-    min-width: 4em;
+    display: flex;
+    justify-content: flex-end;
     text-align: right;
     color: var(--ml-px-mid);
     font-variant-numeric: tabular-nums;
@@ -705,9 +962,9 @@
     margin: 0;
   }
   .pbar {
-    position: absolute;
-    inset: auto 0 -2px 0;
+    grid-column: 1 / -1;
     height: var(--ml-sp-1);
+    margin-top: var(--ml-sp-1);
     background: var(--ml-px-dim);
   }
   .pbar > span {

@@ -1,0 +1,1 @@
+- First-run setup offers an optional mini game during the model downloads (and after they finish): flip mirrors to guide the moonlight into the lens. Puzzles get harder each night, and solving in the fewest moves raises a score multiplier.

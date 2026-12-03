@@ -1,0 +1,1 @@
+- Model download progress bars no longer overlap row separators, and stay visible on the highlighted row in Settings.

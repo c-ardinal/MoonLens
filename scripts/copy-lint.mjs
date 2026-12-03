@@ -50,7 +50,8 @@ const HIRAGANA = [
 ];
 
 /** 許容語（OS 慣例の 1 語ボタン等）。 */
-const ALLOW = new Set(['閉じる', '開く']);
+// 待ち時間：初期設定のミニゲームの誘導文言（利用者の指定文言）
+const ALLOW = new Set(['閉じる', '開く', '待ち時間']);
 
 function walk(p, out) {
   const rel = path.relative(ROOT, p).split(path.sep).join('/');
@@ -85,7 +86,8 @@ function okurigana(line) {
     if (PARTICLE.test(kana)) continue;
     if (SURU.test(kana) && (kanji.length >= 2 || SINGLE_SURU.has(kanji))) continue;
     const word = kanji.slice(-1) + kana;
-    if ([...ALLOW].some((a) => (kanji + kana).includes(a))) continue;
+    // 例外語：検出語を含む語、または検出位置から始まる複合語（例：待ち時間）
+    if ([...ALLOW].some((a) => (kanji + kana).includes(a) || line.slice(m.index + kanji.length - 1).startsWith(a))) continue;
     hits.push({ index: m.index + kanji.length - 1, word, hint: '熟語・カタカナ語へ置換' });
   }
   return hits;
