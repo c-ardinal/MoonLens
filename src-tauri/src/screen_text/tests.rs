@@ -241,3 +241,86 @@ fn lines_that_changed_between_two_captures_are_dropped() {
     assert_eq!(kept[0].text, "same");
     assert!(still(&before, &canvas(100, 60), known).is_empty());
 }
+
+/// Counts the reads that reach it and answers with `lines`, or with
+/// `None` (the user busy) when `busy`.
+struct Counting {
+    lines: Vec<ScreenLine>,
+    busy: bool,
+    asked: std::sync::atomic::AtomicUsize,
+}
+
+impl Counting {
+    fn new(lines: Vec<ScreenLine>, busy: bool) -> Self {
+        Self {
+            lines,
+            busy,
+            asked: std::sync::atomic::AtomicUsize::new(0),
+        }
+    }
+
+    fn asked(&self) -> usize {
+        self.asked.load(std::sync::atomic::Ordering::Relaxed)
+    }
+}
+
+impl ScreenText for &Counting {
+    fn read(&self, _area: GlobalRect, _see_through: &[isize]) -> Option<Vec<ScreenLine>> {
+        self.asked
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        (!self.busy).then(|| self.lines.clone())
+    }
+}
+
+fn area(x: i32) -> GlobalRect {
+    GlobalRect {
+        x,
+        y: 0,
+        w: 400,
+        h: 300,
+    }
+}
+
+#[test]
+fn an_area_that_reported_nothing_is_not_asked_again_at_once() {
+    let source = Counting::new(Vec::new(), false);
+    let backoff = Backoff::new(&source);
+    assert_eq!(backoff.read(area(0), &[]), Some(Vec::new()));
+    assert_eq!(backoff.read(area(0), &[]), None, "left to OCR");
+    assert_eq!(source.asked(), 1);
+    // Another area (the window moved) is asked.
+    assert_eq!(backoff.read(area(50), &[]), Some(Vec::new()));
+    assert_eq!(source.asked(), 2);
+}
+
+#[test]
+fn an_area_that_reports_text_is_asked_every_time() {
+    let line = ScreenLine {
+        text: "Hello".into(),
+        rect: [0, 0, 40, 12],
+        kind: LineKind::Line,
+    };
+    let source = Counting::new(vec![line.clone()], false);
+    let backoff = Backoff::new(&source);
+    for _ in 0..3 {
+        assert_eq!(backoff.read(area(0), &[]), Some(vec![line.clone()]));
+    }
+    assert_eq!(source.asked(), 3);
+}
+
+#[test]
+fn a_read_not_asked_while_the_user_is_busy_does_not_pause_the_area() {
+    let source = Counting::new(Vec::new(), true);
+    let backoff = Backoff::new(&source);
+    assert_eq!(backoff.read(area(0), &[]), None);
+    assert_eq!(backoff.read(area(0), &[]), None);
+    assert_eq!(source.asked(), 2);
+}
+
+#[test]
+fn the_pause_doubles_up_to_its_longest() {
+    let pauses: Vec<u64> = (1..=6)
+        .map(|n| Backoff::<Nothing>::pause(n).as_secs())
+        .collect();
+    assert_eq!(pauses, vec![2, 4, 8, 16, 30, 30]);
+}

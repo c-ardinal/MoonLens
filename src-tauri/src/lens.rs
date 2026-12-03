@@ -1676,7 +1676,7 @@ fn known_text(
         return Vec::new();
     };
     let started = std::time::Instant::now();
-    let lines = source.0.read(covered, left_out);
+    let lines = source.0.read(covered, left_out).unwrap_or_default();
     if lines.is_empty() {
         let took = started.elapsed().as_millis();
         // A read that found nothing still holds up the capture.

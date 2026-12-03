@@ -1375,26 +1375,6 @@ pub mod engine {
             Ok(engine)
         }
 
-        /// The GPU plan on the CPU, every width on a session of fixed
-        /// shape: what DirectML does with widths seen often.
-        #[cfg(all(test, feature = "ocr-onnx"))]
-        pub(super) fn load_cpu_fixed_shapes(dir: &Path) -> Result<Self> {
-            let mut engine = Self::load_cpu_with_gpu_plan(dir)?;
-            let generation = Generation::on_disk(dir).ok_or_else(|| anyhow!("no models"))?;
-            let mut networks = OnnxNetworks::load(dir, generation, Backend::OnnxCpu, false)?;
-            networks.plan = OnnxNetworks::GPU_PLAN;
-            let (_, rec) = generation.onnx_files();
-            networks.rec = OnnxReader(
-                Recognizer::load(dir, rec, Device::Cpu, 1)?.with_fixed_shapes(
-                    dir,
-                    rec,
-                    Device::Cpu,
-                ),
-            );
-            engine.networks = Box::new(networks);
-            Ok(engine)
-        }
-
         /// The backend the models run on.
         pub fn backend(&self) -> Backend {
             self.networks.backend()
@@ -1849,8 +1829,6 @@ pub mod engine {
             let results: Mutex<Vec<(Vec<usize>, BatchResult)>> = Mutex::new(Vec::new());
             // Where the recognition time went, for the log.
             let split = Mutex::new(Split::default());
-            #[cfg(feature = "ocr-onnx")]
-            let fixed_before = crate::providers::ocr_onnx::runtime::fixed_shape_calls();
             let gpu_work = || loop {
                 let taken: Vec<usize> = {
                     let mut g = left.lock();
@@ -1893,12 +1871,8 @@ pub mod engine {
                 }
             });
             let split = split.into_inner();
-            #[cfg(feature = "ocr-onnx")]
-            let fixed = crate::providers::ocr_onnx::runtime::fixed_shape_calls() - fixed_before;
-            #[cfg(not(feature = "ocr-onnx"))]
-            let fixed = 0;
             tracing::info!(
-                "ppocr recognition: gpu {} lines in {} calls ({fixed} fixed-shape) {} ms, \
+                "ppocr recognition: gpu {} lines in {} calls {} ms, \
                  cpu {} lines {} ms over {workers} threads, widest {} px",
                 split.gpu_lines,
                 split.gpu_calls,
@@ -2196,10 +2170,6 @@ mod tests {
                 PpOcr::load_cpu_with_gpu_plan(&dir).unwrap(),
             ),
             ("shared on cpu", PpOcr::load_cpu_shared(&dir).unwrap()),
-            (
-                "fixed shapes on cpu",
-                PpOcr::load_cpu_fixed_shapes(&dir).unwrap(),
-            ),
         ];
         // Where DirectML starts (any Windows with a Direct3D 12 adapter,
         // the software one included) it must read the same text too.

@@ -1,0 +1,1 @@
+- Window translation no longer waits about 0.6 s on every reading for applications that report no text (some browsers): such an area is asked again only after a pause that grows while nothing is reported, and OCR reads it meanwhile.
