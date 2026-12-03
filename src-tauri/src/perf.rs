@@ -1,5 +1,5 @@
 //! Usage figures of this app for the performance overlay of the main
-//! window (settings › developer, `developer.perf_overlay`).
+//! window (settings › developer, `developer.enabled`).
 //!
 //! Nothing here runs unless the overlay asks: the screen polls
 //! [`sample`] while the overlay is shown and stops when it is hidden.
