@@ -60,17 +60,10 @@ pub fn sweep(limit: Option<Duration>, waiting: Waiting, translation_model: Optio
     let Some(limit) = limit else {
         return;
     };
-    for path in translate_llama::unload_idle(limit) {
-        tracing::info!("freed unused model {}", path.display());
-    }
-    if ocr_ppocr::unload_idle(limit) {
-        tracing::info!("freed unused text recogniser (PP-OCR)");
-    }
-    if ocr_ocrs::unload_idle(limit) {
-        tracing::info!("freed unused text recogniser (ocrs)");
-    }
-    if crate::align::unload_idle(limit) {
-        tracing::info!("freed unused phrase aligner");
+    for holder in crate::loaded_models::holders() {
+        for key in holder.unload_idle(limit) {
+            tracing::info!("freed model {} (unused)", key.display());
+        }
     }
 }
 

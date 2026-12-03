@@ -8,11 +8,10 @@
 
 use std::io::{Seek, Write};
 use std::path::Path;
-use std::time::SystemTime;
 
 use chrono::{DateTime, Local};
 
-use crate::perf::LoadedModel;
+use crate::loaded_models::{Device, Loaded, State};
 use crate::settings::schema::Settings;
 
 /// One file of the zip: its name inside the zip and its content.
@@ -122,7 +121,8 @@ pub struct Facts {
     pub log_level: String,
     pub idle_unload_minutes: u32,
     pub usage: crate::perf::Sample,
-    pub models: Vec<LoadedModel>,
+    /// The list of settings › developer › 読込済モデル.
+    pub models: Vec<Loaded>,
 }
 
 fn size(bytes: u64) -> String {
@@ -133,12 +133,6 @@ fn size(bytes: u64) -> String {
     } else {
         format!("{:.1} MB", b / MB)
     }
-}
-
-fn local_time(t: SystemTime) -> String {
-    DateTime::<Local>::from(t)
-        .format("%Y-%m-%d %H:%M:%S")
-        .to_string()
 }
 
 /// `summary.txt`. English, like the logs it sits beside.
@@ -225,22 +219,58 @@ pub fn summary(f: &Facts) -> String {
         line("(none)", "");
     }
     for m in &f.models {
+        let vram = m.vram.map_or("unknown".to_string(), |v| {
+            format!(
+                "{}{}",
+                size(v.bytes),
+                if v.estimated { " (estimated)" } else { "" }
+            )
+        });
         s.push_str(&format!(
-            "- {} {}\n    device    {}\n    memory    {}\n    loaded    {}\n    idle      {} s\n",
-            m.model.role,
-            m.model.name,
-            m.model.device,
-            size(m.bytes),
-            local_time(m.loaded_at),
-            m.idle.as_secs()
+            "- {} {}\n    device    {}\n    memory    {}\n    vram      {}\n    state     {}\n",
+            format!("{:?}", m.role).to_lowercase(),
+            m.name,
+            device(&m.device),
+            size(m.ram_bytes),
+            vram,
+            state(&m.state)
         ));
     }
     s
 }
 
+fn device(d: &Device) -> String {
+    let mut out = d
+        .gpu
+        .as_ref()
+        .map_or("CPU".to_string(), |g| format!("GPU {g}"));
+    if let Some((on_gpu, all)) = d.layers {
+        out.push_str(&format!(" ({on_gpu}/{all} layers)"));
+    }
+    if let Some(r) = d.runtime {
+        out.push_str(&format!(" [{r}]"));
+    }
+    out
+}
+
+fn state(s: &State) -> String {
+    match s {
+        State::Busy => "busy".into(),
+        State::Waiting => "waiting (open window or subtitles)".into(),
+        State::Idle {
+            idle_secs,
+            release_in_secs,
+        } => match release_in_secs {
+            Some(r) => format!("idle {idle_secs} s, freed in {r} s"),
+            None => format!("idle {idle_secs} s"),
+        },
+        State::Releasing => "releasing".into(),
+    }
+}
+
 /// Gather the facts of this PC and run. Takes a moment (process and
 /// GPU listing): call off the async runtime.
-pub fn collect(settings: &Settings, config_path: &Path) -> Facts {
+pub fn collect(settings: &Settings, config_path: &Path, models: Vec<Loaded>) -> Facts {
     use sysinfo::{MemoryRefreshKind, RefreshKind, System};
     let profile = crate::setup::SystemProfile::detect(settings.performance.use_gpu_if_available);
     let sys = System::new_with_specifics(
@@ -292,7 +322,7 @@ pub fn collect(settings: &Settings, config_path: &Path) -> Facts {
         log_level: format!("{:?}", settings.developer.log_level).to_lowercase(),
         idle_unload_minutes: settings.performance.model_idle_unload_minutes,
         usage: usage_now(),
-        models: crate::perf::loaded_models(),
+        models,
     }
 }
 
@@ -347,8 +377,13 @@ pub fn entries(facts: &Facts, config_path: &Path, log_dir: Option<&Path>) -> Vec
 }
 
 /// Gather everything and write the zip to `path`.
-pub fn export(path: &Path, settings: &Settings, config_path: &Path) -> anyhow::Result<()> {
-    let facts = collect(settings, config_path);
+pub fn export(
+    path: &Path,
+    settings: &Settings,
+    config_path: &Path,
+    models: Vec<Loaded>,
+) -> anyhow::Result<()> {
+    let facts = collect(settings, config_path, models);
     let entries = entries(&facts, config_path, crate::log_dir().as_deref());
     // Written beside the target first: a failure leaves no broken zip.
     let tmp = path.with_extension("zip.part");
@@ -455,25 +490,35 @@ mod tests {
         let facts = Facts {
             version: "0.1.0 (abc)".into(),
             gpus: vec!["RTX 4080 (Vulkan, 16.00 GB)".into()],
-            models: vec![LoadedModel {
-                model: crate::perf::ModelUse::named(
-                    "llm",
-                    "plamo.gguf",
-                    "GPU RTX 4080 (29/29 layers)",
-                ),
-                bytes: 512 * 1024 * 1024,
-                loaded_at: SystemTime::now(),
-                idle: std::time::Duration::from_secs(42),
+            models: vec![Loaded {
+                id: 1,
+                role: crate::loaded_models::Role::Translation,
+                name: "plamo.gguf".into(),
+                device: Device {
+                    gpu: Some("Vulkan0: RTX 4080".into()),
+                    layers: Some((29, 29)),
+                    runtime: None,
+                },
+                ram_bytes: 512 * 1024 * 1024,
+                vram: Some(crate::loaded_models::Vram {
+                    bytes: 3 * 1024 * 1024 * 1024,
+                    estimated: true,
+                }),
+                state: State::Idle {
+                    idle_secs: 42,
+                    release_in_secs: Some(558),
+                },
             }],
             ..Facts::default()
         };
         let s = summary(&facts);
         assert!(s.contains("0.1.0 (abc)"));
         assert!(s.contains("RTX 4080 (Vulkan, 16.00 GB)"));
-        assert!(s.contains("- llm plamo.gguf"));
-        assert!(s.contains("GPU RTX 4080 (29/29 layers)"));
+        assert!(s.contains("- translation plamo.gguf"));
+        assert!(s.contains("GPU Vulkan0: RTX 4080 (29/29 layers)"));
         assert!(s.contains("512.0 MB"));
-        assert!(s.contains("idle      42 s"));
+        assert!(s.contains("3.00 GB (estimated)"));
+        assert!(s.contains("idle 42 s, freed in 558 s"));
     }
 
     #[test]

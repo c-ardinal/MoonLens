@@ -68,6 +68,7 @@ export type SectionComponent =
   | 'data'
   | 'plugins'
   | 'layout-sets'
+  | 'loaded-models'
   | 'diagnostics';
 
 /**
@@ -707,6 +708,12 @@ const ALL_SECTIONS: Section[] = [
     ]
   },
   {
+    id: 'developer-models',
+    title: 'loaded-models:loaded_models',
+    description: 'loaded-models:loaded_models_description',
+    component: 'loaded-models'
+  },
+  {
     id: 'developer-diagnostics',
     title: 'settings:diagnostics',
     description: 'settings:diagnostics_description',
@@ -728,7 +735,7 @@ const ALL_GROUPS: Group[] = [
   { id: 'appearance', title: 'settings:appearance', sections: ['appearance', 'appearance-main', 'appearance-window'] },
   { id: 'performance', title: 'settings:performance', sections: ['performance', 'performance-translation'] },
   { id: 'system', title: 'settings:system', sections: ['startup', 'data'] },
-  { id: 'developer', title: 'settings:developer', sections: ['developer', 'developer-diagnostics'], secret: true }
+  { id: 'developer', title: 'settings:developer', sections: ['developer', 'developer-models', 'developer-diagnostics'], secret: true }
 ];
 
 /** 開発者設定の表示条件：検索欄の完全一致（大文字・小文字、記号、前後の空白も区別）。 */

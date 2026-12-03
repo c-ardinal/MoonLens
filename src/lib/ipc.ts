@@ -973,6 +973,37 @@ export interface PerfSample {
 /** 使用状況の取得。性能表示の表示中のみ呼出し。 */
 export const perfSample = () => safeInvoke<PerfSample | null>('perf_sample', undefined, null);
 
+/** 読込済みモデルの実行デバイス。 */
+export interface ModelDevice {
+  /** GPU 名（例：Vulkan0: NVIDIA GeForce RTX 4080、DirectML）。null：CPU のみ。 */
+  gpu: string | null;
+  /** GPU 上の層数と全層数（llama.cpp）。 */
+  layers: [number, number] | null;
+  /** CPU 側の実行環境（ONNX Runtime、rten）。 */
+  runtime: string | null;
+}
+/** 読込済みモデルの状態。idle：未使用時間と自動解放までの残り時間（自動解放なしは null）。 */
+export type ModelState =
+  | { kind: 'busy' }
+  | { kind: 'waiting' }
+  | { kind: 'idle'; idle_secs: number; release_in_secs: number | null }
+  | { kind: 'releasing' };
+/** 読込済みモデル（設定 › 開発者）。 */
+export interface LoadedModel {
+  id: number;
+  role: 'translation' | 'general' | 'speech' | 'ocr' | 'align';
+  name: string;
+  device: ModelDevice;
+  /** 本体プロセスのメモリの増加分。 */
+  ram_bytes: number;
+  /** GPU メモリ。estimated：重みからの推定値。null：取得不可。 */
+  vram: { bytes: number; estimated: boolean } | null;
+  state: ModelState;
+}
+/** 読込済みモデルの一覧。一覧の表示中のみ呼出し。 */
+export const loadedModels = () => safeInvoke<LoadedModel[]>('loaded_models', undefined, []);
+/** モデルの解放（ids 省略：全モデル）。処理中のモデルは処理終了後に解放。 */
+export const releaseModels = (ids?: number[]) => safeInvoke<void>('release_models', { ids: ids ?? null });
 /** 診断情報の zip を出力（保存先はダイアログで指定）。戻り値は保存先、取消は null。 */
 export const exportDiagnostics = () => safeInvoke<string | null>('export_diagnostics', undefined, null);
 

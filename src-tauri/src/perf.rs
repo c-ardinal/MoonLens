@@ -6,119 +6,12 @@
 //!
 //! Memory is split three ways, so "is the memory the models?" has an
 //! answer: the models (what each load added to this process, see
-//! [`Footprint`]), the rest of this process, and the web view's
+//! [`crate::loaded_models::Footprint`]), the rest of this process, and the web view's
 //! processes (WebView2 / WebKit run the screens in child processes).
-
-use std::path::Path;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{Instant, SystemTime};
 
 use parking_lot::Mutex;
 use serde::Serialize;
 use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
-
-/// What a loaded model is, for the diagnostics export
-/// ([`crate::diagnostics`]).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ModelUse {
-    /// The engine's job, e.g. "llm", "ocr", "speech", "align".
-    pub role: &'static str,
-    /// File (or model set) name, without the folder.
-    pub name: String,
-    /// Where it computes, e.g. "CPU", "GPU NVIDIA GeForce RTX 4080".
-    pub device: String,
-}
-
-impl ModelUse {
-    /// `path`'s file name stands for the model.
-    pub fn file(role: &'static str, path: &Path, device: impl Into<String>) -> Self {
-        Self::named(
-            role,
-            path.file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_default(),
-            device,
-        )
-    }
-
-    pub fn named(role: &'static str, name: impl Into<String>, device: impl Into<String>) -> Self {
-        Self {
-            role,
-            name: name.into(),
-            device: device.into(),
-        }
-    }
-}
-
-/// One entry of [`LOADED`].
-struct Entry {
-    id: u64,
-    model: ModelUse,
-    bytes: u64,
-    loaded_at: SystemTime,
-    used: Instant,
-}
-
-/// The models loaded now, one entry per living [`Footprint`].
-static LOADED: Mutex<Vec<Entry>> = Mutex::new(Vec::new());
-static NEXT_ID: AtomicU64 = AtomicU64::new(0);
-
-/// One loaded model and the memory it holds, counted while it lives:
-/// kept beside the model and dropped with it.
-#[derive(Debug)]
-pub struct Footprint(u64);
-
-impl Footprint {
-    pub fn of(bytes: u64, model: ModelUse) -> Self {
-        let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
-        LOADED.lock().push(Entry {
-            id,
-            model,
-            bytes,
-            loaded_at: SystemTime::now(),
-            used: Instant::now(),
-        });
-        Self(id)
-    }
-
-    /// The model ran just now (diagnostics show the time since).
-    pub fn touch(&self) {
-        if let Some(e) = LOADED.lock().iter_mut().find(|e| e.id == self.0) {
-            e.used = Instant::now();
-        }
-    }
-}
-
-impl Drop for Footprint {
-    fn drop(&mut self) {
-        LOADED.lock().retain(|e| e.id != self.0);
-    }
-}
-
-/// A loaded model as the diagnostics export lists it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct LoadedModel {
-    pub model: ModelUse,
-    /// Memory the load added to this process.
-    pub bytes: u64,
-    pub loaded_at: SystemTime,
-    /// Time since it last ran (or since the load).
-    pub idle: std::time::Duration,
-}
-
-/// The models loaded now, in load order.
-pub fn loaded_models() -> Vec<LoadedModel> {
-    LOADED
-        .lock()
-        .iter()
-        .map(|e| LoadedModel {
-            model: e.model.clone(),
-            bytes: e.bytes,
-            loaded_at: e.loaded_at,
-            idle: e.used.elapsed(),
-        })
-        .collect()
-}
 
 /// Claims made so far and the process memory at the last one.
 static LAST_CLAIM: Mutex<(u64, u64)> = Mutex::new((0, 0));
@@ -146,12 +39,13 @@ impl Measure {
         }
     }
 
-    pub fn finish(self, model: ModelUse) -> Footprint {
+    /// The bytes this load claims (see [`crate::loaded_models::Footprint`]).
+    pub fn finish(self) -> u64 {
         let mut last = LAST_CLAIM.lock();
         let now = process_bytes();
         let bytes = claim(self.before, self.claims, *last, now);
         *last = (last.0 + 1, now);
-        Footprint::of(bytes, model)
+        bytes
     }
 }
 
@@ -168,7 +62,20 @@ fn claim(before: u64, claims_at_start: u64, last: (u64, u64), now: u64) -> u64 {
 
 /// Memory of the loaded models, in bytes.
 pub fn model_bytes() -> u64 {
-    LOADED.lock().iter().map(|e| e.bytes).sum()
+    crate::loaded_models::ram_bytes()
+}
+
+/// Dedicated GPU memory this process holds now, in bytes. `None` where
+/// the OS does not report it (outside Windows).
+pub fn gpu_memory_bytes() -> Option<u64> {
+    #[cfg(windows)]
+    {
+        gpu_counters::Counters::open(std::process::id())?.sample().1
+    }
+    #[cfg(not(windows))]
+    {
+        None
+    }
 }
 
 /// Memory of this process now (resident set; the working set on
@@ -425,23 +332,6 @@ mod tests {
         assert_eq!(descendants_memory(&tree, 1), 15);
         assert_eq!(descendants_memory(&tree, 10), 10);
         assert_eq!(descendants_memory(&tree, 20), 0);
-    }
-
-    #[test]
-    fn footprint_counts_while_alive() {
-        let base = model_bytes();
-        let m = |name: &str| ModelUse::named("test", name, "CPU");
-        let a = Footprint::of(300, m("perf-a"));
-        let b = Footprint::of(200, m("perf-b"));
-        let listed = |n: &str| loaded_models().into_iter().any(|l| l.model.name == n);
-        assert!(listed("perf-a") && listed("perf-b"));
-        assert_eq!(model_bytes(), base + 500);
-        drop(a);
-        assert!(!listed("perf-a") && listed("perf-b"));
-        assert_eq!(model_bytes(), base + 200);
-        drop(b);
-        assert!(!listed("perf-b"));
-        assert_eq!(model_bytes(), base);
     }
 
     #[test]
