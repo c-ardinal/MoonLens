@@ -58,6 +58,12 @@ pub const RULES: Rules = Rules {
             from: "privacy.log_level",
             to: "developer.log_level",
         },
+        // The developer switch turns every developer feature on, not
+        // only the performance overlay it started as.
+        Renamed {
+            from: "developer.perf_overlay",
+            to: "developer.enabled",
+        },
     ],
     removed: &[
         Removed {
