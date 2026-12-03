@@ -258,6 +258,21 @@ pub struct Tracker {
     /// shown blocks matched it. The same picture after the move shows
     /// the same text: no OCR, no translation.
     moved_from: Option<Thumb>,
+    /// The text known without OCR ([`Frame::known`]) the last reading
+    /// had, by [`known_key`]. Known text arrives a capture after the
+    /// picture it was read for (`screen_text::Ahead`): text not read
+    /// with yet is a reason to read a picture that did not change.
+    read_known: u64,
+}
+
+/// What [`Frame::known`] says, for comparing two frames.
+fn known_key(known: &[crate::providers::OcrLine]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    for l in known {
+        l.text.hash(&mut h);
+    }
+    h.finish()
 }
 
 /// A reading of new text, kept until the next tick confirms it.
@@ -378,6 +393,10 @@ impl Tracker {
             return Ok(Tick::Moved);
         }
         self.last_geometry = Some(frame.geometry);
+        let known = known_key(&frame.known);
+        // Text the applications reported since the last reading: read
+        // again, the same picture too, so it replaces what OCR read.
+        let force = force || (!frame.known.is_empty() && known != self.read_known);
         let shown_for = shown_for(env);
         if self.carried_for.0 != env.mode || self.carried_for.1 != shown_for {
             self.carried_for = (env.mode, shown_for.clone());
@@ -465,6 +484,7 @@ impl Tracker {
             }
         }
 
+        self.read_known = known;
         let picture = fingerprint(&frame.image);
         let (mut bundle, pending_key) = match self.pending.take() {
             // The very picture whose reading waits to settle: OCR would
