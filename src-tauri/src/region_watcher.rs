@@ -396,7 +396,7 @@ impl Tracker {
         let known = known_key(&frame.known);
         // Text the applications reported since the last reading: read
         // again, the same picture too, so it replaces what OCR read.
-        let force = force || (!frame.known.is_empty() && known != self.read_known);
+        let fresh_known = !frame.known.is_empty() && known != self.read_known;
         let shown_for = shown_for(env);
         if self.carried_for.0 != env.mode || self.carried_for.1 != shown_for {
             self.carried_for = (env.mode, shown_for.clone());
@@ -416,7 +416,7 @@ impl Tracker {
             if self.moved_from.take().is_some() {
                 self.forget_place();
             }
-        } else if self.same_after_move(&thumb, force, env) {
+        } else if self.same_after_move(&thumb, force || fresh_known, env) {
             return Ok(Tick::Unchanged);
         }
         let previous = self.last_thumb.replace(thumb.clone());
@@ -428,6 +428,7 @@ impl Tracker {
         // follows another application: read and translate again.
         if !changed
             && !force
+            && !fresh_known
             && !language_changed
             && self.pending.is_none()
             && self.shown.stale.is_empty()
@@ -489,7 +490,7 @@ impl Tracker {
         let (mut bundle, pending_key) = match self.pending.take() {
             // The very picture whose reading waits to settle: OCR would
             // return the same again, so that reading stands.
-            Some(p) if p.picture == picture && !force => (p.bundle, Some(p.key)),
+            Some(p) if p.picture == picture && !force && !fresh_known => (p.bundle, Some(p.key)),
             waiting => {
                 // With known text the whole capture is read again: the
                 // applications report the lines a scroll brought in.
