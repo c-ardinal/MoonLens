@@ -46,12 +46,14 @@ pub fn plugin<R: Runtime>() -> TauriPlugin<R> {
 
 #[cfg(windows)]
 mod win {
+    use std::sync::OnceLock;
+
     use windows::core::PCWSTR;
     use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows::Win32::UI::WindowsAndMessaging::{
-        GetSystemMetrics, LoadImageW, SendMessageW, ICON_BIG, ICON_SMALL, IMAGE_ICON, LR_SHARED,
-        SM_CXICON, SM_CXSMICON, SYSTEM_METRICS_INDEX, WM_SETICON,
+        GetSystemMetrics, LoadImageW, SendMessageW, ICON_BIG, ICON_SMALL, IMAGE_ICON,
+        LR_DEFAULTCOLOR, SM_CXICON, SM_CXSMICON, SYSTEM_METRICS_INDEX, WM_SETICON,
     };
 
     /// A square icon size from the system metrics, with `fallback` when the
@@ -71,36 +73,52 @@ mod win {
         metric(SM_CXICON, 32)
     }
 
+    /// The icon file's entry at `size`, owned by the process.
+    fn load(size: i32) -> Option<isize> {
+        let instance = unsafe { GetModuleHandleW(None) }.ok()?;
+        // Not LR_SHARED: a shared load returns the first size cached for
+        // the resource, whatever size is asked for.
+        unsafe {
+            LoadImageW(
+                Some(instance.into()),
+                PCWSTR(super::RESOURCE as usize as *const u16),
+                IMAGE_ICON,
+                size,
+                size,
+                LR_DEFAULTCOLOR,
+            )
+        }
+        .map_err(|e| tracing::warn!("app icon: {e}"))
+        .ok()
+        .map(|h| h.0 as isize)
+    }
+
+    /// The small and large icons, loaded once and kept for the process's
+    /// lifetime (every window holds them, so they are never destroyed).
+    fn icons() -> [(u32, Option<isize>); 2] {
+        static ICONS: OnceLock<[(u32, Option<isize>); 2]> = OnceLock::new();
+        *ICONS.get_or_init(|| {
+            [
+                (ICON_SMALL, load(small_size())),
+                (ICON_BIG, load(large_size())),
+            ]
+        })
+    }
+
     /// Sets the icon file's small and large entries on the window (title
     /// bar, Task Manager, Alt+Tab, taskbar).
     pub fn apply(hwnd: *mut core::ffi::c_void) {
         let hwnd = HWND(hwnd);
-        let Ok(instance) = (unsafe { GetModuleHandleW(None) }) else {
-            return;
-        };
-        for (kind, size) in [(ICON_SMALL, small_size()), (ICON_BIG, large_size())] {
-            // LR_SHARED: the system owns the handle and keeps it while the
-            // module is loaded, so the window may hold it without DestroyIcon.
-            let icon = unsafe {
-                LoadImageW(
-                    Some(instance.into()),
-                    PCWSTR(super::RESOURCE as usize as *const u16),
-                    IMAGE_ICON,
-                    size,
-                    size,
-                    LR_SHARED,
-                )
-            };
-            match icon {
-                Ok(icon) => unsafe {
+        for (kind, icon) in icons() {
+            if let Some(icon) = icon {
+                unsafe {
                     SendMessageW(
                         hwnd,
                         WM_SETICON,
                         Some(WPARAM(kind as usize)),
-                        Some(LPARAM(icon.0 as isize)),
+                        Some(LPARAM(icon)),
                     );
-                },
-                Err(e) => tracing::warn!("app icon: {e}"),
+                }
             }
         }
     }
