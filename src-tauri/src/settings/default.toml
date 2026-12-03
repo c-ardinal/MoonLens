@@ -114,7 +114,8 @@ glossary = []
 app_glossaries = []
 
 [privacy]
-# Cloud providers (deepl, gemini) are refused unless this is turned on.
+# Providers that send data off the device are refused unless this is
+# turned on (none ship in the standard build).
 allow_cloud_globally = false
 show_privacy_indicator = true
 notify_on_fallback_to_cloud = true
@@ -172,8 +173,7 @@ volume_percent = 100
 # ---------------------------------------------------------------------------
 
 # Translation, explanation and summaries run fully on-device with the
-# built-in engine. Cloud providers (deepl, gemini) stay available but are
-# opt-in: add them to a chain and set allow_cloud / allow_network.
+# built-in engine.
 [providers.translate]
 chain = ["llamacpp"]
 parallel_race = false
@@ -286,40 +286,6 @@ n_ctx = 4096
 temperature = 0.0
 top_p = 0.9
 threads = 0
-
-# Optional: an Ollama server, for anyone who prefers it. Not used by the
-# default chains; add "ollama.gemma4" to a chain to enable it.
-#
-# Model choice for both backends is backed by the benchmark in
-# the translation-model development record. With Ollama, `gemma4:e4b` also serves
-# explain / summarize; `hf.co/pfnet/plamo-3-translate-2b-GGUF:Q4_K_M` is the
-# better translator (translation only) and gets its PFML3 prompt
-# automatically.
-[providers.configs."ollama.gemma4"]
-endpoint = "http://127.0.0.1:11434"
-model = "gemma4:e4b"
-temperature = 0.0
-top_p = 0.9
-num_ctx = 4096
-stream = true
-# Keep the weights resident between captures (Ollama's own default is 5m).
-keep_alive = "30m"
-# Thinking-capable models reason before answering unless told not to;
-# translation does not benefit and it multiplies latency.
-think = false
-# Optional override for the translator prompt. Leave unset to use the
-# built-in prompt, which names the source / target languages.
-# system_prompt = "..."
-
-[providers.configs.deepl]
-api_key_env = "DEEPL_API_KEY"
-endpoint = "https://api-free.deepl.com/v2/translate"
-formality = "default"
-
-[providers.configs.gemini]
-api_key_env = "GEMINI_API_KEY"
-model = "gemini-2.5-flash"
-temperature = 0.2
 
 # Built-in speech recognition (whisper.cpp) for live subtitles. Models
 # are downloaded from the settings screen. `model` is a catalog id:

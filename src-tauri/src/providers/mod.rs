@@ -20,9 +20,12 @@ pub mod ocr_vertical;
 pub mod ocr_windows;
 pub mod qr_rqrr;
 pub mod search_serpapi;
+#[cfg(feature = "network-providers")]
 pub mod translate_deepl;
+#[cfg(feature = "network-providers")]
 pub mod translate_gemini;
 pub mod translate_llama;
+#[cfg(feature = "network-providers")]
 pub mod translate_ollama;
 pub mod whisper_models;
 

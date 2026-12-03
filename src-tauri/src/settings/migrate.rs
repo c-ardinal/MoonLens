@@ -8,6 +8,7 @@
 //! hand is left alone.
 
 use super::schema::Settings;
+#[cfg(feature = "network-providers")]
 use crate::providers::translate_ollama;
 
 /// Ollama tag shipped as the default up to v0.1.0-rc.1. It never existed
@@ -57,6 +58,7 @@ pub fn migrate_legacy_defaults(s: &mut Settings) -> bool {
         s.overlay.opacity = 1.0;
         changed = true;
     }
+    #[cfg(feature = "network-providers")]
     for (id, cfg) in s.providers.configs.iter_mut() {
         let Some(obj) = cfg.as_object_mut() else {
             continue;
@@ -153,15 +155,15 @@ mod tests {
 
     fn legacy() -> Settings {
         let mut s: Settings = toml::from_str(include_str!("default.toml")).unwrap();
-        let cfg = s
-            .providers
-            .configs
-            .get_mut("ollama.gemma4")
-            .unwrap()
-            .as_object_mut()
-            .unwrap();
-        cfg.insert("model".into(), LEGACY_OLLAMA_MODEL.into());
-        cfg.insert("system_prompt".into(), LEGACY_OLLAMA_SYSTEM_PROMPT.into());
+        // The Ollama block earlier builds seeded into config.toml.
+        s.providers.configs.insert(
+            "ollama.gemma4".into(),
+            serde_json::json!({
+                "endpoint": "http://127.0.0.1:11434",
+                "model": LEGACY_OLLAMA_MODEL,
+                "system_prompt": LEGACY_OLLAMA_SYSTEM_PROMPT,
+            }),
+        );
         s.providers.translate.timeout_ms = LEGACY_TRANSLATE_TIMEOUT_MS;
         s.providers.reverse_image_search.chain = LEGACY_REVERSE_IMAGE_SEARCH_CHAIN
             .iter()
@@ -178,8 +180,14 @@ mod tests {
         let mut s = legacy();
         assert!(migrate_legacy_defaults(&mut s));
         let o = &s.providers.configs["ollama.gemma4"];
-        assert_eq!(o["model"], translate_ollama::DEFAULT_MODEL);
-        assert!(o.get("system_prompt").is_none());
+        #[cfg(feature = "network-providers")]
+        {
+            assert_eq!(o["model"], translate_ollama::DEFAULT_MODEL);
+            assert!(o.get("system_prompt").is_none());
+        }
+        // Builds without the Ollama provider leave its settings alone.
+        #[cfg(not(feature = "network-providers"))]
+        assert_eq!(o["model"], LEGACY_OLLAMA_MODEL);
         assert_eq!(s.providers.translate.timeout_ms, TRANSLATE_TIMEOUT_MS);
         assert!(s.providers.reverse_image_search.chain.is_empty());
         assert_eq!(s.providers.asr.chain, ["whisper"]);

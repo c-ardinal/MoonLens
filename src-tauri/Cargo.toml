@@ -148,6 +148,11 @@ audio = ["dep:cpal"]
 ocrs-engine = ["dep:ocrs", "dep:rten", "dep:rten-tensor"]
 # PP-OCR on ONNX Runtime (CPU, and DirectML on Windows) beside rten.
 ocr-onnx = ["ocrs-engine", "dep:ort"]
+# Translators that send text off the device (DeepL, Gemini) or to an
+# Ollama server. MoonLens is fully local, so they are left out of every
+# build by default; the code is kept, not deleted. Build with
+# `--features network-providers` to include them.
+network-providers = []
 
 [dev-dependencies]
 # Paused clock for timer-driven tests.

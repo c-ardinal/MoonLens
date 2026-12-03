@@ -19,9 +19,8 @@ use crate::{
     providers::{
         asr_whisper::WhisperCppProvider, glossary::TranslateOptions, ocr_ocrs::OcrsProvider,
         qr_rqrr::RqrrProvider, search_serpapi::BrowserSearchProvider,
-        translate_deepl::DeepLTranslator, translate_gemini::GeminiProvider,
-        translate_llama::LlamaTranslator, translate_ollama::OllamaTranslator, Capability, Intent,
-        OcrLine, ProviderError, ProviderHandle, TaskInput, TaskOutput, TranslateContext,
+        translate_llama::LlamaTranslator, Capability, Intent, OcrLine, ProviderError,
+        ProviderHandle, TaskInput, TaskOutput, TranslateContext,
     },
     scan_margin::Visible,
     settings::{
@@ -1786,15 +1785,26 @@ fn builtin_provider(
             }
             Arc::new(p)
         }
+        // Off-device translators: only in builds with the
+        // `network-providers` feature (off by default). Without it these
+        // ids are "not registered" and the chain moves on.
+        #[cfg(feature = "network-providers")]
         id if id.starts_with("ollama.") => {
-            let mut p = OllamaTranslator::new(id, cfg).with_options(opts.clone());
+            let mut p = crate::providers::translate_ollama::OllamaTranslator::new(id, cfg)
+                .with_options(opts.clone());
             if let Some(sink) = sink {
                 p = p.with_chunk_sink(sink.clone());
             }
             Arc::new(p)
         }
-        "deepl" => Arc::new(DeepLTranslator::new(id, cfg)),
-        "gemini" => Arc::new(GeminiProvider::new(id, cfg)),
+        #[cfg(feature = "network-providers")]
+        "deepl" => Arc::new(crate::providers::translate_deepl::DeepLTranslator::new(
+            id, cfg,
+        )),
+        #[cfg(feature = "network-providers")]
+        "gemini" => Arc::new(crate::providers::translate_gemini::GeminiProvider::new(
+            id, cfg,
+        )),
         crate::providers::asr_local::LOCAL_ASR_ID => Arc::new(
             crate::providers::asr_local::LocalWhisperProvider::new(id, cfg, use_gpu),
         ),
