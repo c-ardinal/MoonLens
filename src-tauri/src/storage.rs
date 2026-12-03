@@ -7,6 +7,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
+use crate::step_timing::StepTiming;
 use crate::tr;
 use anyhow::{Context, Result};
 use parking_lot::Mutex;
@@ -42,6 +43,10 @@ pub struct HistoryEntry {
     /// for the whole texts.
     #[serde(default)]
     pub truncated: bool,
+    /// Time each step of the translation took (`None` for rows from
+    /// before it was recorded and for records of many lines).
+    #[serde(default)]
+    pub timing: Option<StepTiming>,
 }
 
 /// What a new timed record (live or file subtitles) starts with.
@@ -275,6 +280,14 @@ impl Storage {
         if !modelled {
             db.execute_batch("ALTER TABLE history ADD COLUMN model TEXT;")?;
         }
+        // Also additive: JSON of `StepTiming`, rows from before it stay
+        // without one.
+        let timed = db
+            .prepare("SELECT 1 FROM pragma_table_info('history') WHERE name = 'timing'")?
+            .exists([])?;
+        if !timed {
+            db.execute_batch("ALTER TABLE history ADD COLUMN timing TEXT;")?;
+        }
         // An older build may have deleted history rows without knowing
         // about their subtitle records.
         Self::purge_subtitle_orphans(db)?;
@@ -300,10 +313,13 @@ impl Storage {
             None,
             via_cloud,
             image_path,
+            None,
         )
     }
 
-    /// [`Self::append`] naming the translation model (see [`HistoryEntry::model`]).
+    /// [`Self::append`] naming the translation model (see
+    /// [`HistoryEntry::model`]) and the time its steps took
+    /// ([`HistoryEntry::timing`]).
     #[allow(clippy::too_many_arguments)]
     pub fn append_with_model(
         &self,
@@ -314,13 +330,16 @@ impl Storage {
         model: Option<&str>,
         via_cloud: bool,
         image_path: Option<&str>,
+        timing: Option<&StepTiming>,
     ) -> Result<i64> {
         let now = now_seconds();
+        let timing = timing.map(serde_json::to_string).transpose()?;
         self.write(|db| {
             db.execute(
                 "INSERT INTO history
-              (created_at, kind, source_text, result_text, provider, via_cloud, image_path, model)
-              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+              (created_at, kind, source_text, result_text, provider, via_cloud, image_path, model,
+               timing)
+              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
                 rusqlite::params![
                     now,
                     kind,
@@ -329,7 +348,8 @@ impl Storage {
                     provider,
                     via_cloud as i32,
                     image_path,
-                    model
+                    model,
+                    timing
                 ],
             )?;
             Ok(db.last_insert_rowid())
@@ -387,7 +407,7 @@ impl Storage {
             "WHERE ?1 IS NULL"
         };
         let sql = format!(
-            "SELECT id, created_at, kind, {}, {}, provider, via_cloud, image_path, model
+            "SELECT id, created_at, kind, {}, {}, provider, via_cloud, image_path, model, timing
              FROM history {filter}
              ORDER BY created_at DESC, id DESC LIMIT ?2",
             column("source_text"),
@@ -415,6 +435,7 @@ impl Storage {
                 model: row.get(10)?,
                 truncated: row.get::<_, Option<bool>>(4)?.unwrap_or(false)
                     || row.get::<_, Option<bool>>(6)?.unwrap_or(false),
+                timing: timing_of(row.get(11)?),
             })
         };
         let rows = match preview {
@@ -505,8 +526,8 @@ impl Storage {
             let n = tx.execute(
                 "INSERT OR IGNORE INTO history
               (id, created_at, kind, source_text, result_text, provider, via_cloud, image_path,
-               model)
-              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+               model, timing)
+              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
                 rusqlite::params![
                     entry.id,
                     entry.created_at,
@@ -516,7 +537,12 @@ impl Storage {
                     entry.provider,
                     entry.via_cloud as i32,
                     entry.image_path,
-                    entry.model
+                    entry.model,
+                    entry
+                        .timing
+                        .as_ref()
+                        .map(serde_json::to_string)
+                        .transpose()?
                 ],
             )?;
             if n > 0 {
@@ -555,7 +581,7 @@ impl Storage {
         let db = self.db.lock();
         let found = db
             .query_row(
-                "SELECT id, created_at, kind, source_text, result_text, provider, via_cloud, image_path, model
+                "SELECT id, created_at, kind, source_text, result_text, provider, via_cloud, image_path, model, timing
                  FROM history WHERE id = ?1",
                 [id],
                 |row| {
@@ -568,8 +594,9 @@ impl Storage {
                         provider: row.get(5)?,
                         via_cloud: row.get::<_, i32>(6)? != 0,
                         image_path: row.get(7)?,
-                model: row.get(8)?,
-                truncated: false,
+                        model: row.get(8)?,
+                        truncated: false,
+                        timing: timing_of(row.get(9)?),
                     })
                 },
             )
@@ -1027,6 +1054,11 @@ fn rebuild_texts(db: &Connection, id: i64) -> Result<()> {
     Ok(())
 }
 
+/// The `timing` column of a row; unreadable JSON counts as none.
+fn timing_of(json: Option<String>) -> Option<StepTiming> {
+    json.and_then(|j| serde_json::from_str(&j).ok())
+}
+
 fn now_seconds() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -1328,8 +1360,26 @@ mod tests {
             )
             .unwrap();
         }
+        let timing = StepTiming {
+            ocr_ms: Some(40),
+            translate_ms: Some(900),
+            ..Default::default()
+        };
+        s.append_with_model(
+            "lens",
+            Some("s"),
+            Some("r"),
+            None,
+            None,
+            false,
+            None,
+            Some(&timing),
+        )
+        .unwrap();
         let before = s.recent(10).unwrap();
-        let target = before[1].clone();
+        let target = before[0].clone();
+        assert_eq!(target.timing, Some(timing));
+        assert_eq!(s.entry(target.id).unwrap().unwrap().timing, Some(timing));
         assert_eq!(s.delete(target.id).unwrap(), 1);
         assert_eq!(s.restore(&target).unwrap(), 1);
         assert_eq!(s.recent(10).unwrap(), before);

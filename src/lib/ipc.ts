@@ -458,6 +458,8 @@ export const recordTranslation = (args: {
   provider: string | null;
   model: string | null;
   via_cloud: boolean;
+  /** Time the translation took (ms), kept with the history row. */
+  translate_ms?: number;
 }) => safeInvoke<void>('record_translation', { args });
 
 export const runIntent = (imagePng: Uint8Array) =>
@@ -767,6 +769,16 @@ export interface HistoryEntry {
   model?: string | null;
   /** 本文は先頭のみ（一覧）。全文は `getHistoryEntry`。 */
   truncated?: boolean;
+  /** 処理時間の内訳（記録前の履歴・字幕・PDF は null）。 */
+  timing?: StepTiming | null;
+}
+
+/** 翻訳 1 回の工程別の所要時間（ms）。未経由の工程は null。 */
+export interface StepTiming {
+  capture_ms: number | null;
+  ocr_ms: number | null;
+  decode_ms: number | null;
+  translate_ms: number | null;
 }
 
 /** 履歴の 1 件（全文）。該当なしは null。 */

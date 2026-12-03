@@ -223,7 +223,7 @@
       resultLang = target;
       model = res.firstModel;
       latencyMs = Math.round(performance.now() - started);
-      await saveHistory(source, output, usedProvider, res.firstModel, cloud);
+      await saveHistory(source, output, usedProvider, res.firstModel, cloud, latencyMs);
     } catch (e) {
       if (id !== runId) return;
       error = parseError(e);
@@ -243,7 +243,8 @@
     dst: string,
     usedProvider: string | null,
     usedModel: string | null,
-    cloud: boolean
+    cloud: boolean,
+    translateMs: number
   ): Promise<void> {
     if (!src.trim() || !dst.trim()) return;
     const key = `${src.trim()}␟${dst.trim()}`;
@@ -254,7 +255,8 @@
         result_text: dst,
         provider: usedProvider,
         model: usedModel,
-        via_cloud: cloud
+        via_cloud: cloud,
+        translate_ms: translateMs
       });
       lastSavedKey = key;
     } catch {

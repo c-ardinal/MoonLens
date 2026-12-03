@@ -127,6 +127,7 @@ fn bundle(texts: &[String]) -> CaptureFlowResult {
         app: None,
         earlier: Vec::new(),
         on_screen: Vec::new(),
+        timing: Default::default(),
     }
 }
 

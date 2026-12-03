@@ -48,7 +48,7 @@ use crate::{
     pipeline::{CaptureFlowResult, LensBlock, Pipeline, TranslationProgress},
     providers::{Capability, ProviderError, TaskOutput},
     scan_margin::Visible,
-    scroll, translate_plan, user_error,
+    scroll, step_timing, translate_plan, user_error,
 };
 
 /// Longest side of the thumbnail used for change detection.
@@ -159,6 +159,9 @@ pub struct Frame {
     /// Text of the capture known without OCR, in capture pixels (see
     /// [`crate::screen_text`]). Empty: OCR reads everything.
     pub known: Vec<crate::providers::OcrLine>,
+    /// Time taking the picture took, kept with the history row of a
+    /// translation read from it.
+    pub capture_ms: Option<u64>,
 }
 
 /// What the caller supplies to [`Tracker::tick`].
@@ -496,6 +499,7 @@ impl Tracker {
                 // applications report the lines a scroll brought in.
                 // Lines the scroll took out of the capture stay, so a
                 // paragraph partly out of view still reads whole.
+                let started = std::time::Instant::now();
                 let analyzed = match &step {
                     Some(step) if frame.known.is_empty() => {
                         self.read_scrolled(&frame, step, env).await
@@ -511,7 +515,15 @@ impl Tracker {
                     e.to_string()
                 })?;
                 match analyzed {
-                    Ok(bundle) => (bundle, waiting.map(|p| p.key)),
+                    Ok(mut bundle) => {
+                        // A reading waiting to settle keeps these: the
+                        // capture and OCR its translation comes from.
+                        bundle.timing.capture_ms = frame.capture_ms;
+                        if bundle.timing.decode_ms.is_none() {
+                            bundle.timing.ocr_ms = step_timing::ms(started.elapsed());
+                        }
+                        (bundle, waiting.map(|p| p.key))
+                    }
                     Err(e) => {
                         // Still unread: the next tick tries again, also
                         // when the picture holds still from here on.

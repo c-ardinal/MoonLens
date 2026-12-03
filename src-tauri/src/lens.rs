@@ -1862,7 +1862,8 @@ async fn run_watch(
         let started = std::time::Instant::now();
         let options = GrabOptions::of(&settings.snapshot());
         let grabbed = tokio::task::spawn_blocking(move || grab(&a, &r, &i, options)).await;
-        let capture_ms = started.elapsed().as_millis();
+        let capture = started.elapsed();
+        let capture_ms = capture.as_millis();
         let grab = match grabbed {
             Ok(Ok(g)) => g,
             Ok(Err(e)) => {
@@ -1876,6 +1877,7 @@ async fn run_watch(
             geometry: as_geometry(grab.observed),
             visible: Some(grab.visible),
             known: grab.known,
+            capture_ms: crate::step_timing::ms(capture),
         };
         let (width, height) = (frame.image.width(), frame.image.height());
         let started = std::time::Instant::now();

@@ -196,6 +196,7 @@ impl Run {
             geometry: self.geometry,
             visible: None,
             known: Vec::new(),
+            capture_ms: None,
         };
         let events = self.events.clone();
         let emit = move |ev: LiveEvent| events.lock().push(ev);

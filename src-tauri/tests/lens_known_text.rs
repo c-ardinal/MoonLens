@@ -158,6 +158,7 @@ async fn read(fail: bool) -> (Result<Tick, String>, Vec<RgbaImage>) {
         geometry: GEOMETRY,
         visible: None,
         known: known(),
+        capture_ms: None,
     };
     let tick = Tracker::new().tick(frame, true, &env).await;
     let seen = seen.lock().clone();
