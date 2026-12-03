@@ -291,9 +291,21 @@ pub fn collect(settings: &Settings, config_path: &Path) -> Facts {
         offload_devices: crate::gpu::offload_devices(),
         log_level: format!("{:?}", settings.privacy.log_level).to_lowercase(),
         idle_unload_minutes: settings.performance.model_idle_unload_minutes,
-        usage: crate::perf::sample(),
+        usage: usage_now(),
         models: crate::perf::loaded_models(),
     }
+}
+
+/// Interval the CPU and GPU load of the summary is measured over.
+const USAGE_WINDOW: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// Usage over the last [`USAGE_WINDOW`]. Load is time used since the
+/// previous reading: the first reading of a run has none, and one left
+/// by the overlay long ago would average over minutes.
+fn usage_now() -> crate::perf::Sample {
+    crate::perf::sample();
+    std::thread::sleep(USAGE_WINDOW);
+    crate::perf::sample()
 }
 
 #[cfg(feature = "local-llm")]
