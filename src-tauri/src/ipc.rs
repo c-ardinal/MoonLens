@@ -2072,6 +2072,18 @@ pub async fn clear_translation_cache(
         .map_err(|e| e.to_string())
 }
 
+/// Developer setting: translate without the translation cache. Lives
+/// until the app quits (not in config.toml).
+#[tauri::command]
+pub fn translation_cache_bypassed(state: State<'_, AppState>) -> bool {
+    state.pipeline.translation_cache_bypassed()
+}
+
+#[tauri::command]
+pub fn set_translation_cache_bypassed(on: bool, state: State<'_, AppState>) {
+    state.pipeline.set_translation_cache_bypassed(on);
+}
+
 #[tauri::command]
 pub async fn toggle_subtitle(app: AppHandle, state: State<'_, AppState>) -> Result<bool, String> {
     if state.subtitle.has_windows() {

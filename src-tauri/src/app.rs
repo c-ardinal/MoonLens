@@ -160,6 +160,8 @@ macro_rules! all_commands {
             ipc::loaded_models,
             ipc::release_models,
             ipc::clear_translation_cache,
+            ipc::translation_cache_bypassed,
+            ipc::set_translation_cache_bypassed,
             ipc::list_notices,
             ipc::dismiss_notice,
             ipc::list_config_issues,
@@ -292,6 +294,9 @@ pub fn build() -> Result<()> {
                         tracing::warn!("history retention failed: {e}");
                     }
                     state.inner().pipeline.rebuild_providers();
+                    if !snapshot.developer.enabled {
+                        state.inner().pipeline.set_translation_cache_bypassed(false);
+                    }
                     let pipeline = state.inner().pipeline.clone();
                     tauri::async_runtime::spawn(async move { pipeline.warm_up().await });
                     if let Err(e) = hotkey::reapply(&reload_handle) {

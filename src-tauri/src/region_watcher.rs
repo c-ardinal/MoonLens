@@ -546,13 +546,16 @@ impl Tracker {
             decoded.as_deref().map_or(text.as_str(), |d| d)
         );
 
-        // A refresh retries blocks left untranslated (a failed request).
+        // A refresh retries blocks left untranslated (a failed request),
+        // and translates everything again while the translation cache is
+        // bypassed (developer setting: measuring the translator).
         let incomplete = self
             .shown
             .blocks
             .iter()
             .any(|b| !b.same_language && b.translation.is_none());
-        if self.shown.text.as_deref() == Some(key.as_str()) && !(force && incomplete) {
+        let retranslate = incomplete || env.pipeline.translation_cache_bypassed();
+        if self.shown.text.as_deref() == Some(key.as_str()) && !(force && retranslate) {
             // Same text as on screen (only the background changed, or
             // the region moved over the same text): show what was hidden
             // again, at the new positions.

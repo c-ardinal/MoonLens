@@ -236,6 +236,18 @@ impl Pipeline {
         self.cache.clear(app)
     }
 
+    /// Developer setting: translate every paragraph, without reading or
+    /// writing the translation cache (until the next launch). Only while
+    /// developer features are on; switching them off ends it too.
+    pub fn set_translation_cache_bypassed(&self, on: bool) {
+        self.cache
+            .set_bypassed(on && self.settings.snapshot().developer.enabled);
+    }
+
+    pub fn translation_cache_bypassed(&self) -> bool {
+        self.cache.bypassed()
+    }
+
     /// Size of the translation cache on disk.
     pub fn translation_cache_usage(&self) -> anyhow::Result<translation_cache::Usage> {
         self.cache.usage()
@@ -1052,7 +1064,13 @@ impl Pipeline {
             }
             // Still on screen from the reading before: the same
             // occurrence keeps its translation, whatever was read since.
-            if let Some((_, kept)) = on_screen.iter().find(|(s, _)| s.trim() == b.source.trim()) {
+            // Not while the cache is bypassed: every paragraph is
+            // translated anew.
+            if let Some((_, kept)) = on_screen
+                .iter()
+                .filter(|_| !self.cache.bypassed())
+                .find(|(s, _)| s.trim() == b.source.trim())
+            {
                 b.translation = Some(kept.clone());
                 b.from_cache = true;
                 continue;

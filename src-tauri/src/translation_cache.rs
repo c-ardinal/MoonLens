@@ -19,7 +19,7 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use anyhow::Result;
 use parking_lot::Mutex;
@@ -85,6 +85,9 @@ pub struct TranslationCache {
     capacity: usize,
     inner: Mutex<Inner>,
     disk: Option<DiskCache>,
+    /// Developer setting: no lookups, no stores (each paragraph goes to
+    /// the translator). Not saved; every launch starts with it off.
+    bypassed: AtomicBool,
 }
 
 #[derive(Default)]
@@ -108,7 +111,16 @@ impl TranslationCache {
             capacity: capacity.max(1),
             inner: Mutex::new(Inner::default()),
             disk: None,
+            bypassed: AtomicBool::new(false),
         }
+    }
+
+    pub fn set_bypassed(&self, on: bool) {
+        self.bypassed.store(on, Ordering::Relaxed);
+    }
+
+    pub fn bypassed(&self) -> bool {
+        self.bypassed.load(Ordering::Relaxed)
     }
 
     /// Keep entries on disk too.
@@ -122,6 +134,9 @@ impl TranslationCache {
     }
 
     fn get_at(&self, at: Lookup<'_>, now: i64) -> Option<CachedTranslation> {
+        if self.bypassed() {
+            return None;
+        }
         let key = at.key();
         let disk = self.disk.as_ref().filter(|_| at.persist);
         let held = {
@@ -154,7 +169,7 @@ impl TranslationCache {
     /// the answer of the engine the user chose, not of a fallback that
     /// stood in for it.
     pub fn put(&self, at: Lookup<'_>, value: CachedTranslation, durable: bool) {
-        if at.source.trim().is_empty() || value.text.trim().is_empty() {
+        if self.bypassed() || at.source.trim().is_empty() || value.text.trim().is_empty() {
             return;
         }
         let key = at.key();
@@ -570,6 +585,23 @@ mod tests {
         c.put(at("", "ja", "a", "f"), v("A"), true);
         c.clear(None).unwrap();
         assert!(c.get(at("", "ja", "a", "f")).is_none());
+    }
+
+    #[test]
+    fn bypassed_cache_neither_serves_nor_stores_and_keeps_what_it_held() {
+        let c = on_disk();
+        c.put(at("", "ja", "Kept", "f"), v("保持"), true);
+        c.set_bypassed(true);
+        assert!(c.get(at("", "ja", "Kept", "f")).is_none());
+        c.put(at("", "ja", "New", "f"), v("新規"), true);
+        c.set_bypassed(false);
+        assert_eq!(c.get(at("", "ja", "Kept", "f")).unwrap().text, "保持");
+        assert!(c.get(at("", "ja", "New", "f")).is_none());
+        c.clear_memory();
+        assert!(
+            c.get(at("", "ja", "New", "f")).is_none(),
+            "stored on disk while bypassed"
+        );
     }
 
     #[test]
