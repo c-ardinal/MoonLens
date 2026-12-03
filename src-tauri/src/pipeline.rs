@@ -1055,7 +1055,13 @@ impl Pipeline {
             }
             // Still on screen from the reading before: the same
             // occurrence keeps its translation, whatever was read since.
-            if let Some((_, kept)) = on_screen.iter().find(|(s, _)| s.trim() == b.source.trim()) {
+            // Not while the cache is bypassed: every paragraph is
+            // translated anew.
+            if let Some((_, kept)) = on_screen
+                .iter()
+                .filter(|_| !self.cache.bypassed())
+                .find(|(s, _)| s.trim() == b.source.trim())
+            {
                 b.translation = Some(kept.clone());
                 b.from_cache = true;
                 continue;

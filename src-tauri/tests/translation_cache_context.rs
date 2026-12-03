@@ -235,3 +235,31 @@ async fn a_translator_that_reads_no_context_keeps_one_translation_per_text() {
     assert!(b.blocks[0].from_cache);
     assert_eq!(seen.lock().len(), 1);
 }
+
+#[tokio::test]
+async fn a_bypassed_cache_translates_every_block_again() {
+    let seen: Seen = Arc::default();
+    let p = pipeline(false, seen.clone());
+    let mut first = capture(&["Chapter 3", LINE], &[]);
+    p.translate_capture_to(&mut first, "ja").await.unwrap();
+    assert_eq!(seen.lock().len(), 1);
+
+    p.set_translation_cache_bypassed(true);
+    // Cached, and still on screen: both are asked for anew.
+    let mut again = capture(&["Chapter 3", LINE], &[]);
+    again.on_screen = first
+        .blocks
+        .iter()
+        .map(|b| (b.source.clone(), b.translation.clone().unwrap()))
+        .collect();
+    p.translate_capture_to(&mut again, "ja").await.unwrap();
+    assert!(again.blocks.iter().all(|b| !b.from_cache));
+    assert_eq!(seen.lock().len(), 2);
+
+    // Back on: the entries from before the bypass serve again.
+    p.set_translation_cache_bypassed(false);
+    let mut later = capture(&["Chapter 3", LINE], &[]);
+    p.translate_capture_to(&mut later, "ja").await.unwrap();
+    assert!(later.blocks.iter().all(|b| b.from_cache));
+    assert_eq!(seen.lock().len(), 2);
+}
