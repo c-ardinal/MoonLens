@@ -59,6 +59,11 @@ pub const RULES: Rules = Rules {
             from: "developer.perf_overlay",
             to: "developer.enabled",
         },
+        // Log level is a developer setting now (hidden settings group).
+        Renamed {
+            from: "privacy.log_level",
+            to: "developer.log_level",
+        },
     ],
     removed: &[
         Removed {
