@@ -1,0 +1,1 @@
+- Windows: the tray icon and each window's icon (title bar, Task Manager, Alt+Tab) now use the app icon drawn for their exact size instead of a shrunk larger one, so they match the app icon and stay sharp at every display scale. Added icon sizes for 125 % scaling (20 and 40 px).
