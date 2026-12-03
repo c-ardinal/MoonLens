@@ -349,7 +349,7 @@ mod engine {
         on_gpu: bool,
         ctx: *mut WhisperContext,
         /// Memory the load added, for the performance overlay.
-        _footprint: crate::perf::Footprint,
+        footprint: crate::perf::Footprint,
     }
     // The context is only touched while holding `ENGINE`'s lock.
     unsafe impl Send for Loaded {}
@@ -389,12 +389,19 @@ mod engine {
             )));
         }
         tracing::info!("whisper: loaded {} (gpu: {gpu})", path.display());
+        let gpus = crate::gpu::offload_devices();
+        let on_gpu = gpu && !gpus.is_empty();
+        let device = if on_gpu {
+            format!("GPU {}", gpus.join(", "))
+        } else {
+            "CPU".to_string()
+        };
         Ok(Loaded {
             path: path.to_path_buf(),
             use_gpu,
-            on_gpu: gpu && !crate::gpu::offload_devices().is_empty(),
+            on_gpu,
             ctx,
-            _footprint: measure.finish(),
+            footprint: measure.finish(crate::perf::ModelUse::file("speech", path, device)),
         })
     }
 
@@ -473,6 +480,7 @@ mod engine {
             .transpose()?;
 
         // On the CPU, the decoding takes its turn there (crate::cpu).
+        loaded.footprint.touch();
         let _turn = (!loaded.on_gpu).then(crate::cpu::turn);
         let rc = unsafe {
             mlw_full(

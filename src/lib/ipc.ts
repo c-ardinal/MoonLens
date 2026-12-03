@@ -973,6 +973,9 @@ export interface PerfSample {
 /** 使用状況の取得。性能表示の表示中のみ呼出し。 */
 export const perfSample = () => safeInvoke<PerfSample | null>('perf_sample', undefined, null);
 
+/** 診断情報の zip を出力（保存先はダイアログで指定）。戻り値は保存先、取消は null。 */
+export const exportDiagnostics = () => safeInvoke<string | null>('export_diagnostics', undefined, null);
+
 /* ------------------------------ lifecycle ------------------------------ */
 
 /** A problem found outside a user action (start-up, config file, hotkeys). */

@@ -1137,9 +1137,10 @@ pub mod engine {
             ocr_scripts::installed(dir).iter().map(|s| s.id).collect(),
         );
         let mut guard = CACHE.lock();
-        if let Some((k, e, used, _)) = guard.as_mut() {
+        if let Some((k, e, used, footprint)) = guard.as_mut() {
             if *k == key {
                 *used = std::time::Instant::now();
+                footprint.touch();
                 return Ok(e.clone());
             }
         }
@@ -1147,7 +1148,17 @@ pub mod engine {
         *guard = None;
         let measure = crate::perf::Measure::start();
         let e = Arc::new(load_remembering(dir, want, &key)?);
-        *guard = Some((key, e.clone(), std::time::Instant::now(), measure.finish()));
+        let model = crate::perf::ModelUse::named(
+            "ocr",
+            key.3.map_or("PP-OCR", Generation::name),
+            e.backend().name(),
+        );
+        *guard = Some((
+            key,
+            e.clone(),
+            std::time::Instant::now(),
+            measure.finish(model),
+        ));
         Ok(e)
     }
 

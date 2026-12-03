@@ -2007,6 +2007,43 @@ pub async fn perf_sample() -> Result<crate::perf::Sample, String> {
         .map_err(|e| e.to_string())
 }
 
+/// 診断情報の zip を書出し（設定 › 開発者）。保存先は利用者がダイアログで指定。
+/// 取消は `None`、保存時は保存先のパス。
+#[tauri::command]
+pub async fn export_diagnostics(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<Option<String>, String> {
+    use tauri_plugin_dialog::DialogExt;
+    let name = crate::diagnostics::file_name(chrono::Local::now());
+    let folder = app.path().download_dir().ok().filter(|p| p.is_dir());
+    let dialog = app.dialog().clone();
+    let chosen = tokio::task::spawn_blocking(move || {
+        let mut dialog = dialog
+            .file()
+            .set_file_name(name)
+            .add_filter("ZIP", &["zip"]);
+        if let Some(folder) = folder {
+            dialog = dialog.set_directory(folder);
+        }
+        dialog.blocking_save_file()
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    let Some(file) = chosen else { return Ok(None) };
+    let path = file.into_path().map_err(|e| e.to_string())?;
+    let settings = state.settings.snapshot();
+    let config_path = state.settings.config_path().to_path_buf();
+    let target = path.clone();
+    tokio::task::spawn_blocking(move || {
+        crate::diagnostics::export(&target, &settings, &config_path)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| format!("{e:#}"))?;
+    Ok(Some(path.to_string_lossy().to_string()))
+}
+
 /// Size of the translation cache on disk, in total and per app.
 #[tauri::command]
 pub async fn translation_cache_usage(

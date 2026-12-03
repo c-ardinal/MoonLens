@@ -17,6 +17,7 @@ pub mod clipboard;
 pub mod conversation;
 pub mod cpu;
 pub mod crash_guard;
+pub mod diagnostics;
 pub mod document_page;
 pub mod document_record;
 pub mod erase;

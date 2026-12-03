@@ -9,31 +9,115 @@
 //! [`Footprint`]), the rest of this process, and the web view's
 //! processes (WebView2 / WebKit run the screens in child processes).
 
+use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Instant, SystemTime};
 
 use parking_lot::Mutex;
 use serde::Serialize;
 use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
 
-/// Memory the loaded models added to this process, in bytes.
-static MODEL_BYTES: AtomicU64 = AtomicU64::new(0);
+/// What a loaded model is, for the diagnostics export
+/// ([`crate::diagnostics`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModelUse {
+    /// The engine's job, e.g. "llm", "ocr", "speech", "align".
+    pub role: &'static str,
+    /// File (or model set) name, without the folder.
+    pub name: String,
+    /// Where it computes, e.g. "CPU", "GPU NVIDIA GeForce RTX 4080".
+    pub device: String,
+}
 
-/// Memory one loaded model holds, counted while it lives: kept beside
-/// the model and dropped with it.
+impl ModelUse {
+    /// `path`'s file name stands for the model.
+    pub fn file(role: &'static str, path: &Path, device: impl Into<String>) -> Self {
+        Self::named(
+            role,
+            path.file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+            device,
+        )
+    }
+
+    pub fn named(role: &'static str, name: impl Into<String>, device: impl Into<String>) -> Self {
+        Self {
+            role,
+            name: name.into(),
+            device: device.into(),
+        }
+    }
+}
+
+/// One entry of [`LOADED`].
+struct Entry {
+    id: u64,
+    model: ModelUse,
+    bytes: u64,
+    loaded_at: SystemTime,
+    used: Instant,
+}
+
+/// The models loaded now, one entry per living [`Footprint`].
+static LOADED: Mutex<Vec<Entry>> = Mutex::new(Vec::new());
+static NEXT_ID: AtomicU64 = AtomicU64::new(0);
+
+/// One loaded model and the memory it holds, counted while it lives:
+/// kept beside the model and dropped with it.
 #[derive(Debug)]
 pub struct Footprint(u64);
 
 impl Footprint {
-    pub fn of(bytes: u64) -> Self {
-        MODEL_BYTES.fetch_add(bytes, Ordering::Relaxed);
-        Self(bytes)
+    pub fn of(bytes: u64, model: ModelUse) -> Self {
+        let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+        LOADED.lock().push(Entry {
+            id,
+            model,
+            bytes,
+            loaded_at: SystemTime::now(),
+            used: Instant::now(),
+        });
+        Self(id)
+    }
+
+    /// The model ran just now (diagnostics show the time since).
+    pub fn touch(&self) {
+        if let Some(e) = LOADED.lock().iter_mut().find(|e| e.id == self.0) {
+            e.used = Instant::now();
+        }
     }
 }
 
 impl Drop for Footprint {
     fn drop(&mut self) {
-        MODEL_BYTES.fetch_sub(self.0, Ordering::Relaxed);
+        LOADED.lock().retain(|e| e.id != self.0);
     }
+}
+
+/// A loaded model as the diagnostics export lists it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LoadedModel {
+    pub model: ModelUse,
+    /// Memory the load added to this process.
+    pub bytes: u64,
+    pub loaded_at: SystemTime,
+    /// Time since it last ran (or since the load).
+    pub idle: std::time::Duration,
+}
+
+/// The models loaded now, in load order.
+pub fn loaded_models() -> Vec<LoadedModel> {
+    LOADED
+        .lock()
+        .iter()
+        .map(|e| LoadedModel {
+            model: e.model.clone(),
+            bytes: e.bytes,
+            loaded_at: e.loaded_at,
+            idle: e.used.elapsed(),
+        })
+        .collect()
 }
 
 /// Claims made so far and the process memory at the last one.
@@ -62,12 +146,12 @@ impl Measure {
         }
     }
 
-    pub fn finish(self) -> Footprint {
+    pub fn finish(self, model: ModelUse) -> Footprint {
         let mut last = LAST_CLAIM.lock();
         let now = process_bytes();
         let bytes = claim(self.before, self.claims, *last, now);
         *last = (last.0 + 1, now);
-        Footprint::of(bytes)
+        Footprint::of(bytes, model)
     }
 }
 
@@ -84,7 +168,7 @@ fn claim(before: u64, claims_at_start: u64, last: (u64, u64), now: u64) -> u64 {
 
 /// Memory of the loaded models, in bytes.
 pub fn model_bytes() -> u64 {
-    MODEL_BYTES.load(Ordering::Relaxed)
+    LOADED.lock().iter().map(|e| e.bytes).sum()
 }
 
 /// Memory of this process now (resident set; the working set on
@@ -346,12 +430,17 @@ mod tests {
     #[test]
     fn footprint_counts_while_alive() {
         let base = model_bytes();
-        let a = Footprint::of(300);
-        let b = Footprint::of(200);
+        let m = |name: &str| ModelUse::named("test", name, "CPU");
+        let a = Footprint::of(300, m("perf-a"));
+        let b = Footprint::of(200, m("perf-b"));
+        let listed = |n: &str| loaded_models().into_iter().any(|l| l.model.name == n);
+        assert!(listed("perf-a") && listed("perf-b"));
         assert_eq!(model_bytes(), base + 500);
         drop(a);
+        assert!(!listed("perf-a") && listed("perf-b"));
         assert_eq!(model_bytes(), base + 200);
         drop(b);
+        assert!(!listed("perf-b"));
         assert_eq!(model_bytes(), base);
     }
 

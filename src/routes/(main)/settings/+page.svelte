@@ -40,6 +40,7 @@
   import OcrModels from '$lib/components/OcrModels.svelte';
   import AlignModel from '$lib/components/AlignModel.svelte';
   import DataLocations from '$lib/components/DataLocations.svelte';
+  import DiagnosticsExport from '$lib/components/DiagnosticsExport.svelte';
   import Plugins from '$lib/components/Plugins.svelte';
   import LayoutSets from '$lib/components/LayoutSets.svelte';
   import AppGlossaries from '$lib/components/AppGlossaries.svelte';
@@ -449,6 +450,8 @@
             <Plugins />
           {:else if component === 'layout-sets'}
             <LayoutSets />
+          {:else if component === 'diagnostics'}
+            <DiagnosticsExport />
           {:else if !component}
             {#each shown.fields as field (field.path)}
               <SettingRow id={field.path} help={field.help ? t(field.help) : null}>

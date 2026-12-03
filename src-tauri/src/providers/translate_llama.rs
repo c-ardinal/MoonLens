@@ -689,7 +689,7 @@ mod engine {
         /// and a second run would only drop the prompt cache.
         warmed: bool,
         /// Memory the load added, for the performance overlay.
-        _footprint: crate::perf::Footprint,
+        footprint: crate::perf::Footprint,
         /// Boxed so its address is stable for the session's borrow.
         model: Box<LlamaModel>,
     }
@@ -861,7 +861,17 @@ mod engine {
             if on_gpu { "GPU" } else { "CPU" }
         );
         // All layers plus the output layer, as llama.cpp counts them.
-        let cpu_bound = !on_gpu || layers < model.n_layer() + 1;
+        let all_layers = model.n_layer() + 1;
+        let cpu_bound = !on_gpu || layers < all_layers;
+        let device = if on_gpu {
+            format!(
+                "GPU {} ({}/{all_layers} layers)",
+                crate::gpu::offload_devices().join(", "),
+                layers.min(all_layers)
+            )
+        } else {
+            "CPU".to_string()
+        };
         *slot = Some(Loaded {
             session: None,
             path: path.to_path_buf(),
@@ -870,7 +880,7 @@ mod engine {
             cpu_bound,
             template,
             warmed: false,
-            _footprint: measure.finish(),
+            footprint: measure.finish(crate::perf::ModelUse::file("llm", path, device)),
             model: Box::new(model),
         });
         Ok(())
@@ -1103,6 +1113,7 @@ mod engine {
         sink: Option<&ChunkSink>,
         cancel: &AtomicBool,
     ) -> Result<String, ProviderError> {
+        loaded.footprint.touch();
         let on_gpu = loaded.on_gpu;
         let cpu_bound = loaded.cpu_bound;
         let need = (tokens.len() as u32 + 256).max(params.n_ctx);

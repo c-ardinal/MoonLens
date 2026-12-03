@@ -193,9 +193,10 @@ static ENGINE: Mutex<
 #[cfg(feature = "ocrs-engine")]
 fn engine_for(dir: &Path) -> anyhow::Result<Arc<ocrs::OcrEngine>> {
     let mut guard = ENGINE.lock();
-    if let Some((cached_dir, engine, used, _)) = guard.as_mut() {
+    if let Some((cached_dir, engine, used, footprint)) = guard.as_mut() {
         if cached_dir == dir {
             *used = std::time::Instant::now();
+            footprint.touch();
             return Ok(engine.clone());
         }
     }
@@ -205,7 +206,7 @@ fn engine_for(dir: &Path) -> anyhow::Result<Arc<ocrs::OcrEngine>> {
         dir.to_path_buf(),
         engine.clone(),
         std::time::Instant::now(),
-        measure.finish(),
+        measure.finish(crate::perf::ModelUse::named("ocr", "ocrs", "CPU")),
     ));
     Ok(engine)
 }

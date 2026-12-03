@@ -42,7 +42,7 @@ struct Loaded {
     aligner: Arc<dyn PhraseAligner>,
     used: Instant,
     /// Memory the load added, for the performance overlay.
-    _footprint: crate::perf::Footprint,
+    footprint: crate::perf::Footprint,
 }
 
 fn slot() -> &'static Mutex<Option<Loaded>> {
@@ -61,6 +61,7 @@ fn aligner(models_dir: &Path) -> anyhow::Result<Option<Arc<dyn PhraseAligner>>> 
     let mut slot = slot().lock();
     if let Some(l) = slot.as_mut() {
         l.used = Instant::now();
+        l.footprint.touch();
         return Ok(Some(l.aligner.clone()));
     }
     if !supported()
@@ -74,7 +75,7 @@ fn aligner(models_dir: &Path) -> anyhow::Result<Option<Arc<dyn PhraseAligner>>> 
     *slot = Some(Loaded {
         aligner: aligner.clone(),
         used: Instant::now(),
-        _footprint: measure.finish(),
+        footprint: measure.finish(crate::perf::ModelUse::named("align", "LaBSE", "CPU")),
     });
     Ok(Some(aligner))
 }
@@ -246,7 +247,10 @@ mod tests {
         *slot().lock() = Some(Loaded {
             aligner: Arc::new(Fixed),
             used: Instant::now(),
-            _footprint: crate::perf::Footprint::of(0),
+            footprint: crate::perf::Footprint::of(
+                0,
+                crate::perf::ModelUse::named("align", "test", "CPU"),
+            ),
         });
         assert!(!unload_idle(Duration::from_secs(60)));
         assert!(unload_idle(Duration::ZERO));
