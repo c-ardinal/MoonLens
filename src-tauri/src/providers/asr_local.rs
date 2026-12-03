@@ -404,7 +404,7 @@ mod engine {
         // CPUs.
         // whisper.cpp shares llama.cpp's ggml: same GPU check first.
         crate::gpu::prepare();
-        let before = crate::perf::process_bytes();
+        let measure = crate::perf::Measure::start();
         let vram_before = use_gpu.then(crate::perf::gpu_memory_bytes).flatten();
         let mut ctx = unsafe { mlw_init(c.as_ptr(), use_gpu, use_gpu) };
         let mut gpu = use_gpu;
@@ -441,7 +441,7 @@ mod engine {
             on_gpu,
             ctx,
             used: std::time::Instant::now(),
-            _footprint: crate::loaded_models::Footprint::since(before, model),
+            _footprint: crate::loaded_models::Footprint::since(measure, model),
         })
     }
 

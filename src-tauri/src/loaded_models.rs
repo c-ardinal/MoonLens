@@ -129,11 +129,10 @@ static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 pub struct Footprint(u64);
 
 impl Footprint {
-    /// `model`, which made this process grow by what it holds now over
-    /// `before` ([`crate::perf::process_bytes`] taken just ahead of the
-    /// load). Weights on the GPU are not in this process's memory.
-    pub fn since(before: u64, model: Model) -> Self {
-        Self::of(crate::perf::process_bytes().saturating_sub(before), model)
+    /// `model`, holding what its load added to this process (see
+    /// [`crate::perf::Measure`]).
+    pub fn since(measure: crate::perf::Measure, model: Model) -> Self {
+        Self::of(measure.finish(), model)
     }
 
     pub fn of(ram: u64, model: Model) -> Self {

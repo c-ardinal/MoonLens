@@ -13,6 +13,53 @@ use parking_lot::Mutex;
 use serde::Serialize;
 use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
 
+/// Claims made so far and the process memory at the last one.
+static LAST_CLAIM: Mutex<(u64, u64)> = Mutex::new((0, 0));
+
+/// What one model load added to this process: started just ahead of
+/// the load, finished once the model is in memory. Weights on the GPU
+/// do not count: they are not in this process's memory.
+///
+/// Loads may overlap (the translation and text-recognition models are
+/// preloaded together). Growth another load already claimed is not
+/// claimed twice: a load that sees a claim made after it started counts
+/// only from that claim on. The sum over the loads stays the growth of
+/// the process; only the split between overlapping loads is approximate.
+pub struct Measure {
+    before: u64,
+    claims: u64,
+}
+
+impl Measure {
+    pub fn start() -> Self {
+        let claims = LAST_CLAIM.lock().0;
+        Self {
+            before: process_bytes(),
+            claims,
+        }
+    }
+
+    /// The bytes this load claims (see [`crate::loaded_models::Footprint`]).
+    pub fn finish(self) -> u64 {
+        let mut last = LAST_CLAIM.lock();
+        let now = process_bytes();
+        let bytes = claim(self.before, self.claims, *last, now);
+        *last = (last.0 + 1, now);
+        bytes
+    }
+}
+
+/// Bytes a load claims: growth since `before`, or since the latest
+/// claim when one was made during the load (`last.0 != claims_at_start`).
+fn claim(before: u64, claims_at_start: u64, last: (u64, u64), now: u64) -> u64 {
+    let base = if last.0 != claims_at_start {
+        before.max(last.1)
+    } else {
+        before
+    };
+    now.saturating_sub(base)
+}
+
 /// Memory of the loaded models, in bytes.
 pub fn model_bytes() -> u64 {
     crate::loaded_models::ram_bytes()
@@ -285,6 +332,19 @@ mod tests {
         assert_eq!(descendants_memory(&tree, 1), 15);
         assert_eq!(descendants_memory(&tree, 10), 10);
         assert_eq!(descendants_memory(&tree, 20), 0);
+    }
+
+    #[test]
+    fn overlapping_loads_do_not_claim_growth_twice() {
+        // A and B start at 1000; A finishes at 1500, B at 1800.
+        let a = claim(1000, 0, (0, 0), 1500);
+        let b = claim(1000, 0, (1, 1500), 1800);
+        assert_eq!((a, b), (500, 300));
+        assert_eq!(a + b, 800);
+        // No claim during the load: growth since its start.
+        assert_eq!(claim(1200, 1, (1, 1800), 1700), 500);
+        // The process shrank: nothing claimed.
+        assert_eq!(claim(1000, 0, (0, 0), 900), 0);
     }
 
     #[test]

@@ -71,13 +71,13 @@ fn aligner(models_dir: &Path) -> anyhow::Result<Option<Arc<dyn PhraseAligner>>> 
     {
         return Ok(None);
     }
-    let before = crate::perf::process_bytes();
+    let measure = crate::perf::Measure::start();
     let aligner = load(models_dir)?;
     *slot = Some(Loaded {
         aligner: aligner.clone(),
         used: Instant::now(),
         dir: models_dir.to_path_buf(),
-        _footprint: crate::loaded_models::Footprint::since(before, listed(models_dir)),
+        _footprint: crate::loaded_models::Footprint::since(measure, listed(models_dir)),
     });
     Ok(Some(aligner))
 }

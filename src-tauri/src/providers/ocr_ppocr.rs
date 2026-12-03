@@ -1155,7 +1155,7 @@ pub mod engine {
         }
         // Free the old engine before loading its replacement.
         *guard = None;
-        let before = crate::perf::process_bytes();
+        let measure = crate::perf::Measure::start();
         let vram_before = want.gpu.then(crate::perf::gpu_memory_bytes).flatten();
         let e = Arc::new(load_remembering(dir, want, &key)?);
         let model = listed(dir, key.3, e.backend(), vram_before);
@@ -1163,7 +1163,7 @@ pub mod engine {
             key,
             e.clone(),
             std::time::Instant::now(),
-            crate::loaded_models::Footprint::since(before, model),
+            crate::loaded_models::Footprint::since(measure, model),
         ));
         Ok(e)
     }

@@ -844,7 +844,7 @@ mod engine {
             _ => params.n_gpu_layers,
         };
         let mut on_gpu = layers > 0 && !crate::gpu::offload_devices().is_empty();
-        let before = crate::perf::process_bytes();
+        let measure = crate::perf::Measure::start();
         let model = match load(layers) {
             Ok(m) => Ok(m),
             // Not enough GPU memory after all, or a driver that cannot
@@ -888,7 +888,7 @@ mod engine {
             estimated: true,
         });
         let footprint = crate::loaded_models::Footprint::since(
-            before,
+            measure,
             crate::loaded_models::Model::file(crate::loaded_models::Kind::Llm, path, device)
                 .with_vram(vram),
         );

@@ -199,14 +199,14 @@ fn engine_for(dir: &Path) -> anyhow::Result<Arc<ocrs::OcrEngine>> {
             return Ok(engine.clone());
         }
     }
-    let before = crate::perf::process_bytes();
+    let measure = crate::perf::Measure::start();
     let engine = Arc::new(try_load_engine(dir)?);
     *guard = Some((
         dir.to_path_buf(),
         engine.clone(),
         std::time::Instant::now(),
         crate::loaded_models::Footprint::since(
-            before,
+            measure,
             crate::loaded_models::Model {
                 kind: crate::loaded_models::Kind::Ocrs,
                 key: dir.to_path_buf(),

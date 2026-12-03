@@ -5,6 +5,7 @@
 
 pub mod align;
 pub mod app;
+pub mod app_icon;
 pub mod app_identity;
 pub mod attach;
 pub mod audio;
