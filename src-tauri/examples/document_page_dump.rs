@@ -17,7 +17,7 @@
 use std::sync::Arc;
 
 use moonlens_lib::{
-    document_page::{ocr_lines, PageMeta},
+    document_page::{apply_fonts, ocr_lines, split_cells, PageMeta},
     pipeline::Pipeline,
     plugins::registry::PluginRegistry,
     settings::SettingsStore,
@@ -74,12 +74,15 @@ async fn main() -> anyhow::Result<()> {
             rgba.as_raw(),
             4,
         );
-        let lines = ocr_lines(&meta.lines, img.width(), img.height(), &rules);
+        let cells = split_cells(&meta.lines, &rules);
+        let lines = ocr_lines(&cells, img.width(), img.height());
         let started = std::time::Instant::now();
         let mut bundle = if lines.is_empty() {
             pipeline.analyze_capture(png).await?
         } else {
-            pipeline.analyze_known_lines(&img, &lines)
+            let mut bundle = pipeline.analyze_known_lines(&img, &lines);
+            apply_fonts(&mut bundle.blocks, &cells);
+            bundle
         };
         bundle.earlier = meta.earlier;
         if bundle.needs_translation() {
