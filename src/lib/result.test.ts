@@ -36,12 +36,6 @@ describe('extractText', () => {
     expect(extractText(mk({ output: { Ocr: { lines: [] } } }))).toBe('');
   });
 
-  it('returns the URL for OpenedExternalUrl', () => {
-    expect(extractText(mk({ output: { OpenedExternalUrl: 'https://x/' } }))).toBe(
-      'https://x/'
-    );
-  });
-
   it('labels intents in parentheses', () => {
     expect(extractText(mk({ output: { Intent: 'qr' } }))).toBe('(qr detected)');
   });

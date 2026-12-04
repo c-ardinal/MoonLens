@@ -11,8 +11,6 @@ density = "normal"
 text_size = "medium"
 ui_language = "auto"
 date_format = "ymd_slash"
-font_family_ui = "Inter Variable"
-font_family_mono = "JetBrains Mono"
 reduced_motion = false
 # Translation windows show their title bar and frame only while the
 # pointer is on the title bar; they hide this many seconds after it left.
@@ -29,7 +27,6 @@ audio = 0.66
 
 [hotkeys]
 capture_region = "CommandOrControl+Shift+Space"
-capture_window = "CommandOrControl+Shift+W"
 toggle_pin_overlay = "CommandOrControl+Shift+P"
 toggle_window_operate = "CommandOrControl+Shift+E"
 toggle_window_pause = "CommandOrControl+Shift+X"
@@ -39,7 +36,6 @@ toggle_subtitle_operate = "CommandOrControl+Shift+Y"
 toggle_auto_hide_title_bar = "CommandOrControl+Shift+F"
 open_command_palette = "CommandOrControl+K"
 open_history = "CommandOrControl+Shift+H"
-reverse_image_search = "CommandOrControl+Shift+G"
 custom = {}
 
 [triggers]
@@ -55,15 +51,11 @@ open_command_palette = ""
 open_history = ""
 
 [overlay]
-max_width_px = 480
 opacity = 1.0
 font_family = ""
 font_weight = "source"
-blur_px = 24
-saturation = 1.8
 font_size_px = 14
 line_height = 1.5
-follow_source = true
 position = "near_source"
 show_in_screenshots = true
 
@@ -75,8 +67,6 @@ conversation_language = "en"
 # default recording device.
 microphone = ""
 model = "large-v3-turbo"
-fallback_model = "base"
-vad_aggressiveness = 2
 chunk_seconds = 3.0
 overlap_seconds = 0.5
 show_original = true
@@ -113,13 +103,6 @@ glossary = []
 # `app` is the name of its executable, lowercased, without ".exe".
 app_glossaries = []
 
-[privacy]
-# Cloud providers (deepl, gemini) are refused unless this is turned on.
-allow_cloud_globally = false
-show_privacy_indicator = true
-notify_on_fallback_to_cloud = true
-redact_sensitive_in_logs = true
-
 [storage]
 keep_history = true
 # Translations kept on disk: text seen before shows at once, after a
@@ -127,14 +110,11 @@ keep_history = true
 keep_translation_cache = true
 retention_days = 90
 max_entries = 10000
-encrypt_at_rest = false
-save_capture_images = true
 # Folder of the downloaded models (absolute path). "" = the built-in
 # folder. Change it from Settings to move the models along.
 models_dir = ""
 
 [performance]
-streaming_debounce_ms = 50
 region_watcher_poll_ms = 250
 scan_margin_px = 32
 # ウィンドウ翻訳：アプリの文字を OS 経由で直接取得（取得不可の範囲は文字認識）。
@@ -172,94 +152,53 @@ volume_percent = 100
 # ---------------------------------------------------------------------------
 
 # Translation, explanation and summaries run fully on-device with the
-# built-in engine. Cloud providers (deepl, gemini) stay available but are
-# opt-in: add them to a chain and set allow_cloud / allow_network.
+# built-in engine.
 [providers.translate]
 chain = ["llamacpp"]
-parallel_race = false
 fallback_on = ["timeout", "error", "offline"]
 # Local LLMs stream the translation; 3 s cut paragraph-sized OCR text
 # off mid-stream (a cold CPU request alone takes 3-5 s).
 timeout_ms = 15000
-allow_cloud = false
-allow_network = false
-max_cost_per_request = 0.0
 sticky_session_ms = 30000
 
 [providers.ocr]
 # ppocr: PP-OCR (Japanese / Chinese / English, more scripts on request). Falls through to the
 # Latin-only ocrs engine until its models are installed.
 chain = ["ppocr", "ocrs"]
-parallel_race = false
 fallback_on = ["low_confidence", "error"]
 timeout_ms = 5000
-allow_cloud = false
-allow_network = false
-max_cost_per_request = 0.0
 sticky_session_ms = 0
 
 # Built-in whisper.cpp. A chunk can hold up to ~28 s of backlog, which a
 # CPU-only PC may need several seconds to decode.
 [providers.asr]
 chain = ["whisper"]
-parallel_race = false
 fallback_on = ["error"]
 timeout_ms = 60000
-allow_cloud = false
-allow_network = false
-max_cost_per_request = 0.0
 sticky_session_ms = 0
 
 [providers.explain]
 chain = ["llamacpp.assistant"]
-parallel_race = false
 fallback_on = ["timeout", "error", "offline"]
 timeout_ms = 10000
-allow_cloud = false
-allow_network = false
-max_cost_per_request = 0.0
 sticky_session_ms = 60000
 
 [providers.summarize]
 chain = ["llamacpp.assistant"]
-parallel_race = false
 fallback_on = ["timeout", "error", "offline"]
 timeout_ms = 10000
-allow_cloud = false
-allow_network = false
-max_cost_per_request = 0.0
 sticky_session_ms = 60000
-
-# Reverse image search sends the image to a web service, so no built-in
-# provider is enabled (MoonLens is fully local). A plugin may add one.
-[providers.reverse_image_search]
-chain = []
-parallel_race = false
-fallback_on = ["error"]
-timeout_ms = 3000
-allow_cloud = false
-allow_network = false
-max_cost_per_request = 0.0
-sticky_session_ms = 0
 
 [providers.qr_handler]
 chain = ["rqrr"]
-parallel_race = false
 fallback_on = ["error"]
 timeout_ms = 1000
-allow_cloud = false
-allow_network = false
-max_cost_per_request = 0.0
 sticky_session_ms = 0
 
 [providers.intent_classifier]
 chain = ["builtin.heuristic"]
-parallel_race = false
 fallback_on = ["error"]
 timeout_ms = 500
-allow_cloud = false
-allow_network = false
-max_cost_per_request = 0.0
 sticky_session_ms = 0
 
 # ---------------------------------------------------------------------------
@@ -287,40 +226,6 @@ temperature = 0.0
 top_p = 0.9
 threads = 0
 
-# Optional: an Ollama server, for anyone who prefers it. Not used by the
-# default chains; add "ollama.gemma4" to a chain to enable it.
-#
-# Model choice for both backends is backed by the benchmark in
-# the translation-model development record. With Ollama, `gemma4:e4b` also serves
-# explain / summarize; `hf.co/pfnet/plamo-3-translate-2b-GGUF:Q4_K_M` is the
-# better translator (translation only) and gets its PFML3 prompt
-# automatically.
-[providers.configs."ollama.gemma4"]
-endpoint = "http://127.0.0.1:11434"
-model = "gemma4:e4b"
-temperature = 0.0
-top_p = 0.9
-num_ctx = 4096
-stream = true
-# Keep the weights resident between captures (Ollama's own default is 5m).
-keep_alive = "30m"
-# Thinking-capable models reason before answering unless told not to;
-# translation does not benefit and it multiplies latency.
-think = false
-# Optional override for the translator prompt. Leave unset to use the
-# built-in prompt, which names the source / target languages.
-# system_prompt = "..."
-
-[providers.configs.deepl]
-api_key_env = "DEEPL_API_KEY"
-endpoint = "https://api-free.deepl.com/v2/translate"
-formality = "default"
-
-[providers.configs.gemini]
-api_key_env = "GEMINI_API_KEY"
-model = "gemini-2.5-flash"
-temperature = 0.2
-
 # Built-in speech recognition (whisper.cpp) for live subtitles. Models
 # are downloaded from the settings screen. `model` is a catalog id:
 # "whisper-large-v3-turbo" (default) or "whisper-small".
@@ -329,12 +234,6 @@ temperature = 0.2
 model = "whisper-large-v3-turbo"
 threads = 0
 beam_size = 1
-
-# Optional: an external whisper.cpp server, for anyone who prefers it.
-# Not used by the default chain; put "whisper_cpp.large_v3_turbo" in
-# `[providers.asr] chain` to enable it.
-[providers.configs."whisper_cpp.large_v3_turbo"]
-endpoint = "http://127.0.0.1:9002"
 
 [providers.configs.ocrs]
 detection_threshold = 0.4

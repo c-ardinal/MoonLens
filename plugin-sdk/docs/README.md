@@ -1,8 +1,7 @@
 # MoonLens Plugin SDK
 
 Plugins extend MoonLens with new providers (translators, OCR engines,
-intent classifiers, custom actions) or add entirely new features (for
-example a music recognizer).
+intent classifiers, custom actions).
 
 Two plugin flavors are supported.
 
@@ -69,7 +68,7 @@ can already declare an `update_url` for opt-in update checks.
 A plugin advertises one or more of the following in `capabilities.provides`:
 
 - `translator`, `ocr`, `asr`, `explain`, `summarize`
-- `reverse_image_search`, `qr_handler`, `intent_classifier`
+- `qr_handler`, `intent_classifier`
 - `action` (adds a button to the result action ribbon)
 - `pre_processor` / `post_processor` (image/text hooks in the pipeline)
 - `overlay_renderer` (alternate overlay UI)

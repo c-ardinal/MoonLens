@@ -650,7 +650,7 @@ fn edit_distance(a: &str, b: &str) -> usize {
 /* ----------------------------- pass 3: providers -------------------------- */
 
 /// Task chains with their capability and label (Japanese, English).
-pub const TASKS: [(&str, Capability, Text); 8] = [
+pub const TASKS: [(&str, Capability, Text); 7] = [
     (
         "translate",
         Capability::Translate,
@@ -671,11 +671,6 @@ pub const TASKS: [(&str, Capability, Text); 8] = [
         "summarize",
         Capability::Summarize,
         Text::new("config:summarization_task"),
-    ),
-    (
-        "reverse_image_search",
-        Capability::ReverseImageSearch,
-        Text::new("config:image_search"),
     ),
     (
         "qr_handler",
@@ -702,7 +697,6 @@ pub fn check_providers(
         &p.asr,
         &p.explain,
         &p.summarize,
-        &p.reverse_image_search,
         &p.qr_handler,
         &p.intent_classifier,
     ];

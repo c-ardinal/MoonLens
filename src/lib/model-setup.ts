@@ -60,23 +60,19 @@ export const FEATURE_TITLES: Record<Feature, string> = {
 };
 
 export function ocrChoice(ocr: OcrModelsStatus): Choice {
-  // 旧版で取得済みの環境：文字認識は利用可能、不足分のみ取得。
   const usable = ocr.ppocr && ocr.ocrs;
-  const outdated = usable && !ocr.current;
-  const fastOnly = usable && ocr.current && !ocr.fast;
+  const fastOnly = usable && !ocr.fast;
   return {
     id: OCR_CHOICE_ID,
     label: 'PP-OCRv6',
     size:
-      (ocr.current ? 0 : OCR_MODEL_BYTES) + (ocr.ocrs ? 0 : OCRS_BYTES) + (ocr.fast ? 0 : OCR_FAST_BYTES) ||
+      (ocr.ppocr ? 0 : OCR_MODEL_BYTES) + (ocr.ocrs ? 0 : OCRS_BYTES) + (ocr.fast ? 0 : OCR_FAST_BYTES) ||
       OCR_MODEL_BYTES + OCRS_BYTES + OCR_FAST_BYTES,
-    installed: usable && ocr.current && ocr.fast,
+    installed: usable && ocr.fast,
     partial: 0,
-    note: outdated
-      ? 'models:running_on_the_previous_generation_model_pp'
-      : fastOnly
-        ? 'models:fast_runtime_not_downloaded_speeds_up'
-        : 'models:reads_japanese_chinese_and_english_includes',
+    note: fastOnly
+      ? 'models:fast_runtime_not_downloaded_speeds_up'
+      : 'models:reads_japanese_chinese_and_english_includes',
     consent: null
   };
 }

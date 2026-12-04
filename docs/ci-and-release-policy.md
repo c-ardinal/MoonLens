@@ -108,6 +108,13 @@ skipped job satisfies a required check). Add the label to a `develop`
 PR that changes capture, OCR or subtitle code and needs the check
 before merge; the label counts from the next push.
 
+`unix-e2e.yml` runs the same checks on macOS (hosted Apple silicon
+runner) and Linux (Xvfb, X11) under the same rule. `lens-e2e` runs all
+three platforms; `lens-e2e:linux` / `lens-e2e:macos` run one of the two
+only (adding either label starts the run at once). Neither runner has a
+usable GPU, so translation runs on the CPU, and Wayland, the macOS
+permission dialogs and real audio devices still need a real machine.
+
 ### Concurrency
 
 `cancel-in-progress: true` on every ref **except** `main` / `release`.

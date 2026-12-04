@@ -224,31 +224,6 @@ pub async fn run_explain(
         .map_err(|e| user_error::provider(&e, Capability::Explain))
 }
 
-#[tauri::command]
-pub async fn run_reverse_image_search(
-    image_url: String,
-    app: AppHandle,
-    state: State<'_, AppState>,
-) -> Result<TaskResult, String> {
-    let result = state
-        .pipeline
-        .run(
-            Capability::ReverseImageSearch,
-            TaskInput::ReverseImageSearch { image_url },
-        )
-        .await
-        .map_err(|e| e.to_string())?;
-    // The provider returns the URL that should be visited — actually
-    // open it in the default browser so the user sees results instead
-    // of just a raw string.
-    if let crate::providers::TaskOutput::OpenedExternalUrl(url) = &result.output {
-        tauri_plugin_opener::OpenerExt::opener(&app)
-            .open_url(url, None::<&str>)
-            .map_err(|e| e.to_string())?;
-    }
-    Ok(result)
-}
-
 #[derive(Deserialize, Clone)]
 pub struct RegionArgs {
     pub monitor_index: usize,
@@ -629,9 +604,6 @@ pub async fn install_ocr_models(app: AppHandle) -> Result<String, String> {
 pub struct OcrModelsStatus {
     /// PP-OCR (Japanese / Chinese / English), the default engine.
     pub ppocr: bool,
-    /// The PP-OCR models are the generation this version installs
-    /// (false: an earlier version's, which read less well).
-    pub current: bool,
     /// ocrs (Latin only), the fallback engine.
     pub ocrs: bool,
     /// The faster runtime for PP-OCR (ONNX Runtime) is installed, or
@@ -645,7 +617,6 @@ pub async fn ocr_models_status() -> Result<OcrModelsStatus, String> {
     let dir = ocr_ocrs::default_models_dir().ok_or("no data dir")?;
     Ok(OcrModelsStatus {
         ppocr: crate::providers::ocr_ppocr::models_installed(&dir),
-        current: crate::providers::ocr_ppocr::models_current(&dir),
         ocrs: ocr_ocrs::model_paths(&dir).is_some(),
         fast: !crate::providers::ocr_onnx::supported()
             || crate::providers::ocr_onnx::installed(&dir),

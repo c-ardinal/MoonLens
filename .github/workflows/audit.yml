@@ -45,7 +45,7 @@ jobs:
         shell: bash
         run: |
           rc=0
-          for d in src-tauri plugin-sdk/rust plugin-sdk/examples/hello-translator plugin-sdk/examples/music-recognizer; do
+          for d in src-tauri plugin-sdk/rust plugin-sdk/examples/hello-translator; do
             echo "::group::cargo audit $d"
             if ! (cd "$d" && cargo audit); then
               echo "::error title=cargo audit::vulnerable dependencies in $d"

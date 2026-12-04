@@ -17,7 +17,6 @@ export function extractText(result: TaskResult): string {
   if (typeof o === 'string') return '';
   if ('Text' in o) return o.Text;
   if ('Ocr' in o) return o.Ocr.lines.map((l) => l.text).join('\n');
-  if ('OpenedExternalUrl' in o) return o.OpenedExternalUrl;
   if ('Intent' in o) return `(${o.Intent} detected)`;
   if ('TextChunk' in o) return o.TextChunk.delta;
   return '';

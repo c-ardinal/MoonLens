@@ -111,7 +111,6 @@ fn parse_cap(s: &str) -> Option<Capability> {
         "asr" => Capability::Asr,
         "explain" => Capability::Explain,
         "summarize" => Capability::Summarize,
-        "reverse_image_search" => Capability::ReverseImageSearch,
         "qr_handler" => Capability::QrHandler,
         "intent_classifier" => Capability::IntentClassifier,
         _ => return None,
@@ -351,7 +350,6 @@ fn to_wit_input(input: TaskInput) -> wit_types::TaskInput {
             W::Explain(wit_types::ExplainInput { prompt, image_png })
         }
         TaskInput::Summarize { text } => W::Summarize(text),
-        TaskInput::ReverseImageSearch { image_url } => W::ReverseImageSearch(image_url),
         TaskInput::QrHandler { payload } => W::QrHandler(payload),
         TaskInput::IntentClassifier { image_png } => W::IntentClassifier(image_png),
     }
@@ -386,7 +384,9 @@ fn from_wit_output(out: wit_types::TaskOutput) -> TaskOutput {
                 .collect(),
             language: None,
         },
-        W::OpenedExternalUrl(u) => TaskOutput::OpenedExternalUrl(u),
+        // The host opens no external URL (fully local), so a plugin's
+        // URL result carries nothing to show.
+        W::OpenedExternalUrl(_) => TaskOutput::Empty,
         W::Intent(_) => TaskOutput::Intent(crate::providers::Intent::Unknown),
         W::Empty => TaskOutput::Empty,
     }

@@ -31,7 +31,6 @@ const llm = (installed: boolean, downloading = false): LlmModels => ({
 });
 const ocr = (ppocr: boolean, ocrs = false): OcrModelsStatus => ({
   ppocr,
-  current: ppocr,
   ocrs,
   fast: true,
   dir: ''
@@ -51,11 +50,6 @@ describe('engineRows', () => {
 
   it('shows a download in progress', () => {
     expect(engineRows(llm(false, true), ocr(true), asr)[0].state).toBe('downloading');
-  });
-
-  it('names the earlier generation while it is the one in use', () => {
-    const row = engineRows(llm(true), { ...ocr(true), current: false }, asr)[2];
-    expect(row).toMatchObject({ model: 'PP-OCRv5', state: 'ready' });
   });
 
   it('falls back to ocrs when PP-OCR is missing', () => {
