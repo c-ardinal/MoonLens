@@ -43,6 +43,8 @@ pub struct Metrics {
     pub slant_gain: f32,
     /// 行の枠の上・下の外側へ続く墨の高さ（px、ディセンダ・アクセント）。
     pub outside: [f32; 2],
+    /// 墨が行の枠で切れ、枠の外側の墨と接続（文字の全体を計測不可）。
+    pub clipped: bool,
 }
 
 /// 段落の文字の字種の構成。
@@ -208,10 +210,10 @@ pub fn measure(img: &RgbaImage, row: BBox, colors: BlockColors) -> Option<Metric
     let reach = ((h as f32 * 0.4) / step as f32) as i64;
     let st = step as i64;
     // 枠外の行：墨の濃い画素が縦画 半本分以上（画像の雑音の淡い画素は除外）かつ墨の量が
-    // 最大の行の 25 % 未満（ディセンダ・アクセント）。文字の本体の太さの行（隣接の行・
-    // 装飾書体の弧）は対象外。
+    // 最大の行の 25 % 未満（ディセンダ・アクセント）。
     let dense = (stem / step as f32 * 0.5).max(1.0);
-    let outside = |y: i64| {
+    // 行の墨の量と濃い画素の数。
+    let ink_of = |y: i64| {
         let (mut sum, mut solid) = (0.0f32, 0.0f32);
         for gx in 0..sw {
             let c = cov.at(x0 + (gx * step) as i64, y);
@@ -220,22 +222,38 @@ pub fn measure(img: &RgbaImage, row: BBox, colors: BlockColors) -> Option<Metric
                 solid += 1.0;
             }
         }
-        solid >= dense && sum < peak * 0.25
+        (sum, solid)
     };
-    let mut above = 0i64;
-    if top == 0 {
-        while above < reach && y0 - (above + 1) * st >= 0 && outside(y0 - (above + 1) * st) {
-            above += 1;
+    // 枠の外側へ `dir` の向きに続く墨の行数。採用は空白の行（画像の端）で終わる場合のみ：
+    // 文字の本体の太さの行・上限への到達で終わる墨は隣接の行へ接続（行間の狭い本文）。
+    let follow = |from: i64, dir: i64| -> i64 {
+        let mut n = 0i64;
+        loop {
+            let y = from + dir * (n + 1) * st;
+            if !(0..ih).contains(&y) {
+                return n;
+            }
+            let (sum, solid) = ink_of(y);
+            if solid < dense {
+                return n;
+            }
+            if sum >= peak * 0.25 || n >= reach {
+                return 0;
+            }
+            n += 1;
         }
-    }
-    let mut below = 0i64;
-    if bottom == sh - 1 {
-        let last = y0 + (bottom * step) as i64;
-        while below < reach && last + (below + 1) * st < ih && outside(last + (below + 1) * st) {
-            below += 1;
-        }
-    }
+    };
+    let above = if top == 0 { follow(y0, -1) } else { 0 };
+    let below = if bottom == sh - 1 {
+        follow(y0 + (bottom * step) as i64, 1)
+    } else {
+        0
+    };
     let ink_height = ((bottom - top + 1) as i64 + above + below) as f32 * step as f32;
+    // 墨が枠の外側へ続く（延長の対象外の墨：隣接の行・装飾書体の弧と接触）。
+    let inked_at = |y: i64| (0..ih).contains(&y) && ink_of(y).1 >= dense;
+    let clipped = (top == 0 && inked_at(y0 - (above + 1) * st))
+        || (bottom == sh - 1 && inked_at(y0 + (bottom as i64 + below + 1) * st));
 
     // 斜体：行の墨を傾斜変換し、列の墨の二乗和（縦画の揃い）が最大の傾き。
     let mid = (top + bottom) as f32 / 2.0;
@@ -273,16 +291,18 @@ pub fn measure(img: &RgbaImage, row: BBox, colors: BlockColors) -> Option<Metric
         slant,
         slant_gain: if base > 0.0 { best / base } else { 1.0 },
         outside: [(above * st) as f32, (below * st) as f32],
+        clipped,
     })
 }
 
 /// 計測値と段落の文字から書式を推定。
 pub fn estimate(m: &Metrics, text: &str, rows: &[BBox]) -> TextStyle {
     let s = script_of(text);
-    // 推定の文字サイズが行の枠の 1.3 倍超（弧状・大小混在の装飾書体で墨が枠の
-    // 全体を占める）：墨の高さは文字サイズを表さないため、枠の高さ基準（従来の推定）。
+    // 墨が枠で切れ、推定の文字サイズが行の枠の 1.3 倍超（弧状・大小混在の装飾書体で
+    // 墨が枠の全体を占める）：墨の高さは文字サイズを表さないため、枠の高さ基準（従来の
+    // 推定）。墨が枠内で完結する行（大文字のみの見出し等）は墨の高さ基準。
     let em = m.ink_height / ink_ratio(&s);
-    let cropped = em > m.row_height * 1.3;
+    let cropped = m.clipped && em > m.row_height * 1.3;
     let font_px = match cropped {
         true => m.row_height * 0.9,
         false => em,
@@ -382,6 +402,29 @@ mod tests {
     }
 
     #[test]
+    fn descenders_touching_the_next_line_are_not_followed() {
+        // 行間の狭い本文：ディセンダが次の行の字へ接続（空白の行無し）。枠外へ延長しない。
+        let (img, _) = stems(20, 3, 9, 24, 0.0);
+        let mut tall = RgbaImage::from_pixel(img.width(), 80, Rgba([255, 255, 255, 255]));
+        image::imageops::overlay(&mut tall, &img, 0, 0);
+        for i in 0..20u32 {
+            let ys = if [2, 7, 13].contains(&i) {
+                34..64
+            } else {
+                40..64
+            };
+            for y in ys {
+                for x in 0..3 {
+                    tall.put_pixel(10 + i * 12 + x, y, Rgba([0, 0, 0, 255]));
+                }
+            }
+        }
+        let m = measure(&tall, [5.0, 10.0, 230.0, 24.0], INK).unwrap();
+        assert_eq!(m.ink_height, 24.0);
+        assert_eq!(m.outside, [0.0, 0.0]);
+    }
+
+    #[test]
     fn heavy_ink_cut_off_by_the_row_box_is_not_followed() {
         // 枠の端まで全ての字が続く（隣の行の字の一部）：枠外へ延長しない。
         let (img, _) = stems(20, 3, 9, 30, 0.0);
@@ -408,6 +451,7 @@ mod tests {
             slant: 0.0,
             slant_gain: 1.0,
             outside: [0.0, 0.0],
+            clipped: false,
         }
     }
 
@@ -426,14 +470,18 @@ mod tests {
 
     #[test]
     fn decorative_rows_fall_back_to_the_row_height() {
-        // 墨から推定した文字サイズが枠の 1.3 倍超：枠の高さ基準。
-        let s = estimate(
-            &metrics(86.0, 12.0, 86.0),
-            "THE LAST FIRE RED",
-            &[[0.0, 0.0, 300.0, 86.0]],
-        );
+        // 墨が枠で切れ、墨から推定した文字サイズが枠の 1.3 倍超：枠の高さ基準。
+        let rows = [[0.0, 0.0, 300.0, 86.0]];
+        let m = Metrics {
+            clipped: true,
+            ..metrics(86.0, 12.0, 86.0)
+        };
+        let s = estimate(&m, "THE LAST FIRE RED", &rows);
         assert!((s.font_px - 86.0 * 0.9).abs() < 0.1, "{s:?}");
         assert_eq!(s.stretch, 1.0);
+        // 墨が枠内で完結する大文字のみの見出し：墨の高さ基準。
+        let s = estimate(&metrics(16.0, 3.0, 16.6), "GENERAL TERMS", &rows);
+        assert!((s.font_px - 16.0 / 0.73).abs() < 0.1, "{s:?}");
     }
 
     #[test]
