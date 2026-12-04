@@ -12,6 +12,7 @@ pub mod audio;
 pub mod audio_apps;
 pub mod auto_hide;
 pub mod autostart;
+pub mod block_analysis;
 pub mod capture;
 pub mod clipboard;
 pub mod conversation;
