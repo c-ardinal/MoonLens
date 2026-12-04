@@ -213,6 +213,11 @@ describe('buildLines fonts', () => {
     expect(lines).toHaveLength(1);
     expect(lines[0]).toMatchObject({ size: 10, weight: 400, italic: true });
   });
+  it('counts pieces without a font name as unknown', () => {
+    const { lines } = buildLines([piece('*', 0, { weight: 700, italic: true }), piece('long body text', 10)]);
+    expect(lines[0].weight).toBeUndefined();
+    expect(lines[0].italic).toBeUndefined();
+  });
   it('omits what the font name does not tell', () => {
     const { lines } = buildLines([piece('Unknown font', 0, { weight: null, italic: null })]);
     expect(lines[0].size).toBe(10);

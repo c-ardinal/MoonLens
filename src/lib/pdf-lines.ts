@@ -130,7 +130,7 @@ interface Building {
   baseline: number;
   size: number;
   parts: LinePart[];
-  /** フォントの判明した片（主体のフォントの判定、行の完成後に集計）。 */
+  /** 片のフォント（主体のフォントの判定、行の完成後に集計）。 */
   fonts: { font: FontStyle; size: number; chars: number }[];
 }
 
@@ -153,9 +153,10 @@ function countChars(s: string): number {
   return s.replace(/\s+/g, '').length;
 }
 
-/** 片のフォントの記録。 */
+/** 片のフォントの記録（フォント名の取得不可の片：判定不可として集計）。 */
+const UNKNOWN_FONT: FontStyle = { weight: null, italic: null };
 function countFont(line: Building, p: TextPiece): void {
-  if (p.font) line.fonts.push({ font: p.font, size: p.size, chars: countChars(p.text) });
+  line.fonts.push({ font: p.font ?? UNKNOWN_FONT, size: p.size, chars: countChars(p.text) });
 }
 
 /** 行の主体（文字数の最多）のフォント。上付き・下付き等の小さな片（完成後の行の最大の文字サイズ基準）は対象外。 */
