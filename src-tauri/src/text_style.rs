@@ -33,7 +33,7 @@ pub struct TextStyle {
 pub struct Metrics {
     /// 墨の上端〜下端の高さ（px）。
     pub ink_height: f32,
-    /// 見本の行の枠の高さ（px）。
+    /// 見本の行の枠の高さ（px、枠外へ続く墨を含む）。
     pub row_height: f32,
     /// 縦画の太さの中央値（px）。
     pub stem: f32,
@@ -201,7 +201,39 @@ pub fn measure(img: &RgbaImage, row: BBox, colors: BlockColors) -> Option<Metric
     let inked = |r: &f32| *r >= floor;
     let top = rows.iter().position(inked)?;
     let bottom = rows.iter().rposition(inked)?;
-    let ink_height = ((bottom - top + 1) * step) as f32;
+    // OCR の行の枠はディセンダ・アクセントを切る場合有り：墨が枠の端まで続く場合、
+    // 枠の外へ連続する墨の行を文字の高さの 0.4 倍まで加算（空白の行で停止、隣接の行は対象外）。
+    let reach = ((h as f32 * 0.4) / step as f32) as i64;
+    let st = step as i64;
+    // 枠外の行：墨の濃い画素が縦画 半本分以上（画像の雑音の淡い画素は除外）かつ墨の量が
+    // 最大の行の 25 % 未満（ディセンダ・アクセント）。文字の本体の太さの行（隣接の行・
+    // 装飾書体の弧）は対象外。
+    let dense = (stem / step as f32 * 0.5).max(1.0);
+    let outside = |y: i64| {
+        let (mut sum, mut solid) = (0.0f32, 0.0f32);
+        for gx in 0..sw {
+            let c = cov.at(x0 + (gx * step) as i64, y);
+            sum += c;
+            if c > 0.5 {
+                solid += 1.0;
+            }
+        }
+        solid >= dense && sum < peak * 0.25
+    };
+    let mut above = 0i64;
+    if top == 0 {
+        while above < reach && y0 - (above + 1) * st >= 0 && outside(y0 - (above + 1) * st) {
+            above += 1;
+        }
+    }
+    let mut below = 0i64;
+    if bottom == sh - 1 {
+        let last = y0 + (bottom * step) as i64;
+        while below < reach && last + (below + 1) * st < ih && outside(last + (below + 1) * st) {
+            below += 1;
+        }
+    }
+    let ink_height = ((bottom - top + 1) as i64 + above + below) as f32 * step as f32;
 
     // 斜体：行の墨を傾斜変換し、列の墨の二乗和（縦画の揃い）が最大の傾き。
     let mid = (top + bottom) as f32 / 2.0;
@@ -234,7 +266,7 @@ pub fn measure(img: &RgbaImage, row: BBox, colors: BlockColors) -> Option<Metric
     }
     Some(Metrics {
         ink_height,
-        row_height: row[3],
+        row_height: row[3].max(ink_height),
         stem,
         slant,
         slant_gain: if base > 0.0 { best / base } else { 1.0 },
@@ -328,6 +360,29 @@ mod tests {
         assert!(estimate(&m, "italic sample text", &[row]).italic);
         // 漢字・かなは斜体の対象外。
         assert!(!estimate(&m, "斜体の見本の文字", &[row]).italic);
+    }
+
+    #[test]
+    fn ink_cut_off_by_the_row_box_is_followed_outside_it() {
+        // 本体 24 px＋一部の字だけ下へ 6 px（ディセンダ）。枠は本体の下端で切れる。
+        let (mut img, _) = stems(20, 3, 9, 24, 0.0);
+        for i in [2u32, 7, 13] {
+            for y in 34..40 {
+                for x in 0..3 {
+                    img.put_pixel(10 + i * 12 + x, y, Rgba([0, 0, 0, 255]));
+                }
+            }
+        }
+        let m = measure(&img, [5.0, 10.0, 230.0, 24.0], INK).unwrap();
+        assert_eq!(m.ink_height, 30.0);
+    }
+
+    #[test]
+    fn heavy_ink_cut_off_by_the_row_box_is_not_followed() {
+        // 枠の端まで全ての字が続く（隣の行の字の一部）：枠外へ延長しない。
+        let (img, _) = stems(20, 3, 9, 30, 0.0);
+        let m = measure(&img, [5.0, 10.0, 230.0, 24.0], INK).unwrap();
+        assert_eq!(m.ink_height, 24.0);
     }
 
     #[test]

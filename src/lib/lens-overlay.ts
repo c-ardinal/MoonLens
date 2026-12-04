@@ -251,8 +251,8 @@ export function growRoom(blocks: LensBlock[], i: number, limitRight: number): nu
   const [x, y, w, h] = b.bbox;
   // セルを満たす段落は伸長なし（bbox = セル）。
   if ((b.lines?.length ?? 1) > 1 || b.vertical || b.fills_cell || w <= 0) return 0;
-  // 範囲の右端（ウィンドウ・画像の端）の手前まで：文字が端へ接触・欠損しない余白。
-  let right = Math.min(limitRight - h * 0.2, x + w + Math.max(w, h * 8));
+  // 範囲の右端（ウィンドウ・画像の端）から文字 1 字分の手前まで：文字が端へ接触・欠損しない余白。
+  let right = Math.min(limitRight - h, x + w + Math.max(w, h * 8));
   // セル内の段落はセルの右端（罫線）の手前まで。
   if (b.cell) right = Math.min(right, b.cell[0] + b.cell[2] - h * 0.2);
   blocks.forEach((o, j) => {

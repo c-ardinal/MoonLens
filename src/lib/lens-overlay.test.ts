@@ -203,8 +203,8 @@ describe('growRoom', () => {
   it('stops before the next block on the same row and at the edge', () => {
     const blocks = [b([10, 10, 60, 20]), b([100, 12, 50, 20])];
     expect(growRoom(blocks, 0, 1000)).toBe(100 - 20 * 0.4 - 70);
-    // 範囲の端から文字の高さの 0.2 倍の余白。
-    expect(growRoom([b([10, 10, 60, 20])], 0, 90)).toBe(90 - 20 * 0.2 - 70);
+    // 範囲の端から文字 1 字分の余白。
+    expect(growRoom([b([10, 10, 60, 20])], 0, 90)).toBe(90 - 20 - 70);
   });
   it('keeps paragraphs at their width', () => {
     expect(growRoom([b([10, 10, 300, 60], 3)], 0, 1000)).toBe(0);
