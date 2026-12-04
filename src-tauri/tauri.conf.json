@@ -59,7 +59,7 @@
       "rpm": { "depends": ["vulkan-loader"] }
     },
     "shortDescription": "On-device screen OCR and translation",
-    "longDescription": "A resident tool that reads text in any screen region and paints the translation in place, fully on-device: OCR and translation run on local models and nothing is sent over the network. Also decodes QR codes, explains and summarizes text, and supports plugins."
+    "longDescription": "A resident tool that reads text in any screen region and paints the translation in place, fully on-device: OCR and translation run on local models and nothing is sent over the network. Also reads aloud, explains and summarizes text, and translates audio and files."
   },
   "plugins": {}
 }
