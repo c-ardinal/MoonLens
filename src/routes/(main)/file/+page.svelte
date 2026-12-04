@@ -92,6 +92,9 @@
   /** 項目の翻訳結果（キー：訳文言語・回転・項目）。再表示時の再翻訳を回避、一括翻訳の書出しへ使用。 */
   // eslint-disable-next-line svelte/prefer-svelte-reactivity -- 再描画の対象外（内部管理用）
   let results = new Map<string, CaptureFlowResult>();
+  /** 未翻訳のブロックが残る結果（途中の失敗、キーは `results` と同一）。書出しのみに使用（原文で出力）。 */
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- 再描画の対象外（内部管理用）
+  let partials = new Map<string, CaptureFlowResult>();
   const resultKey = (target: string, turn: number, key: string) => `${target}|${turn}|${key}`;
   /** 項目単位の回転（時計回り、キー：`sheetKey`）。PDF の未指定のページは文字方向から自動判定。 */
   // eslint-disable-next-line svelte/prefer-svelte-reactivity -- 再描画の対象外（内部管理用）
@@ -190,6 +193,12 @@
     return results.get(resultKey(target, turns.get(key) ?? 0, key)) ?? null;
   }
 
+  /** 書出し用の翻訳結果：完了した結果、なければ途中の失敗を含む結果（未翻訳のブロックは原文で出力）。 */
+  function exportResultOf(item: Sheet, target: string): CaptureFlowResult | null {
+    const key = sheetKey(item.path, item.page);
+    return resultOf(item, target) ?? partials.get(resultKey(target, turns.get(key) ?? 0, key)) ?? null;
+  }
+
   /**
    * 項目の翻訳（一括翻訳の実処理）：PDF は描画（表示中は描画済み）・前ページの訳文を文脈へ付与、
    * 画像は回転後の画像。未翻訳のブロックが残る結果（途中の失敗）は保持せず、再表示時に再翻訳。
@@ -224,7 +233,13 @@
       const image = bytes ?? (await loadSheet(item, turn)).bytes;
       result = await translateImage(image, run, target, { path: item.path, turn });
     }
-    if (isComplete(result) && live()) results.set(resultKey(target, turn, key), result);
+    if (live()) {
+      const at = resultKey(target, turn, key);
+      if (isComplete(result)) {
+        results.set(at, result);
+        partials.delete(at);
+      } else partials.set(at, result);
+    }
     return result;
   }
 
@@ -309,7 +324,7 @@
     const list = sheets.slice(start, end);
     const target = batch.target ?? 'ja';
     const text = documentText(
-      list.map((item) => ({ title: sheetName(item), blocks: resultOf(item, target)?.blocks ?? [] })),
+      list.map((item) => ({ title: sheetName(item), blocks: exportResultOf(item, target)?.blocks ?? [] })),
       content
     );
     try {
@@ -368,14 +383,14 @@
           canvas = drawn.canvas;
           points = drawn.points;
           try {
-            await paintTranslation(canvas, resultOf(item, target), fontFamily);
+            await paintTranslation(canvas, exportResultOf(item, target), fontFamily);
           } catch (e) {
             canvas.width = canvas.height = 0;
             throw e;
           }
         } else {
           const image = await rotateImage(new Uint8Array(await readImageFile(item.path)), turns.get(key) ?? 0);
-          canvas = await paintTranslatedPage(image, resultOf(item, target), fontFamily);
+          canvas = await paintTranslatedPage(image, exportResultOf(item, target), fontFamily);
         }
         const [width, height] = points ?? pointsOfPixels(canvas.width, canvas.height);
         await pending;
@@ -565,6 +580,7 @@
     const ofPath = (key: string) => key.endsWith(`|${path}`);
     loaded.drop(ofPath);
     for (const key of [...results.keys()]) if (ofPath(key)) results.delete(key);
+    for (const key of [...partials.keys()]) if (ofPath(key)) partials.delete(key);
     for (const key of [...turns.keys()]) if (ofPath(key)) turns.delete(key);
     prefetches++;
     sheets = [...sheets.slice(0, first), ...sheets.slice(end)];
@@ -750,6 +766,7 @@
     for (const doc of docs.values()) doc.close().catch(() => {});
     docs = new Map();
     results = new Map();
+    partials = new Map();
     turns = new Map();
     loaded.clear();
     prefetches++;

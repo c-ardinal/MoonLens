@@ -167,6 +167,25 @@ pub fn remove_files(dir: &Path, m: &PinnedFile) -> anyhow::Result<()> {
 /// `progress(model_id, downloaded_bytes, total_bytes)`.
 pub type ProgressCb = dyn Fn(&str, u64, u64) + Send + Sync;
 
+/// Runs `fut` until it completes or `cancel` is set (checked every
+/// 100 ms), so a cancel also stops a request or body read that is
+/// waiting on a stalled server.
+async fn until_cancelled<T>(
+    cancel: &AtomicBool,
+    fut: impl std::future::Future<Output = T>,
+) -> anyhow::Result<T> {
+    let watch = async {
+        while !cancel.load(Ordering::SeqCst) {
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+    };
+    tokio::select! {
+        biased;
+        () = watch => anyhow::bail!("cancelled"),
+        out = fut => Ok(out),
+    }
+}
+
 /// Download, verify and install `m` into `dir`. Resumes a previous
 /// partial download. No-op when already installed.
 pub async fn install(
@@ -213,12 +232,17 @@ pub async fn install(
 
     let client = reqwest::Client::builder()
         .connect_timeout(std::time::Duration::from_secs(20))
+        // A server that stops sending mid-body fails the download (it
+        // resumes from the partial file) instead of hanging forever.
+        .read_timeout(std::time::Duration::from_secs(60))
         .build()?;
     let mut req = client.get(m.url);
     if have > 0 {
         req = req.header(reqwest::header::RANGE, format!("bytes={have}-"));
     }
-    let resp = req.send().await?.error_for_status()?;
+    let resp = until_cancelled(&cancel_flag, req.send())
+        .await??
+        .error_for_status()?;
     if have > 0 && resp.status() != reqwest::StatusCode::PARTIAL_CONTENT {
         // Server ignored the range: start over.
         hasher = Sha256::new();
@@ -233,10 +257,7 @@ pub async fn install(
 
     let mut stream = resp.bytes_stream();
     let mut last_report = 0u64;
-    while let Some(chunk) = stream.next().await {
-        if cancel_flag.load(Ordering::SeqCst) {
-            anyhow::bail!("cancelled");
-        }
+    while let Some(chunk) = until_cancelled(&cancel_flag, stream.next()).await? {
         let chunk = chunk?;
         have += chunk.len() as u64;
         if have > m.size {
@@ -320,6 +341,30 @@ mod tests {
         size: 4096,
         sha256: "00",
     };
+
+    #[tokio::test]
+    async fn a_cancel_stops_a_read_that_never_completes() {
+        let cancel = Arc::new(AtomicBool::new(false));
+        let flag = cancel.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+            flag.store(true, Ordering::SeqCst);
+        });
+        let stalled = std::future::pending::<()>();
+        let out = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            until_cancelled(&cancel, stalled),
+        )
+        .await
+        .expect("cancel must end the wait");
+        assert!(out.is_err());
+    }
+
+    #[tokio::test]
+    async fn a_finished_read_is_returned() {
+        let cancel = AtomicBool::new(false);
+        assert_eq!(until_cancelled(&cancel, async { 7 }).await.unwrap(), 7);
+    }
 
     #[test]
     fn downloads_and_moves_exclude_each_other() {
