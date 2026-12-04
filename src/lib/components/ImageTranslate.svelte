@@ -46,6 +46,7 @@
     type FittedSize
   } from '$lib/lens-overlay';
   import FlowText from '$lib/components/FlowText.svelte';
+  import { paintsBlock } from '$lib/block-flow';
   import AlignedText from './AlignedText.svelte';
   import { alignmentFor } from '$lib/align.svelte';
   import { scanlineHole } from '$lib/pixel/scanline';
@@ -293,7 +294,7 @@
   const asideItems = $derived<AsideItem[]>(
     crop
       ? blocks.flatMap((b, i) =>
-          b.bbox[2] > 0 && !b.same_language && b.translation?.trim()
+          paintsBlock(b, false) && b.translation?.trim()
             ? [
                 {
                   key: blockKey(b, i),
@@ -588,7 +589,7 @@
           {:else if crop && !showOriginal && shown.w > 0}
             {#each blocks as b, i (i)}
               <!-- 未翻訳の段落：翻訳中のみ覆い（終了・失敗後は原文を表示） -->
-              {#if b.bbox[2] > 0 && !b.same_language && (b.translation != null || busy)}
+              {#if paintsBlock(b, busy)}
                 {@const r = blockCssRect(b, crop, scale)}
                 {@const paint = blockPaint(b, scale)}
                 <div

@@ -6,6 +6,7 @@
  */
 
 import type { LensBlock } from "./ipc";
+import { paintsBlock } from "./block-flow";
 import { blockCssRect, growRoom, type CssRect } from "./lens-overlay";
 
 export type LiveEvent =
@@ -80,9 +81,7 @@ export function liveBoxes(
   const origin = { x: 0, y: 0, w: 0, h: 0 };
   const out: LiveBox[] = [];
   blocks.forEach((b, i) => {
-    if (hidden.has(i) || b.same_language || b.bbox[2] <= 0 || b.bbox[3] <= 0)
-      return;
-    if (b.translation == null && !translating) return;
+    if (hidden.has(i) || !paintsBlock(b, translating)) return;
     const r = blockCssRect(b, origin, dpr);
     out.push({
       block: b,
