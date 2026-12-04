@@ -1,0 +1,1 @@
+- When a translation fails or times out, paragraphs left untranslated show their source text again instead of staying covered (window translation, image translation and PDF translation).

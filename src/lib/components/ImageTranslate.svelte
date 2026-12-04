@@ -587,7 +587,8 @@
             />
           {:else if crop && !showOriginal && shown.w > 0}
             {#each blocks as b, i (i)}
-              {#if b.bbox[2] > 0 && !b.same_language}
+              <!-- 未翻訳の段落：翻訳中のみ覆い（終了・失敗後は原文を表示） -->
+              {#if b.bbox[2] > 0 && !b.same_language && (b.translation != null || busy)}
                 {@const r = blockCssRect(b, crop, scale)}
                 {@const paint = blockPaint(b, scale)}
                 <div

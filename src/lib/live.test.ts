@@ -38,6 +38,17 @@ describe("liveBoxes", () => {
     const [b] = liveBoxes([block({ translation: null })], new Set(), 1);
     expect(b.pending).toBe(true);
   });
+
+  it("leaves the source of untranslated blocks visible once the translation ended", () => {
+    const boxes = liveBoxes(
+      [block({ source: "a" }), block({ source: "b", translation: null })],
+      new Set(),
+      1,
+      Infinity,
+      false,
+    );
+    expect(boxes.map((b) => b.block.source)).toEqual(["a"]);
+  });
 });
 
 describe("liveText", () => {
