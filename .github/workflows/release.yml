@@ -315,6 +315,28 @@ jobs:
           includeUpdaterJson: false
           args: --bundles ${{ matrix.bundle }} --config src-tauri/tauri.release.conf.json
 
+      # Every Mach-O in the app must load on the oldest macOS the app
+      # starts on (`minimumSystemVersion`): a native part built for a
+      # newer release would fail only on an older Mac.
+      - name: Check the minimum macOS of the binaries (macos)
+        if: matrix.name == 'macos'
+        shell: bash
+        run: |
+          want=$(node -p "require('./src-tauri/tauri.conf.json').bundle.macOS.minimumSystemVersion")
+          app=$(ls -d src-tauri/target/release/bundle/macos/*.app | head -1)
+          bad=0
+          while IFS= read -r f; do
+            file -b "$f" | grep -q 'Mach-O' || continue
+            for minos in $(otool -l "$f" | awk '/LC_BUILD_VERSION/{b=1} b&&/minos/{print $2; b=0} /LC_VERSION_MIN_MACOSX/{v=1} v&&/version/{print $2; v=0}'); do
+              echo "$minos  $f"
+              if [ "$(printf '%s\n%s\n' "$want" "$minos" | sort -V | tail -1)" != "$want" ]; then
+                echo "::error file=$f::built for macOS $minos, newer than $want"
+                bad=1
+              fi
+            done
+          done < <(find "$app" -type f)
+          exit $bad
+
       # Windows: the bare executable (it needs no installed files or
       # registry entries), zipped with the licence files. Unsigned:
       # SmartScreen warns on first start.
