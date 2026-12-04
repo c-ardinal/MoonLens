@@ -21,6 +21,14 @@ export interface TextPiece {
   vertical?: boolean;
   /** 片の直後の改行。 */
   eol?: boolean;
+  /** フォント名から判定した太さ・斜体（`fontStyleOf`）。 */
+  font?: FontStyle;
+}
+
+/** フォント名から判定した書体の太さ・斜体。null：判定不可（画像からの推定値を使用）。 */
+export interface FontStyle {
+  weight: number | null;
+  italic: boolean | null;
 }
 
 /** 本体側へ引渡す行（`bbox` = `[x, y, w, h]`）。 */
@@ -29,6 +37,38 @@ export interface PageLine {
   bbox: [number, number, number, number];
   /** 行を構成する文字列片（2 片以上の行のみ）。本体側で表の罫線の位置での分割に使用。 */
   parts?: LinePart[];
+  /** 文字サイズ（描画画像の画素、行内の最大）。 */
+  size?: number;
+  /** 行の主体（文字数の最多）のフォントの太さ・斜体。判定不可の項目は省略。 */
+  weight?: number;
+  italic?: boolean;
+}
+
+/** 太さの表記（フォント名の語、TeX の書体名の接頭辞）と CSS の font-weight。先頭から順に照合。 */
+const WEIGHTS: [RegExp, number][] = [
+  [/thin|hairline/, 100],
+  [/extra ?light|ultra ?light/, 200],
+  [/light/, 300],
+  [/semi ?bold|demi ?bold|demi\b/, 600],
+  [/extra ?bold|ultra ?bold/, 800],
+  [/black|heavy/, 900],
+  [/bold|^cmb|^cmssbx/, 700],
+  [/medium/, 500],
+  [/regular|roman|book|normal|plain|^cmr|^cmss|^cmtt/, 400]
+];
+const ITALIC = /italic|oblique|slanted|^cmti|^cmsl|^cmmi|-(semi|demi|extra|ultra)?(bold|light|medium|black|heavy|book)?it$/;
+/** 書体の情報を含まないフォント名（PDF 内部の連番・Type 3 等）。 */
+const OPAQUE = /^(f|t|tt|c|r)\d+$|^type ?3|^font\d*$/;
+
+/**
+ * フォント名（例：`ABCDEF+Times-BoldItalic`、`CMBX10`）から太さ・斜体を判定。
+ * 部分埋込みの接頭辞（6 文字＋`+`）は除外。書体の情報を含まない名前は判定不可（null）。
+ */
+export function fontStyleOf(name: string | undefined): FontStyle {
+  const n = (name ?? '').replace(/^[A-Z]{6}\+/, '').toLowerCase().replace(/[_\s]+/g, ' ').trim();
+  if (!n || OPAQUE.test(n)) return { weight: null, italic: null };
+  const weight = WEIGHTS.find(([re]) => re.test(n))?.[1] ?? 400;
+  return { weight, italic: ITALIC.test(n) };
 }
 
 /** 行の文字列片：連結時の空白を含む文字列と横方向の範囲（`x`〜`x + w`）。 */
@@ -78,6 +118,8 @@ interface Building {
   baseline: number;
   size: number;
   parts: LinePart[];
+  /** フォント別の文字数（主体のフォントの判定）。 */
+  fonts: Map<string, { font: FontStyle; chars: number }>;
 }
 
 /** テキスト層の組立結果。 */
@@ -99,6 +141,15 @@ function countChars(s: string): number {
   return s.replace(/\s+/g, '').length;
 }
 
+/** 行の主体のフォントの集計（上付き・下付き等の小さな片は対象外）。 */
+function countFont(line: Building, p: TextPiece): void {
+  if (!p.font || p.size < line.size * 0.85) return;
+  const key = `${p.font.weight}:${p.font.italic}`;
+  const entry = line.fonts.get(key) ?? { font: p.font, chars: 0 };
+  entry.chars += countChars(p.text);
+  line.fonts.set(key, entry);
+}
+
 /** 文字列片（読込器の出力順）から行を組立。 */
 export function buildLines(pieces: TextPiece[]): PageText {
   const lines: PageLine[] = [];
@@ -112,7 +163,12 @@ export function buildLines(pieces: TextPiece[]): PageText {
     const text = cur.text.replace(/\s+/g, ' ').trim();
     if (text) {
       const bbox: PageLine['bbox'] = [cur.left, cur.top, cur.right - cur.left, cur.bottom - cur.top];
-      lines.push(cur.parts.length > 1 ? { text, bbox, parts: cur.parts } : { text, bbox });
+      const line: PageLine = cur.parts.length > 1 ? { text, bbox, parts: cur.parts } : { text, bbox };
+      line.size = cur.size;
+      const main = [...cur.fonts.values()].sort((a, b) => b.chars - a.chars)[0]?.font;
+      if (main?.weight != null) line.weight = main.weight;
+      if (main?.italic != null) line.italic = main.italic;
+      lines.push(line);
       chars += countChars(text);
       badChars += text.match(BAD)?.length ?? 0;
     }
@@ -148,6 +204,7 @@ export function buildLines(pieces: TextPiece[]): PageText {
       c.top = Math.min(c.top, top);
       c.bottom = Math.max(c.bottom, bottom);
       c.size = Math.max(c.size, p.size);
+      countFont(c, p);
     } else {
       close();
       cur = {
@@ -158,8 +215,10 @@ export function buildLines(pieces: TextPiece[]): PageText {
         bottom,
         baseline: p.y,
         size: p.size,
-        parts: [{ text: p.text, x: p.x, w: Math.max(p.width, 0) }]
+        parts: [{ text: p.text, x: p.x, w: Math.max(p.width, 0) }],
+        fonts: new Map()
       };
+      countFont(cur, p);
     }
     if (p.eol) close();
   }

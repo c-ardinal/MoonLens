@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildLines, contextTail, isComplete, renderScale, uprightTurn, usableLines, type TextPiece } from './pdf-lines';
+import { buildLines, contextTail, fontStyleOf, isComplete, renderScale, uprightTurn, usableLines, type TextPiece } from './pdf-lines';
 
 const piece = (text: string, x: number, y: number, width: number, extra: Partial<TextPiece> = {}): TextPiece => ({
   text,
@@ -157,5 +157,52 @@ describe('uprightTurn', () => {
     expect(uprightTurn([piece('Fig. 1', 0, 0, 100, { angle: -Math.PI / 2 })])).toBe(0);
     expect(uprightTurn([piece(long, 0, 0, 100, { angle: -Math.PI / 4 })])).toBe(0);
     expect(uprightTurn([piece('縦書きの本文の文字列が二十字以上ある段落の例', 0, 0, 100, { angle: -Math.PI / 2, vertical: true })])).toBe(0);
+  });
+});
+
+describe('fontStyleOf', () => {
+  it('reads the weight and slant from the font name', () => {
+    expect(fontStyleOf('AAAAAA+LiberationSans')).toEqual({ weight: 400, italic: false });
+    expect(fontStyleOf('BAAAAA+LiberationSans-Bold')).toEqual({ weight: 700, italic: false });
+    expect(fontStyleOf('CAAAAA+LiberationSans-Italic')).toEqual({ weight: 400, italic: true });
+    expect(fontStyleOf('Times-BoldItalic')).toEqual({ weight: 700, italic: true });
+    expect(fontStyleOf('MinionPro-SemiboldIt')).toEqual({ weight: 600, italic: true });
+    expect(fontStyleOf('NotoSansJP-Black')).toEqual({ weight: 900, italic: false });
+    expect(fontStyleOf('Roboto-Light')).toEqual({ weight: 300, italic: false });
+  });
+  it('reads TeX font names', () => {
+    expect(fontStyleOf('CMBX12')).toEqual({ weight: 700, italic: false });
+    expect(fontStyleOf('CMTI10')).toEqual({ weight: 400, italic: true });
+    expect(fontStyleOf('CMR10')).toEqual({ weight: 400, italic: false });
+  });
+  it('leaves names without style information to the image estimate', () => {
+    expect(fontStyleOf('F1')).toEqual({ weight: null, italic: null });
+    expect(fontStyleOf('Type3')).toEqual({ weight: null, italic: null });
+    expect(fontStyleOf(undefined)).toEqual({ weight: null, italic: null });
+  });
+});
+
+describe('buildLines fonts', () => {
+  const piece = (text: string, x: number, font?: { weight: number | null; italic: boolean | null }, size = 10) => ({
+    text,
+    x,
+    y: 100,
+    width: text.length * 5,
+    size,
+    angle: 0,
+    font
+  });
+  it('gives each line its font size and the font of most of its letters', () => {
+    const { lines } = buildLines([
+      piece('Mostly bold words', 0, { weight: 700, italic: false }),
+      piece('x', 90, { weight: 400, italic: true })
+    ]);
+    expect(lines[0]).toMatchObject({ size: 10, weight: 700, italic: false });
+  });
+  it('omits what the font name does not tell', () => {
+    const { lines } = buildLines([piece('Unknown font', 0, { weight: null, italic: null })]);
+    expect(lines[0].size).toBe(10);
+    expect(lines[0].weight).toBeUndefined();
+    expect(lines[0].italic).toBeUndefined();
   });
 });

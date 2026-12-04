@@ -445,7 +445,10 @@ pub async fn translate_document_page(
             .await
             .map_err(|e| user_error::provider(&e, Capability::Ocr))?
     } else {
-        state.pipeline.analyze_known_lines(&img, &lines)
+        let mut bundle = state.pipeline.analyze_known_lines(&img, &lines);
+        // テキスト層のフォントの情報（正確な文字サイズ・書体名の太さ・斜体）を優先。
+        crate::document_page::apply_fonts(&mut bundle.blocks, &meta.lines);
+        bundle
     };
     bundle.earlier = meta.earlier;
     // 文書のページ：ファイル単位の履歴へ記録（ページ単位の画像の履歴は省略）
