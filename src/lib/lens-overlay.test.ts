@@ -321,6 +321,11 @@ describe('textLook', () => {
   it('follows the estimated source style', () => {
     expect(textLook(block({ style }), 2)).toEqual({ maxFont: 15, fillMax: 15, weight: 800, stretch: 0.7, italic: true });
   });
+  it('keeps the estimated size within the row height and padding', () => {
+    // 大文字のみの見出し（墨 16 px → 推定 22 px）の行の高さ 17 px：17 + 余白 2 × 2 まで。
+    const look = textLook(block({ style: { ...style, font_px: 22 }, lines: [[10, 20, 100, 17]] }), 1);
+    expect([look.maxFont, look.fillMax]).toEqual([21, 21]);
+  });
   it('keeps regular source text at the readable weight', () => {
     expect(textLook(block({ style: { ...style, weight: 300 } }), 1).weight).toBe(500);
   });

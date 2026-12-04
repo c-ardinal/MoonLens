@@ -978,7 +978,13 @@ impl Pipeline {
                 let metrics = colors
                     .filter(|_| !b.vertical && !in_picture.lines.is_empty())
                     .and_then(|c| text_style::measure(&rgba, sample, c));
-                let style = metrics.map(|m| text_style::estimate(&m, &b.text, &in_picture.lines));
+                // 字幅の推定は段落の全文と全行の幅の比：画像外の行が有る段落は対象外
+                // （表示中の行の幅のみでは長体と誤判定）。
+                let width_rows: &[layout::BBox] = match in_picture.lines.len() == b.lines.len() {
+                    true => &in_picture.lines,
+                    false => &[],
+                };
+                let style = metrics.map(|m| text_style::estimate(&m, &b.text, width_rows));
                 // 行の枠の外側へ続く墨（OCR の枠が切ったディセンダ等）：見本の行と段落の枠を
                 // 墨の範囲まで拡張（訳文の表示範囲・原文の消去範囲が文字の一部を欠く現象の防止）。
                 let b = &match metrics.map(|m| m.outside) {

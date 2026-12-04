@@ -295,7 +295,7 @@ pub fn measure(img: &RgbaImage, row: BBox, colors: BlockColors) -> Option<Metric
     })
 }
 
-/// 計測値と段落の文字から書式を推定。
+/// 計測値と段落の文字から書式を推定。`rows`：段落の全行（字幅の推定用、空：字幅は推定対象外）。
 pub fn estimate(m: &Metrics, text: &str, rows: &[BBox]) -> TextStyle {
     let s = script_of(text);
     // 墨が枠で切れ、推定の文字サイズが行の枠の 1.3 倍超（弧状・大小混在の装飾書体で
@@ -511,6 +511,9 @@ mod tests {
             &[[0.0, 0.0, 90.0, 18.0]],
         );
         assert!(narrow.stretch < 0.75, "{narrow:?}");
+        // 行の幅の不明（画像外の行が有る段落）：字幅は推定対象外。
+        let unknown = estimate(&metrics(14.6, 2.0, 18.0), "PRESS START", &[]);
+        assert_eq!(unknown.stretch, 1.0);
         // 短い語は字幅の推定の誤差が大きいため対象外。
         let short = estimate(
             &metrics(14.6, 2.0, 18.0),
