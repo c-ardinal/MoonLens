@@ -1,4 +1,4 @@
-name: asr-bias
+name: 'bench: asr-bias'
 
 # Measurement, not a gate: does text read off the screen, given to the
 # speech recognizer as a vocabulary prompt, lower its error rate?
@@ -12,7 +12,7 @@ on:
     paths:
       - 'bench/asr-bias/**'
       - 'src-tauri/examples/asr_bias_bench.rs'
-      - '.github/workflows/asr-bias.yml'
+      - '.github/workflows/bench-asr-bias.yml'
   workflow_dispatch:
 
 permissions:
@@ -62,7 +62,7 @@ jobs:
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL || true
           df -h /
 
-      # Same list as build.yml: the example links the whole app library.
+      # Same list as ci-build.yml: the example links the whole app library.
       - name: Linux system deps
         run: |
           sudo apt-get update

@@ -9,7 +9,7 @@
 
 - `CHANGELOG.md` の直接編集は禁止。利用者に見える変更は PR 単位で
   `changelog.d/<slug>.<section>.md` を追加（`node scripts/changelog.mjs new <section> <slug>`）。
-- 書式・section 一覧：`changelog.d/README.md`。CI（`changelog.yml`）が検査。
+- 書式・section 一覧：`changelog.d/README.md`。CI（`ci-changelog.yml`）が検査。
 - 結合はリリース時のみ（`node scripts/changelog.mjs release <tag>`）。
 
 ## 文体（日本語の出力全般）

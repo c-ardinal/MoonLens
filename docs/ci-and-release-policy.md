@@ -4,7 +4,7 @@ This document captures decisions about **what CI builds and what is
 built locally**, why the split is shaped the way it is, and how to
 revert budget-saving workarounds once constraints lift. It is the
 companion to `RELEASING.md` (which covers the tag flow itself) and
-sits a layer above `.github/workflows/{build,release}.yml`.
+sits a layer above `.github/workflows/{ci-build,release-app}.yml`.
 
 ## Context: free-tier minute budget
 
@@ -33,7 +33,7 @@ per month the budget is gone.
 
 This is the single number that drives every decision below.
 
-## CI tier design (`.github/workflows/build.yml`)
+## CI tier design (`.github/workflows/ci-build.yml`)
 
 ### Default: Linux only
 
@@ -77,8 +77,8 @@ The Rust cache (`Swatinem/rust-cache`) is only **written** by runs on
 10 GB repo cache quota from being churned by every PR. A PR run can
 read caches of its base branch (and of the default branch) only, so
 the base of feature PRs, `develop`, must be one of the writers:
-`build.yml` saves the Linux cache on every push to `develop`, and
-`windows.yml` runs its `rust` job on pushes to `develop` that change
+`ci-build.yml` saves the Linux cache on every push to `develop`, and
+`ci-windows.yml` runs its `rust` job on pushes to `develop` that change
 the dependency graph or native code to save the Windows one (compiled
 dependencies and the Vulkan SDK).
 
@@ -91,7 +91,7 @@ set true the `rust` job fans out to Linux + Windows + macOS. Use cases:
 - Investigation: a Linux-green PR suspected of platform-specific
   regression.
 
-### Windows on native-code PRs (`.github/workflows/windows.yml`)
+### Windows on native-code PRs (`.github/workflows/ci-windows.yml`)
 
 The "Run workflow" button only shows for workflows on the default
 branch (`main`), which carries no code, so `workflow_dispatch` above is
@@ -108,7 +108,7 @@ skipped job satisfies a required check). Add the label to a `develop`
 PR that changes capture, OCR or subtitle code and needs the check
 before merge; the label counts from the next push.
 
-`unix-e2e.yml` runs the same checks on macOS (hosted Apple silicon
+`e2e-unix.yml` runs the same checks on macOS (hosted Apple silicon
 runner) and Linux (Xvfb, X11) under the same rule. `lens-e2e` runs all
 three platforms; `lens-e2e:linux` / `lens-e2e:macos` run one of the two
 only (adding either label starts the run at once). Neither runner has a
@@ -127,13 +127,13 @@ superseded runs so minutes aren't burned on stale commits. Runs on
 `**.md` (includes `CHANGELOG.md`), `docs/**`, `LICENSE` do not trigger CI. The
 burst of doc-only commits near a release cycle is free.
 
-## Changelog check (`.github/workflows/changelog.yml`)
+## Changelog check (`.github/workflows/ci-changelog.yml`)
 
 Every PR, docs-only ones included: validates the fragments in
 `changelog.d/` and rejects entries added to `CHANGELOG.md` outside a
 release fold. Node only, no installs (~10 s).
 
-## Dependency audit (`.github/workflows/audit.yml`)
+## Dependency audit (`.github/workflows/ci-audit.yml`)
 
 `cargo audit` (all four crates) and `npm audit` run every Monday, on
 demand, and on PRs that change a lockfile or manifest. No compile, so
@@ -146,7 +146,7 @@ lockfile that was clean last month can be vulnerable today.
 GitHub Actions versions are bumped by Dependabot (`.github/dependabot.yml`),
 grouped into one monthly PR against `release`, so it costs one CI run.
 
-## Release build split (`.github/workflows/release.yml`)
+## Release build split (`.github/workflows/release-app.yml`)
 
 `workflow_dispatch` (re-running a release for an existing tag) checks
 out **the tag**, not the branch the run was started from.
@@ -160,7 +160,7 @@ and a `build` matrix of Linux (`.deb` / `.AppImage` / `.rpm`, via
 `tauri-apps/tauri-action@v0`) and Windows (portable zip, see below).
 Both attach to the **draft** release the `guard` job created. No tests, no clippy — this
 workflow exists to **bundle**, not to verify. Verification happens
-earlier in `build.yml` / `windows.yml` on the same commit.
+earlier in `ci-build.yml` / `ci-windows.yml` on the same commit.
 
 Windows used to be built on the developer's machine to save its ×2
 minutes. One Windows bundle is ~70 billing minutes cold and ~40 with
@@ -196,11 +196,11 @@ folder with a newer version keeps them.
 - `rust-cache` keeps only `~/.cargo` (registry + the llama-cpp-rs git
   checkout with its llama.cpp submodule), not the target dir.
 - Ninja, an MSVC developer shell and a short `CARGO_TARGET_DIR`
-  (`D:/t`, MAX_PATH) as in `windows.yml`.
+  (`D:/t`, MAX_PATH) as in `ci-windows.yml`.
 - **Cache scope**: Actions caches are per ref. A re-run of the same
   tag reuses its cache; a *new* tag can only read caches of the default
   branch (`main`). Making `release` the default branch (or running
-  `release.yml` from `main` once it is there) lets every tag start
+  `release-app.yml` from `main` once it is there) lets every tag start
   warm.
 
 Measured (windows-latest, 4 vCPU, PR dry run, 2026-11-18):
@@ -222,7 +222,7 @@ Label a PR `installer:windows` (portable zip) and/or `installer:macos`
 published). They are kept as run artifacts for 7 days
 (`moonlens-windows-portable`, holding the unpacked `MoonLens/` folder,
 and `moonlens-macos-installers` on the run's summary page). Use it for test
-builds of unreleased work and to dry-run changes to `release.yml`.
+builds of unreleased work and to dry-run changes to `release-app.yml`.
 Each new push to a labelled PR rebuilds; without a label every job
 is skipped and no runner is taken.
 
@@ -295,7 +295,7 @@ Triggers for revisiting:
 - Switch to a paid GitHub plan or self-hosted runner → remove the
   Linux-only caps across the board.
 - A platform-specific regression ships → tighten by re-enabling that
-  platform in `build.yml` for PRs at least.
+  platform in `ci-build.yml` for PRs at least.
 - macOS user onboards → make macOS local build the new default (as
   with Windows today) and keep `.dmg` out of CI.
 - Contributor count grows beyond solo → PR gating on all 3

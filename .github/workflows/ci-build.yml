@@ -1,10 +1,10 @@
-name: build
+name: 'ci: build'
 
 # CI is Linux-only by default. macOS (×10 billing multiplier) and
 # Windows (×2 multiplier, ~30 min wall-clock) eat the free-tier
 # budget disproportionately, so they are reserved for:
 #
-#   * `release.yml` — runs on tag push (packaging path).
+#   * `release-app.yml` — runs on tag push (packaging path).
 #   * This workflow's `workflow_dispatch` with `all_platforms=true`
 #     — on-demand cross-platform check before cutting a release tag.
 #
@@ -81,7 +81,7 @@ jobs:
           node --test scripts/portable-zip.test.mjs
 
       # `npm run tauri*` launcher (scripts/tauri.mjs): on Windows it selects
-      # Ninja for llama.cpp's CMake build, as windows.yml does.
+      # Ninja for llama.cpp's CMake build, as ci-windows.yml does.
       - name: Tauri launcher
         run: node --test scripts/tauri.test.mjs
 
@@ -228,7 +228,7 @@ jobs:
         with:
           cache: true
 
-      # See windows.yml: VS generator breaks the vulkan-shaders-gen install.
+      # See ci-windows.yml: VS generator breaks the vulkan-shaders-gen install.
       - uses: ilammy/msvc-dev-cmd@v1
         if: matrix.platform.name == 'windows'
       - name: Use Ninja for CMake (windows)

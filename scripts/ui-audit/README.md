@@ -5,7 +5,7 @@
 ## 4px 格子の監査
 
 `vite build` の出力を IPC モック付きのヘッドレス Chromium で表示し、余白の 4px 格子を実測。
-CI（`build.yml` の frontend ジョブ）が毎回実行し、違反 1 件以上で失敗。
+CI（`ci-build.yml` の frontend ジョブ）が毎回実行し、違反 1 件以上で失敗。
 
 ```sh
 npm run build

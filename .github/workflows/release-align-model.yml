@@ -1,4 +1,4 @@
-name: align-model
+name: 'release: align-model'
 
 # 語句対応モデル（LaBSE 第 8 層切出し・埋込表のみ int8）と語彙の生成・掲載。
 # 生成手順：bench/align/build_model.py（入力・依存の版を固定し、出力は常に同一）。

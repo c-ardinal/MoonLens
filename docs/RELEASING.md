@@ -28,7 +28,7 @@ No tag has been pushed yet; `v0.1.0-rc.1` is the first one.
 3. `node scripts/changelog.mjs release v0.1.0-rc.1` folds the
    fragments in `changelog.d/` into a new `## v0.1.0-rc.1` section of
    `CHANGELOG.md` and deletes them. Review and polish the section.
-4. Tag and push (see below). `release.yml` builds the Linux, Windows
+4. Tag and push (see below). `release-app.yml` builds the Linux, Windows
    and macOS bundles and creates a **draft** release with all attached.
 5. Install from the draft's assets on a clean machine and walk the QA
    list below (model download, capture → translate, pin, uninstall).
@@ -59,7 +59,7 @@ outside `main` — advisory only so emergency tags still work.
 Feature PRs never edit `CHANGELOG.md`: each adds a file
 `changelog.d/<slug>.<section>.md` (`node scripts/changelog.mjs new
 <section> <slug>`), so parallel PRs cannot conflict on it. The
-`changelog` workflow checks every PR. Format: `changelog.d/README.md`.
+`ci: changelog` workflow checks every PR. Format: `changelog.d/README.md`.
 
 ## Day-to-day flow
 
@@ -67,13 +67,13 @@ Feature PRs never edit `CHANGELOG.md`: each adds a file
 feature branch
      │  PR
      ▼
-  release  ── tag vX.Y.Z-rc.N ──▶  release.yml ──▶  pre-release
+  release  ── tag vX.Y.Z-rc.N ──▶  release-app.yml ──▶  pre-release
      │                                                   │
      │ QA / dog-food                                     ▼
      │                                            feedback issues
      │  PR (fast-forward when green)
      ▼
-    main   ── tag vX.Y.Z      ──▶  release.yml ──▶  full release
+    main   ── tag vX.Y.Z      ──▶  release-app.yml ──▶  full release
 ```
 
 ## Cutting a release candidate
@@ -95,7 +95,7 @@ git tag -s v0.2.0-rc.1 -m "v0.2.0-rc.1"
 git push origin v0.2.0-rc.1
 ```
 
-Pushing the tag fires `release.yml`:
+Pushing the tag fires `release-app.yml`:
 
 1. The `guard` job checks the tag sits on `release` (warns otherwise).
 1b. The same job runs `scripts/check-release.mjs <tag>` and stops the
@@ -113,7 +113,7 @@ Pushing the tag fires `release.yml`:
 3. Check the draft's assets and notes, then publish it.
 
 Watch progress at
-<https://github.com/c-ardinal/MoonLens/actions/workflows/release.yml>.
+<https://github.com/c-ardinal/MoonLens/actions/workflows/release-app.yml>.
 
 ## QA window
 
@@ -144,7 +144,7 @@ git tag -s v0.2.0 -m "v0.2.0"
 git push origin v0.2.0
 ```
 
-`release.yml` builds fresh binaries and publishes a full release with
+`release-app.yml` builds fresh binaries and publishes a full release with
 the new artefacts. `release` and `main` now point at the same commit
 and `release` can start accumulating work for the next cycle.
 
@@ -178,7 +178,7 @@ Then tag `v0.2.1` on `main`.
 
 ## Signing
 
-`release.yml` reads the following repository secrets. All are
+`release-app.yml` reads the following repository secrets. All are
 optional: missing secrets produce unsigned bundles that still run
 locally with the OS's untrusted-developer warning.
 
