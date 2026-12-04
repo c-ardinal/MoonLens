@@ -90,6 +90,7 @@
       rows: across ? [] : rowsOf(block),
       align: across ? 'center' : (block.align ?? 'left'),
       maxFont: across ? Math.min(maxFont, wordCap(text, width - pad * 2, measure)) : maxFont,
+      fillMax: look.fillMax,
       grow: block.vertical ? 0 : grow,
       measure
     } as const;

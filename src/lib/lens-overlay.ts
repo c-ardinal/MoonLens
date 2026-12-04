@@ -73,6 +73,8 @@ export function padOf(block: LensBlock): number {
 export interface TextLook {
   /** 文字サイズの上限（CSS px）。 */
   maxFont: number;
+  /** 短い訳文の拡大の上限（CSS px）。原文の文字サイズの推定値が有る場合は原文の大きさ。 */
+  fillMax: number | undefined;
   /** CSS の font-weight。 */
   weight: number;
   /** 字幅の倍率（長体：1 未満）。 */
@@ -86,8 +88,10 @@ export interface TextLook {
  */
 export function textLook(block: LensBlock, scale: number, weight: number | null = null): TextLook {
   const s = block.style;
+  const maxFont = (s ? s.font_px : block.line_height * 0.9) / scale;
   return {
-    maxFont: (s ? s.font_px : block.line_height * 0.9) / scale,
+    maxFont,
+    fillMax: s ? maxFont : undefined,
     weight: weight ?? (s ? Math.max(500, s.weight) : block.bold ? 700 : 500),
     stretch: block.vertical ? 1 : (s?.stretch ?? 1),
     italic: !block.vertical && !!s?.italic

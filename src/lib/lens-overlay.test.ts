@@ -319,7 +319,7 @@ describe('label groups', () => {
 describe('textLook', () => {
   const style = { font_px: 30, weight: 800, stretch: 0.7, italic: true };
   it('follows the estimated source style', () => {
-    expect(textLook(block({ style }), 2)).toEqual({ maxFont: 15, weight: 800, stretch: 0.7, italic: true });
+    expect(textLook(block({ style }), 2)).toEqual({ maxFont: 15, fillMax: 15, weight: 800, stretch: 0.7, italic: true });
   });
   it('keeps regular source text at the readable weight', () => {
     expect(textLook(block({ style: { ...style, weight: 300 } }), 1).weight).toBe(500);
@@ -328,7 +328,7 @@ describe('textLook', () => {
     expect(textLook(block({ style }), 1, 500).weight).toBe(500);
   });
   it('falls back to the row height and bold flag without an estimate', () => {
-    expect(textLook(block({ bold: true }), 1)).toEqual({ maxFont: 16 * 0.9, weight: 700, stretch: 1, italic: false });
+    expect(textLook(block({ bold: true }), 1)).toEqual({ maxFont: 16 * 0.9, fillMax: undefined, weight: 700, stretch: 1, italic: false });
   });
   it('keeps vertical text at full width and upright', () => {
     const look = textLook(block({ style, vertical: true }), 1);

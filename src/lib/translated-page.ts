@@ -84,6 +84,7 @@ export function pageLayout(result: CaptureFlowResult, scale: number, measureFor:
       rows: across ? [] : rowsOf(b, scale),
       align: across ? 'center' : (b.align ?? 'left'),
       maxFont: across ? Math.min(maxFont, wordCap(text, width - PAD * 2, measure)) : maxFont,
+      fillMax: look.fillMax,
       grow: b.vertical ? 0 : growRoom(blocks, i, imageW) / scale,
       measure
     } as const;
