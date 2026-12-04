@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildLines, contextTail, isComplete, renderScale, uprightTurn, usableLines, type TextPiece } from './pdf-lines';
+import { buildLines, contextTail, fontStyleOf, isComplete, renderScale, uprightTurn, usableLines, type TextPiece } from './pdf-lines';
 
 const piece = (text: string, x: number, y: number, width: number, extra: Partial<TextPiece> = {}): TextPiece => ({
   text,
@@ -13,12 +13,18 @@ const piece = (text: string, x: number, y: number, width: number, extra: Partial
 
 describe('buildLines', () => {
   it('keeps the pieces of a joined line for splitting at table rules', () => {
-    const r = buildLines([piece('rw', 10, 100, 20), piece('13', 50, 100, 20), piece('Register', 90, 100, 80)]);
+    const bold = { weight: 700, italic: false };
+    const r = buildLines([
+      piece('rw', 10, 100, 20, { font: bold }),
+      piece('13', 50, 100, 20, { font: { weight: null, italic: null } }),
+      piece('Register', 90, 100, 80)
+    ]);
     expect(r.lines[0].text).toBe('rw 13 Register');
+    // 片ごとの書式：表のセルへの分割後の書式の判定用。判定不可の項目は省略。
     expect(r.lines[0].parts).toEqual([
-      { text: 'rw', x: 10, w: 20 },
-      { text: ' 13', x: 50, w: 20 },
-      { text: ' Register', x: 90, w: 80 }
+      { text: 'rw', x: 10, w: 20, size: 20, weight: 700, italic: false },
+      { text: ' 13', x: 50, w: 20, size: 20 },
+      { text: ' Register', x: 90, w: 80, size: 20 }
     ]);
     expect(buildLines([piece('alone', 10, 100, 50)]).lines[0].parts).toBeUndefined();
   });
@@ -157,5 +163,65 @@ describe('uprightTurn', () => {
     expect(uprightTurn([piece('Fig. 1', 0, 0, 100, { angle: -Math.PI / 2 })])).toBe(0);
     expect(uprightTurn([piece(long, 0, 0, 100, { angle: -Math.PI / 4 })])).toBe(0);
     expect(uprightTurn([piece('縦書きの本文の文字列が二十字以上ある段落の例', 0, 0, 100, { angle: -Math.PI / 2, vertical: true })])).toBe(0);
+  });
+});
+
+describe('fontStyleOf', () => {
+  it('reads the weight and slant from the font name', () => {
+    expect(fontStyleOf('AAAAAA+LiberationSans')).toEqual({ weight: 400, italic: false });
+    expect(fontStyleOf('BAAAAA+LiberationSans-Bold')).toEqual({ weight: 700, italic: false });
+    expect(fontStyleOf('CAAAAA+LiberationSans-Italic')).toEqual({ weight: 400, italic: true });
+    expect(fontStyleOf('Times-BoldItalic')).toEqual({ weight: 700, italic: true });
+    expect(fontStyleOf('MinionPro-SemiboldIt')).toEqual({ weight: 600, italic: true });
+    expect(fontStyleOf('NotoSansJP-Black')).toEqual({ weight: 900, italic: false });
+    expect(fontStyleOf('Roboto-Light')).toEqual({ weight: 300, italic: false });
+  });
+  it('reads TeX font names', () => {
+    expect(fontStyleOf('CMBX12')).toEqual({ weight: 700, italic: false });
+    expect(fontStyleOf('CMTI10')).toEqual({ weight: 400, italic: true });
+    expect(fontStyleOf('CMR10')).toEqual({ weight: 400, italic: false });
+  });
+  it('leaves names without style information to the image estimate', () => {
+    expect(fontStyleOf('F1')).toEqual({ weight: null, italic: null });
+    expect(fontStyleOf('Type3')).toEqual({ weight: null, italic: null });
+    expect(fontStyleOf(undefined)).toEqual({ weight: null, italic: null });
+  });
+});
+
+describe('buildLines fonts', () => {
+  const piece = (text: string, x: number, font?: { weight: number | null; italic: boolean | null }, size = 10) => ({
+    text,
+    x,
+    y: 100,
+    width: text.length * 5,
+    size,
+    angle: 0,
+    font
+  });
+  it('gives each line its font size and the font of most of its letters', () => {
+    const { lines } = buildLines([
+      piece('Mostly bold words', 0, { weight: 700, italic: false }),
+      piece('x', 90, { weight: 400, italic: true })
+    ]);
+    expect(lines[0]).toMatchObject({ size: 10, weight: 700, italic: false });
+  });
+  it('leaves out small pieces measured against the finished line, whatever their order', () => {
+    const { lines } = buildLines([
+      piece('123', 0, { weight: 700, italic: false }, 7),
+      piece('x', 20, { weight: 400, italic: true })
+    ]);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toMatchObject({ size: 10, weight: 400, italic: true });
+  });
+  it('counts pieces without a font name as unknown', () => {
+    const { lines } = buildLines([piece('*', 0, { weight: 700, italic: true }), piece('long body text', 10)]);
+    expect(lines[0].weight).toBeUndefined();
+    expect(lines[0].italic).toBeUndefined();
+  });
+  it('omits what the font name does not tell', () => {
+    const { lines } = buildLines([piece('Unknown font', 0, { weight: null, italic: null })]);
+    expect(lines[0].size).toBe(10);
+    expect(lines[0].weight).toBeUndefined();
+    expect(lines[0].italic).toBeUndefined();
   });
 });

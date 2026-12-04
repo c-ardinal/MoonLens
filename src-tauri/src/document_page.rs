@@ -4,8 +4,10 @@
 //! テキスト層の行（画像の画素座標）を受領し、OCR の代替として配置・翻訳へ使用。
 //! テキスト層の無いページ（スキャン画像等）は画像翻訳と同一の経路（OCR）。
 
+use crate::pipeline::LensBlock;
 use crate::providers::OcrLine;
 use crate::table_rules::Rules;
+use crate::text_style::TextStyle;
 use serde::Deserialize;
 
 /// PDF ファイルの読込の上限。
@@ -17,28 +19,54 @@ const MAX_LINES: usize = 4000;
 const MAX_EARLIER: usize = 16;
 
 /// テキスト層の 1 行（描画画像の画素座標、`bbox` = `[x, y, w, h]`）。
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize)]
 pub struct PageLine {
     pub text: String,
     pub bbox: [f32; 4],
     /// 行を構成する文字列片（2 片以上の行のみ）。表の罫線の位置での分割に使用。
     #[serde(default)]
     pub parts: Vec<LinePart>,
+    /// 文字サイズ（描画画像の画素、1em）。
+    #[serde(default)]
+    pub size: Option<f32>,
+    /// フォント名から判定した太さ（CSS の font-weight）。無し：判定不可。
+    #[serde(default)]
+    pub weight: Option<u16>,
+    /// フォント名から判定した斜体。無し：判定不可。
+    #[serde(default)]
+    pub italic: Option<bool>,
 }
 
-/// 行の文字列片：連結時の空白を含む文字列と横方向の範囲（`x`〜`x + w`）。
-#[derive(Debug, Clone, Deserialize)]
+/// 行の文字列片：連結時の空白を含む文字列と横方向の範囲（`x`〜`x + w`）、片の書式。
+#[derive(Debug, Clone, Default, Deserialize)]
 pub struct LinePart {
     pub text: String,
     pub x: f32,
     pub w: f32,
+    /// 片の文字サイズ（描画画像の画素）。
+    #[serde(default)]
+    pub size: Option<f32>,
+    /// フォント名から判定した片の太さ・斜体。無し：判定不可。
+    #[serde(default)]
+    pub weight: Option<u16>,
+    #[serde(default)]
+    pub italic: Option<bool>,
+}
+
+/// テキスト層の行を表の罫線（`rules`）の位置でセルごとの行へ分割。
+/// 分割後の行の書式はセル内の片から再判定（行全体の書式の他セルへの波及を回避）。
+pub fn split_cells(lines: &[PageLine], rules: &Rules) -> Vec<PageLine> {
+    lines
+        .iter()
+        .flat_map(|l| split_by_rules(l, rules))
+        .collect()
 }
 
 /// 罫線を挟む文字列片の行の分割（セルごとの行へ）。片の無い行・罫線の無い行はそのまま。
-fn split_by_rules(line: &PageLine, rules: &Rules) -> Vec<(String, [f32; 4])> {
+fn split_by_rules(line: &PageLine, rules: &Rules) -> Vec<PageLine> {
     let spans = rules.split_spans(line.bbox);
     if spans.len() < 2 || line.parts.len() < 2 {
-        return vec![(line.text.clone(), line.bbox)];
+        return vec![line.clone()];
     }
     let [_, y, _, h] = line.bbox;
     spans
@@ -64,9 +92,53 @@ fn split_by_rules(line: &PageLine, rules: &Rules) -> Vec<(String, [f32; 4])> {
                 .iter()
                 .map(|p| p.x + p.w)
                 .fold(f32::NEG_INFINITY, f32::max);
-            (!text.is_empty() && x1 > x0).then_some((text, [x0, y, x1 - x0, h]))
+            (!text.is_empty() && x1 > x0).then(|| {
+                let (size, weight, italic) = font_of(&parts, line);
+                PageLine {
+                    text,
+                    bbox: [x0, y, x1 - x0, h],
+                    parts: Vec::new(),
+                    size,
+                    weight,
+                    italic,
+                }
+            })
         })
         .collect()
+}
+
+/// フォント名から判定した太さ・斜体の組。
+type FontFace = (Option<u16>, Option<bool>);
+
+/// 片の集合の書式：最大の文字サイズ、主体（文字数の最多）の太さ・斜体。
+/// 上付き・下付き等の小さな片は主体の対象外。書体名の判定不可の片も集計し、主体の場合は
+/// 太さ・斜体＝無し（画像からの推定値を使用、他セルの書式の非波及）。文字サイズの判定不可：行全体の値。
+fn font_of(parts: &[&LinePart], line: &PageLine) -> (Option<f32>, Option<u16>, Option<bool>) {
+    let size = parts
+        .iter()
+        .filter_map(|p| p.size)
+        .filter(|s| s.is_finite() && *s > 0.0)
+        .reduce(f32::max)
+        .or(line.size);
+    let mut fonts: Vec<(FontFace, usize)> = Vec::new();
+    for p in parts {
+        if let (Some(s), Some(max)) = (p.size, size) {
+            if s < max * 0.85 {
+                continue;
+            }
+        }
+        let key = (p.weight, p.italic);
+        let chars = p.text.chars().filter(|c| !c.is_whitespace()).count();
+        match fonts.iter_mut().find(|(k, _)| *k == key) {
+            Some((_, n)) => *n += chars,
+            None => fonts.push((key, chars)),
+        }
+    }
+    let (weight, italic) = fonts
+        .iter()
+        .max_by_key(|(_, n)| *n)
+        .map_or((None, None), |(k, _)| *k);
+    (size, weight, italic)
 }
 
 /// 要求の付帯情報。
@@ -123,16 +195,14 @@ pub fn parse_request(body: &[u8]) -> Result<PageRequest<'_>, String> {
     Ok(PageRequest { meta, image })
 }
 
-/// テキスト層の行を OCR の行へ変換。空文字・寸法なし・画像外の行は除外。
-/// 表の罫線（`rules`）を挟む行はセルごとに分割。
-pub fn ocr_lines(lines: &[PageLine], width: u32, height: u32, rules: &Rules) -> Vec<OcrLine> {
+/// テキスト層の行（[`split_cells`] の分割後）を OCR の行へ変換。空文字・寸法なし・画像外の行は除外。
+pub fn ocr_lines(lines: &[PageLine], width: u32, height: u32) -> Vec<OcrLine> {
     let (w, h) = (width as f32, height as f32);
     lines
         .iter()
-        .flat_map(|l| split_by_rules(l, rules))
-        .filter_map(|(text, bbox)| {
-            let text = text.trim();
-            let [x, y, bw, bh] = bbox;
+        .filter_map(|l| {
+            let text = l.text.trim();
+            let [x, y, bw, bh] = l.bbox;
             if text.is_empty() || !(bw > 0.0 && bh > 0.0) || !x.is_finite() || !y.is_finite() {
                 return None;
             }
@@ -151,6 +221,39 @@ pub fn ocr_lines(lines: &[PageLine], width: u32, height: u32, rules: &Rules) -> 
             })
         })
         .collect()
+}
+
+/// テキスト層のフォントの情報（文字サイズ・太さ・斜体）で段落の書式の推定値を置換。
+/// 段落の枠内の行のうち文字数の最多の行（段落の主体）の値を採用。判定不可の項目は推定値のまま。
+/// 縦書き・該当の行の無い段落は対象外。
+pub fn apply_fonts(blocks: &mut [LensBlock], lines: &[PageLine]) {
+    for b in blocks.iter_mut().filter(|b| !b.vertical) {
+        let [bx, by, bw, bh] = b.bbox;
+        let main = lines
+            .iter()
+            .filter(|l| {
+                let (cx, cy) = (l.bbox[0] + l.bbox[2] / 2.0, l.bbox[1] + l.bbox[3] / 2.0);
+                cx >= bx && cx <= bx + bw && cy >= by && cy <= by + bh
+            })
+            .filter(|l| l.size.is_some_and(|s| s.is_finite() && s > 0.0))
+            .max_by_key(|l| l.text.chars().filter(|c| !c.is_whitespace()).count());
+        let Some(line) = main else { continue };
+        let est = b.style.unwrap_or(TextStyle {
+            font_px: 0.0,
+            weight: if b.bold { 700 } else { 400 },
+            stretch: 1.0,
+            italic: false,
+        });
+        b.style = Some(TextStyle {
+            font_px: line.size.unwrap_or(est.font_px),
+            weight: line
+                .weight
+                .filter(|w| (100..=900).contains(w))
+                .unwrap_or(est.weight),
+            italic: line.italic.unwrap_or(est.italic),
+            ..est
+        });
+    }
 }
 
 #[cfg(test)]
@@ -208,7 +311,7 @@ mod tests {
         let line = |text: &str, bbox: [f32; 4]| PageLine {
             text: text.into(),
             bbox,
-            parts: vec![],
+            ..Default::default()
         };
         let got = ocr_lines(
             &[
@@ -221,7 +324,6 @@ mod tests {
             ],
             200,
             100,
-            &Rules::default(),
         );
         let texts: Vec<&str> = got.iter().map(|l| l.text.as_str()).collect();
         assert_eq!(texts, ["Title", "edge"]);
@@ -243,24 +345,116 @@ mod tests {
             horizontal: vec![],
             vertical: vec![rule(50.0), rule(100.0)],
         };
-        let part = |text: &str, x: f32, w: f32| LinePart {
+        let part = |text: &str, x: f32, w: f32, weight: Option<u16>| LinePart {
             text: text.into(),
             x,
             w,
+            size: Some(12.0),
+            weight,
+            italic: weight.map(|_| false),
         };
+        // 行全体の主体：太字の見出し。値のセルは標準の太さ。
         let line = PageLine {
-            text: "rw 13 Calibration Register".into(),
+            text: "Address 13 Calibration Register".into(),
             bbox: [10.0, 20.0, 180.0, 14.0],
             parts: vec![
-                part("rw", 10.0, 20.0),
-                part(" 13", 60.0, 20.0),
-                part(" Calibration", 110.0, 50.0),
-                part(" Register", 162.0, 28.0),
+                part("Address", 10.0, 35.0, Some(700)),
+                part(" 13", 60.0, 20.0, Some(400)),
+                part(" Calibration", 110.0, 50.0, None),
+                part(" Register", 162.0, 28.0, Some(700)),
             ],
+            size: Some(12.0),
+            weight: Some(700),
+            italic: Some(false),
         };
-        let got = ocr_lines(&[line], 200, 100, &rules);
+        let cells = split_cells(&[line], &rules);
+        let got = ocr_lines(&cells, 200, 100);
         let texts: Vec<&str> = got.iter().map(|l| l.text.as_str()).collect();
-        assert_eq!(texts, ["rw", "13", "Calibration Register"]);
+        assert_eq!(texts, ["Address", "13", "Calibration Register"]);
         assert_eq!(got[2].bbox, [110.0, 20.0, 80.0, 14.0]);
+        // セルごとの書式：セル内の片から再判定（行全体の太字の非波及）。
+        // 書体名の判定不可の片の主体のセル：無し（画像からの推定値を使用）。
+        let weights: Vec<Option<u16>> = cells.iter().map(|c| c.weight).collect();
+        assert_eq!(weights, [Some(700), Some(400), None]);
+        assert_eq!(cells[2].italic, None);
+        assert!(cells.iter().all(|c| c.size == Some(12.0)));
+    }
+
+    fn block(bbox: [f32; 4], style: Option<TextStyle>) -> LensBlock {
+        LensBlock {
+            bbox,
+            cell: None,
+            fills_cell: false,
+            style,
+            decorative: false,
+            line_height: bbox[3],
+            source: "x".into(),
+            translation: None,
+            colors: None,
+            same_language: false,
+            from_cache: false,
+            align: crate::layout::Align::Left,
+            bold: false,
+            lines: vec![bbox],
+            row_limits: Vec::new(),
+            erase: None,
+            size_group: None,
+            vertical: false,
+            ocr: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn the_text_layer_font_replaces_the_image_estimate() {
+        let estimate = TextStyle {
+            font_px: 19.0,
+            weight: 500,
+            stretch: 0.7,
+            italic: true,
+        };
+        let mut blocks = [
+            block([10.0, 10.0, 200.0, 40.0], Some(estimate)),
+            block([10.0, 100.0, 200.0, 20.0], None),
+            block([10.0, 200.0, 200.0, 20.0], Some(estimate)),
+        ];
+        let line =
+            |text: &str, y: f32, size: f32, weight: Option<u16>, italic: Option<bool>| PageLine {
+                text: text.into(),
+                bbox: [10.0, y, 180.0, 18.0],
+                size: Some(size),
+                weight,
+                italic,
+                ..Default::default()
+            };
+        apply_fonts(
+            &mut blocks,
+            &[
+                // 段落 1：主体（文字数の最多）の行の値。
+                line("A long paragraph line", 10.0, 21.0, Some(700), Some(false)),
+                line("end", 30.0, 12.0, Some(400), Some(true)),
+                // 段落 2：推定不可の段落も書式を作成、書体名の判定不可の項目は既定値。
+                line("Plain", 101.0, 16.0, None, None),
+            ],
+        );
+        assert_eq!(
+            blocks[0].style,
+            Some(TextStyle {
+                font_px: 21.0,
+                weight: 700,
+                stretch: 0.7,
+                italic: false
+            })
+        );
+        assert_eq!(
+            blocks[1].style,
+            Some(TextStyle {
+                font_px: 16.0,
+                weight: 400,
+                stretch: 1.0,
+                italic: false
+            })
+        );
+        // 段落 3：該当の行無し。推定値のまま。
+        assert_eq!(blocks[2].style, Some(estimate));
     }
 }

@@ -6,7 +6,7 @@
  */
 import type { PDFDocumentProxy } from 'pdfjs-dist';
 import { normalTurn } from './image-rotate';
-import { buildLines, renderScale, uprightTurn, usableLines, type PageLine, type TextPiece } from './pdf-lines';
+import { buildLines, fontStyleOf, renderScale, uprightTurn, usableLines, type FontStyle, type PageLine, type TextPiece } from './pdf-lines';
 
 type PdfJs = typeof import('pdfjs-dist');
 type PdfPage = Awaited<ReturnType<PDFDocumentProxy['getPage']>>;
@@ -72,7 +72,9 @@ export async function openPdf(data: Uint8Array): Promise<PdfDocument> {
     standardFontDataUrl: `${base}standard_fonts/`,
     wasmUrl: `${base}wasm/`,
     iccUrl: `${base}iccs/`,
-    enableXfa: false
+    enableXfa: false,
+    // フォント名（太さ・斜体の判定、`fontsOf`）の保持
+    fontExtraProperties: true
   });
   let doc: PDFDocumentProxy;
   try {
@@ -90,8 +92,30 @@ export async function openPdf(data: Uint8Array): Promise<PdfDocument> {
   };
 }
 
-/** テキスト層の文字列片（`viewport` の画素座標）。 */
-function textPieces(lib: PdfJs, content: TextContent, viewport: PageViewport): TextPiece[] {
+/**
+ * フォントの太さ・斜体（フォント名から判定）。フォントは描画時に読込済みの場合のみ参照可能
+ * （未描画：判定なし）。
+ */
+function fontsOf(page: PdfPage | null): (id: string) => FontStyle | undefined {
+  const known = new Map<string, FontStyle | undefined>();
+  return (id) => {
+    if (!page) return undefined;
+    if (!known.has(id)) {
+      let name: string | undefined;
+      try {
+        if (page.commonObjs.has(id)) name = (page.commonObjs.get(id) as { name?: string } | null)?.name;
+      } catch {
+        name = undefined;
+      }
+      known.set(id, name ? fontStyleOf(name) : undefined);
+    }
+    return known.get(id);
+  };
+}
+
+/** テキスト層の文字列片（`viewport` の画素座標）。`page`：描画済みのページ（フォント名の参照用）。 */
+function textPieces(lib: PdfJs, content: TextContent, viewport: PageViewport, page: PdfPage | null = null): TextPiece[] {
+  const fontOf = fontsOf(page);
   const pieces: TextPiece[] = [];
   for (const item of content.items) {
     if (!('str' in item)) continue;
@@ -104,7 +128,8 @@ function textPieces(lib: PdfJs, content: TextContent, viewport: PageViewport): T
       size: Math.hypot(tx[2], tx[3]),
       angle: Math.atan2(tx[1], tx[0]),
       vertical: content.styles[item.fontName]?.vertical,
-      eol: item.hasEOL
+      eol: item.hasEOL,
+      font: fontOf(item.fontName)
     });
   }
   return pieces;
@@ -162,7 +187,7 @@ async function renderPage(lib: PdfJs, doc: PDFDocumentProxy, n: number, turn?: n
     canvas.width = canvas.height = 0;
     if (!blob) throw new Error('page image unavailable');
     const png = new Uint8Array(await blob.arrayBuffer());
-    return { png, lines: usableLines(buildLines(textPieces(lib, content, viewport))), turn: applied, points };
+    return { png, lines: usableLines(buildLines(textPieces(lib, content, viewport, page))), turn: applied, points };
   } finally {
     page.cleanup();
   }

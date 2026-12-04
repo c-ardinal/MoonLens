@@ -327,7 +327,8 @@ describe('textLook', () => {
     expect([look.maxFont, look.fillMax]).toEqual([21, 21]);
   });
   it('keeps regular source text at the readable weight', () => {
-    expect(textLook(block({ style: { ...style, weight: 300 } }), 1).weight).toBe(500);
+    expect(textLook(block({ style: { ...style, weight: 300 } }), 1).weight).toBe(400);
+    expect(textLook(block({ style: { ...style, weight: 400 } }), 1).weight).toBe(400);
   });
   it('lets the user weight win over the source', () => {
     expect(textLook(block({ style }), 1, 500).weight).toBe(500);
