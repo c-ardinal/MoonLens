@@ -1,222 +1,123 @@
-# Releasing MoonLens
+# MoonLens のリリース手順
 
-MoonLens ships through a **two-branch, tag-driven** release flow:
+## ブランチとタグ
 
-| Branch    | Purpose                                           | Tag shape                              |
-| --------- | ------------------------------------------------- | -------------------------------------- |
-| `release` | Integration branch for the **next** version.     | `vX.Y.Z-rc.N` / `-beta.N` / `-alpha.N` |
-| `main`    | Code that has already shipped as a full release. | `vX.Y.Z` (no suffix)                   |
+| ブランチ  | 用途                                 | タグ形式                                 |
+| --------- | ------------------------------------ | ---------------------------------------- |
+| `develop` | 開発。機能 PR の統合先               | なし                                     |
+| `release` | 次版の統合・検証                     | `vX.Y.Z-rc.N` / `-beta.N` / `-alpha.N`   |
+| `main`    | 公開済みの版（既定ブランチ）         | `vX.Y.Z`（接尾辞なし）                   |
 
-Feature work merges into `release` first. Release candidates are tagged
-on `release`; once an RC is approved, `release` is merged into `main`
-and the matching full-release tag is cut there. No feature branch is
-ever merged directly into `main`.
+`develop` → `release` → `main` の順に早送り（fast-forward）で反映。
+`main` への機能ブランチの直接統合は禁止。`main` は PR 経由の更新のみ（ルールセット）。
 
-Why split the two: it keeps `main` a ready-to-ship snapshot of the
-latest published binary, while `release` can accumulate work that
-produces rc builds for dog-fooding without disturbing the official
-line.
+タグ名に `-` を含む版は GitHub のプレリリース、含まない版は正式リリース。
+`release-app.yml` はタグとブランチの組合せ（プレリリース＝`release`、正式＝`main`）を
+検査し、不一致時は警告のみ表示（緊急時のタグも作成可能）。
 
-## First release (v0.1.0-rc.1) checklist
+| タグ             | ブランチ  | 公開形式             | 意味                                   |
+| ---------------- | --------- | -------------------- | -------------------------------------- |
+| `v0.2.0-alpha.1` | `release` | プレリリース         | 内部検証。仕様変更の可能性あり         |
+| `v0.2.0-beta.1`  | `release` | プレリリース         | 機能確定。外部検証者向け               |
+| `v0.2.0-rc.1`    | `release` | プレリリース         | 既知の退行なし。最終確認               |
+| `v0.2.0`         | `main`    | 正式リリース         | 公開版                                 |
+| `v0.2.1`         | `main`    | 正式リリース         | 不具合修正のみ。設定・DB の形式変更なし |
 
-No tag has been pushed yet; `v0.1.0-rc.1` is the first one.
+## 変更履歴の断片
 
-1. Merge the open PRs that should ship into `release` and wait for a
-   green `build` run on `release`.
-2. `node scripts/check-release.mjs v0.1.0-rc.1` — versions, tag shape
-   and Tauri npm/crate pairing (CI runs the same check).
-3. `node scripts/changelog.mjs release v0.1.0-rc.1` folds the
-   fragments in `changelog.d/` into a new `## v0.1.0-rc.1` section of
-   `CHANGELOG.md` and deletes them. Review and polish the section.
-4. Tag and push (see below). `release-app.yml` builds the Linux, Windows
-   and macOS bundles and creates a **draft** release with all attached.
-5. Install from the draft's assets on a clean machine and walk the QA
-   list below (model download, capture → translate, pin, uninstall).
-6. Press **Publish release** on the draft.
+機能 PR での `CHANGELOG.md` の直接編集は禁止。PR 単位で
+`changelog.d/<slug>.<section>.md` を追加（`node scripts/changelog.mjs new <section> <slug>`）。
+書式は [`changelog.d/README.md`](../changelog.d/README.md)、検査は `ci: changelog`。
 
-The repository is public: a published (pre-)release is visible to
-everyone.
+## リリースの作成
 
-## Version scheme
+1. `develop` の CI 成功を確認。
+2. 断片を `CHANGELOG.md` へ結合し、内容を確認・修正。PR で `develop` へ統合。
 
-[Semantic Versioning](https://semver.org):
+   ```nu
+   node scripts/changelog.mjs release v0.2.0   # 断片を ## v0.2.0 節へ結合・削除
+   node scripts/check-release.mjs v0.2.0       # 版番号・タグ・変更履歴の整合検査
+   ```
 
-| Tag              | Branch    | Published as       | Meaning                                                  |
-| ---------------- | --------- | ------------------ | -------------------------------------------------------- |
-| `v0.2.0-alpha.1` | `release` | GitHub pre-release | Internal / dog-food. Surfaces may change without notice. |
-| `v0.2.0-beta.3`  | `release` | GitHub pre-release | Feature-complete. External testers welcome.             |
-| `v0.2.0-rc.1`    | `release` | GitHub pre-release | No known regressions. Last call for showstoppers.       |
-| `v0.2.0`         | `main`    | GitHub release     | Shipped. No further changes until the next tag.         |
-| `v0.2.1`         | `main`    | GitHub release     | Bug-fix on top of `v0.2.0`. No schema migrations.       |
+3. `release`（正式版は `main` も）を `develop` の該当コミットへ早送り。
+4. タグを作成・送信（nushell）。
 
-A tag whose name contains a `-` publishes as a GitHub pre-release
-automatically. The release workflow also logs a warning if a
-pre-release tag is cut outside `release`, or a full-release tag
-outside `main` — advisory only so emergency tags still work.
+   ```nu
+   git fetch origin
+   git tag -a v0.2.0 -m "v0.2.0" origin/main
+   git push origin v0.2.0
+   ```
 
-## Changelog fragments
+5. `release-app.yml` が以下を自動実行。
+   - `guard`：ブランチ検査、`scripts/check-release.mjs`（版番号の不一致、
+     `CHANGELOG.md` の該当節の欠落、`changelog.d/` の断片の残存で停止）、
+     **下書き**リリースの作成。本文は `.github/release-body.md` と `CHANGELOG.md` の該当節。
+   - `build`：Linux（`.AppImage`・`.deb`・`.rpm`）、Windows（ポータブル版 zip）、
+     macOS（Apple シリコンの `.dmg`）、`THIRD_PARTY_LICENSES.html` を下書きへ添付。
+   - 進捗：<https://github.com/c-ardinal/MoonLens/actions/workflows/release-app.yml>
+6. 下書きの添付ファイルで動作確認（下記）。
+7. 下書きの本文を確認し、「Publish release」で公開。リポジトリは公開設定のため、
+   公開後は全員が閲覧可能。
 
-Feature PRs never edit `CHANGELOG.md`: each adds a file
-`changelog.d/<slug>.<section>.md` (`node scripts/changelog.mjs new
-<section> <slug>`), so parallel PRs cannot conflict on it. The
-`ci: changelog` workflow checks every PR. Format: `changelog.d/README.md`.
+失敗したジョブの再実行は Actions 画面の「Re-run failed jobs」、
+または `workflow_dispatch`（入力：既存のタグ名）。既存の下書きは再利用し、本文は不変。
 
-## Day-to-day flow
+## 動作確認
 
-```text
-feature branch
-     │  PR
-     ▼
-  release  ── tag vX.Y.Z-rc.N ──▶  release-app.yml ──▶  pre-release
-     │                                                   │
-     │ QA / dog-food                                     ▼
-     │                                            feedback issues
-     │  PR (fast-forward when green)
-     ▼
-    main   ── tag vX.Y.Z      ──▶  release-app.yml ──▶  full release
-```
+各 OS の添付ファイルを未導入の端末へ導入し、以下を確認。
 
-## Cutting a release candidate
+- 初期設定：モデルの取得（中断・再開を含む）、PLaMo のライセンス同意。
+- ウィンドウ翻訳：`Ctrl+Shift+Space`（macOS は `⌘⇧Space`）で表示、
+  複数ウィンドウの移動・サイズ変更・最大化、表示形式の切替。
+- 音声翻訳、ファイル翻訳（画像・PDF・動画）、テキスト翻訳、履歴。
+- 設定の変更の即時反映、`config.toml` の不正値の検出。
+- GPU 実行（ログで確認）、終了・再起動、削除。
 
-```bash
-# 1. Make sure the release branch is green
-git checkout release
-git pull --ff-only
-gh run watch                          # wait for the latest CI on release
+不具合は Issue へ版番号を付けて登録。
 
-# 2. Fold changelog.d/ fragments into CHANGELOG.md, then curate by hand
-node scripts/changelog.mjs release v0.2.0-rc.1
-$EDITOR CHANGELOG.md                  # add an intro line, merge duplicates
-git add -A CHANGELOG.md changelog.d && git commit -m "docs(changelog): v0.2.0-rc.1"
-git push
+### Intel Mac での検証
 
-# 3. Tag + push
-git tag -s v0.2.0-rc.1 -m "v0.2.0-rc.1"
-git push origin v0.2.0-rc.1
-```
+タグのビルドは Apple シリコン版のみ。Intel Mac 用の `.dmg` は、
+PR へラベル `installer:macos-intel` を付与して生成（実行結果の
+Artifacts `moonlens-macos-intel-installers`、保持 7 日）。検証専用で、配布対象外。
 
-Pushing the tag fires `release-app.yml`:
+## 修正版（ホットフィックス）
 
-1. The `guard` job checks the tag sits on `release` (warns otherwise).
-1b. The same job runs `scripts/check-release.mjs <tag>` and stops the
-   release when the tag does not match the app version, when
-   `CHANGELOG.md` has no section for the tag, or when `changelog.d/`
-   still holds fragments. It then creates the GitHub Release as a
-   **draft** (pre-release flag set for `-` tags); the body is
-   `.github/release-body.md` followed by that section
-   (`scripts/changelog.mjs notes <tag>`).
-2. The `build` matrix builds on Linux, Windows and macOS
-   (see `docs/ci-and-release-policy.md`) and attaches `.AppImage` /
-   `.deb` / `.rpm`, the Windows portable zip
-   (`MoonLens_<version>_x64-portable.zip`, no installer), `.dmg`
-   (Apple silicon), plus `THIRD_PARTY_LICENSES.html`.
-3. Check the draft's assets and notes, then publish it.
-
-Watch progress at
-<https://github.com/c-ardinal/MoonLens/actions/workflows/release-app.yml>.
-
-## QA window
-
-While an rc is live:
-
-- Download the artefact matching your host from the pre-release.
-- Walk through the main flows: ⌘⇧Space capture → OCR → translate,
-  window-translation windows (several, moved / resized / maximized), live subtitles, plugin install, settings
-  hot-reload.
-- File any issue against the matching `rc.N` label / milestone.
-
-Feedback lands on the pre-release as GitHub comments or (preferred)
-on an issue template.
-
-## Promoting an rc to a full release
-
-When an `rc.N` is declared clean:
-
-```bash
-# 1. Fast-forward main from release
-git checkout main
-git pull --ff-only
-git merge --ff-only release
-git push origin main
-
-# 2. Tag the new shipped version
-git tag -s v0.2.0 -m "v0.2.0"
-git push origin v0.2.0
-```
-
-`release-app.yml` builds fresh binaries and publishes a full release with
-the new artefacts. `release` and `main` now point at the same commit
-and `release` can start accumulating work for the next cycle.
-
-Alternative: if rebuilding is undesirable, `gh release edit
-v0.2.0-rc.3 --prerelease=false --latest` flips the flag on the
-existing pre-release. Keeps the old artefact names; prefer the tag
-route for packages published to package managers (Homebrew,
-winget, Flatpak) which expect to discover the release at its tag
-URL.
-
-## Hotfixes
-
-For an urgent patch on a shipped release:
-
-```bash
-git checkout -b hotfix/v0.2.1 v0.2.0
-# commit the fix
+```nu
+git switch -c hotfix/v0.2.1 v0.2.0
+# 修正をコミット
 git push -u origin hotfix/v0.2.1
 ```
 
-Open a PR into `main`. Once merged, fast-forward `release` from
-`main` so it keeps up:
+`main` 宛ての PR で統合後、`release`・`develop` へも反映し、`main` で `v0.2.1` を作成。
 
-```bash
-git checkout release
-git merge --ff-only main
-git push origin release
-```
+## 署名
 
-Then tag `v0.2.1` on `main`.
+現在は未署名で配布（署名は保留）。`release-app.yml` は以下のシークレットの
+存在時のみ署名を実行（設定場所：Settings ▸ Secrets and variables ▸ Actions）。
 
-## Signing
+- macOS 署名・公証：`APPLE_CERTIFICATE`（base64 の .p12）、`APPLE_CERTIFICATE_PASSWORD`、
+  `APPLE_SIGNING_IDENTITY`、`APPLE_ID`、`APPLE_PASSWORD`（App 用パスワード）、`APPLE_TEAM_ID`。
+  未設定時はアドホック署名。初回起動時に「このまま開く」の操作が必要。
+- Windows：証明書の取得後に `WINDOWS_CERTIFICATE`・`WINDOWS_CERTIFICATE_PASSWORD` を設定し、
+  `scripts/portable-zip.mjs` の前に署名手順を追加。未署名時は SmartScreen を表示。
+- 自動更新は不採用（モデル取得以外の通信なし）。`TAURI_SIGNING_PRIVATE_KEY*` は不要。
 
-`release-app.yml` reads the following repository secrets. All are
-optional: missing secrets produce unsigned bundles that still run
-locally with the OS's untrusted-developer warning.
+## ライセンス
 
-- **Tauri updater**: not used. MoonLens has no auto-updater (it makes
-  no network calls besides user-started model downloads), so
-  `TAURI_SIGNING_PRIVATE_KEY*` are not needed.
-- **macOS notarisation**: `APPLE_CERTIFICATE` (base64 .p12),
-  `APPLE_CERTIFICATE_PASSWORD`, `APPLE_SIGNING_IDENTITY`,
-  `APPLE_ID`, `APPLE_PASSWORD` (app-specific password),
-  `APPLE_TEAM_ID`.
-- **Windows code-signing**: supply `WINDOWS_CERTIFICATE` /
-  `WINDOWS_CERTIFICATE_PASSWORD` and reference them in
-  `tauri.conf.json > bundle.windows` once an EV cert is available.
+全リリースへ `THIRD_PARTY_LICENSES.html`（Rust クレート、npm パッケージ、llama.cpp、
+フォント、取得対象モデル）を同梱。手元での生成：
 
-Populate in *Settings ▸ Secrets and variables ▸ Actions*. No code
-changes required.
-
-## Licences
-
-Every release bundles `THIRD_PARTY_LICENSES.html` (Rust crates via
-`cargo-about`, npm runtime packages, llama.cpp, and the downloadable
-models' licences) through `src-tauri/tauri.release.conf.json`.
-Generate it locally with:
-
-```bash
+```nu
 cargo install cargo-about --locked --features cli
 node scripts/third-party-licenses.mjs
 ```
 
-`src-tauri/about.toml` lists the accepted crate licences; a dependency
-under any other licence fails the release job so it is noticed.
+`src-tauri/about.toml` に許可済みのライセンスを列挙。対象外のライセンスの依存は
+リリースのジョブが失敗。
 
-## Rolling back
+## 取下げ
 
-If a release turns out broken:
-
-1. `gh release edit vX.Y.Z --draft` to hide it from users (and the
-   auto-updater, which never serves drafts).
-2. Cut `vX.Y.(Z+1)` via the hotfix flow above.
-3. Either delete the broken release, or leave it as a draft for
-   historical reference.
+1. 該当リリースを下書きへ戻す（リリースの編集画面、または `gh release edit vX.Y.Z --draft`）。
+2. 修正版を作成（上記）。
+3. 不良版のリリースは削除、または下書きのまま保持。
