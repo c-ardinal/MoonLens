@@ -871,7 +871,7 @@ pub fn looks_bold(text: &str, stroke_ratio: Option<f32>) -> bool {
 }
 
 /// Background / foreground colour estimate for one block.
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash)]
 pub struct BlockColors {
     pub background: [u8; 3],
     pub foreground: [u8; 3],
@@ -983,17 +983,20 @@ pub fn estimate_colors_in(img: &RgbaImage, bbox: BBox, limit: Option<BBox>) -> B
 /// Rect to read a block's colours and stroke weight from: its widest
 /// row, or longest column (the whole box when the block has no rows).
 pub fn sample_row(block: &TextBlock) -> BBox {
-    let along = if block.vertical { 3 } else { 2 };
-    block
-        .lines
-        .iter()
+    sample_of(&block.lines, block.vertical, block.bbox)
+}
+
+/// [`sample_row`] of `rows` (`fallback` when there are none).
+pub fn sample_of(rows: &[BBox], vertical: bool, fallback: BBox) -> BBox {
+    let along = if vertical { 3 } else { 2 };
+    rows.iter()
         .copied()
         .max_by(|a, b| {
             a[along]
                 .partial_cmp(&b[along])
                 .unwrap_or(std::cmp::Ordering::Equal)
         })
-        .unwrap_or(block.bbox)
+        .unwrap_or(fallback)
 }
 
 /// Right edge each row of `block` may be written to. A row shorter than
