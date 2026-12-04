@@ -1,1 +1,0 @@
-- Recording device setting (Settings → Audio): face-to-face conversation can use a microphone other than the OS default recording device (e.g. when the default is a capture card). The subtitle window now names the recording device in use.

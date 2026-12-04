@@ -1,1 +1,0 @@
-- Conversation works in video calls: pick the call app in the audio source menu of the conversation window. Your microphone is you and the call app's audio is the other person, so each side is known without language detection; while the other person speaks, the microphone is held back so their voice coming out of the speakers is not taken for yours.

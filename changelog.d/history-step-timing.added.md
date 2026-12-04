@@ -1,1 +1,0 @@
-- Developer features: history details show how long each step of a translation took (capture, text recognition or QR decoding, translation) with each step's share of the total.

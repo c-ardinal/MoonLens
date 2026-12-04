@@ -1,1 +1,0 @@
-- Translation window title bars: switching an on/off item in the ⋮ menu keeps the menu open, the read mode is chosen from a drop-down, and window translation shows the source text toggle on the bar again.

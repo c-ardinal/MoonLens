@@ -1,1 +1,0 @@
-- First-run setup downloads can be paused and resumed as a whole; resuming continues from where each model stopped.

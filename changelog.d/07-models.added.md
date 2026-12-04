@@ -1,0 +1,6 @@
+- **モデル・実行環境**
+  - 翻訳：PLaMo 3 Translate（0.8B・2B・8B、既定は 2B）、Hy-MT3 1.8B（登録不要で業務利用可能）、Gemma 4。説明・要約：Gemma 4。文字認識：PP-OCRv6 small（韓国語・キリル文字等の追加モデルも提供）。音声認識：Whisper。
+  - 初期設定：端末の性能を判定し、用途（個人・業務）と機能単位の推奨モデルを一括取得。取得は中断・再開可能。
+  - PLaMo 3 Translate の取得前にライセンスへの同意を確認。
+  - GPU 実行：翻訳・音声認識は Vulkan（Windows・Linux）・Metal（macOS）、文字認識は DirectML（Windows）。GPU 非搭載時は CPU で動作し、VRAM 不足時は GPU と CPU で分担。
+  - 未使用モデルの自動解放、モデルの保存先の変更。

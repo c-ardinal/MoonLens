@@ -1,1 +1,0 @@
-- Translation window title bars: the pin button now sits left of maximize / restore and is always shown, and a new button switches auto-hide title bars for all windows (the same setting as the shortcut and the tray menu).

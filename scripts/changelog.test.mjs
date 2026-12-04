@@ -25,7 +25,7 @@ test('fragments render in Keep a Changelog order, sorted by name', () => {
   assert.deepEqual(errors, []);
   assert.equal(
     render(fragments),
-    '### Added\n\n- New page\n\n### Performance\n\n- Faster\n\n### Fixed\n\n- A fix\n  wrapped\n- B fix',
+    '### 追加\n\n- New page\n\n### 性能改善\n\n- Faster\n\n### 修正\n\n- A fix\n  wrapped\n- B fix',
   );
 });
 

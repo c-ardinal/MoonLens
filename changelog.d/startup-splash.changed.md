@@ -1,1 +1,0 @@
-- The app shows a splash in the main window's pixel style (logo, striped background, scanlines and a loading animation) the moment it starts (Windows), and the main window appears once its page is ready instead of as an empty frame.

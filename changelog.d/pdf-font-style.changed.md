@@ -1,1 +1,0 @@
-- PDF translation takes the font size, weight and italic of the translated text from the PDF itself (text layer and font names) instead of estimating them from the rendered page.

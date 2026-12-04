@@ -1,1 +1,0 @@
-- File translation: stop and resume now act on the file shown, so one file can be stopped while the others go on (a waiting audio or video file can be cancelled before its turn). Resume also retries failed pages and files. Stopping or resuming every file and removing the shown file from the list are in the file list menu.

@@ -1,1 +1,0 @@
-- Window translation: choose how translations are shown per window — Overlay (default), Balloon (the paragraph under the pointer) or Outside (text view only). File translation (images and PDF pages) offers Overlay and Balloon.

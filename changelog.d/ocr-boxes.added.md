@@ -1,1 +1,0 @@
-- Developer setting "Text recognition boxes": draws each paragraph (numbered in reading order) and each OCR reading with its confidence over window translations, to look into missed text and paragraph grouping.

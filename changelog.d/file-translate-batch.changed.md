@@ -1,2 +1,0 @@
-- Text translation has no 5,000-character limit any more: long paragraphs are translated sentence group by sentence group, each with the parts before it as context, so long input is no longer cut off.
-- File translation no longer shows explanatory text about how it works, and no longer claims "no limit" on video length or resolution.

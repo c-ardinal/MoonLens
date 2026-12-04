@@ -1,1 +1,0 @@
-- First run opens straight on the setup screen (home is no longer shown first), and the setup can no longer be skipped: the screen tabs, the target language and the command palette stay hidden until it is finished.

@@ -1,2 +1,0 @@
-- Window translation and audio translation title bars: actions on the left, title in the center, settings on the right, grouped by category with separators.
-- Status text (Local badge, audio state, level meter) removed from the title bars; audio translation shows processing as a thin moving line under the title bar instead.

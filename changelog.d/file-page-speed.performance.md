@@ -1,2 +1,0 @@
-- Switching and rotating pages and images in file translation is faster: neighbouring pages and the next rotation are prepared in advance, and prepared pages are kept for reuse.
-- Exporting a translated PDF is about 2.4x faster: pages are drawn straight onto the export image, and image encoding overlaps the next page's drawing.

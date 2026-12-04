@@ -1,1 +1,0 @@
-- Text recognition returns only the best character per position instead of a score for every character, which cuts hundreds of megabytes of copying per reading, and on a GPU it reads lines of similar width together. The recognised text is the same.

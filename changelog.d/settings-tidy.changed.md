@@ -1,1 +1,0 @@
-- Settings: the audio group is now named "Audio" (Japanese: 音声) and is split into Basic, Subtitles, Recognition, Correction, Burn-in and Read aloud tabs; read-aloud settings moved here from the translation group. The auto-save notice and the keyboard hint in the settings header were removed.

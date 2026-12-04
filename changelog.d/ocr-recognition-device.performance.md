@@ -1,1 +1,0 @@
-- Text reading on a GPU (DirectML) now reads lines on the GPU and the CPU at the same time, each taking the lines it reads faster, and measures at start whether this beats the GPU or the CPU alone, with lines as wide as on real screens. The read text is the same.
