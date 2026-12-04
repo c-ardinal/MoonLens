@@ -120,6 +120,8 @@ fn bundle(texts: &[String]) -> CaptureFlowResult {
                 vertical: false,
                 cell: None,
                 fills_cell: false,
+                decorative: false,
+                style: None,
                 ocr: Vec::new(),
             })
             .collect(),

@@ -260,6 +260,8 @@ fn the_composite_shows_the_target_with_the_translations_over_it() {
             background: RED,
             foreground: [255, 255, 255],
             bold: false,
+            weight: 0,
+            italic: false,
             font: String::new(),
             opacity: 1.0,
             font_px: 32.0,

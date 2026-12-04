@@ -171,6 +171,18 @@ pub fn group_lines(lines: &[OcrLine]) -> Vec<TextBlock> {
 /// [`group_lines`] on a page with table rules: lines a rule stands
 /// between (rows of a table, a caption above the table) never join.
 pub fn group_lines_with(lines: &[OcrLine], rules: &Rules) -> Vec<TextBlock> {
+    group_lines_sized(lines, rules, &[])
+}
+
+/// [`group_lines_with`] plus the font size of each line (`(line bbox, px)`,
+/// see [`crate::text_style`]): centred lines of clearly different sizes (a
+/// title over its authors) stay apart even when their OCR boxes are of a
+/// similar height.
+pub fn group_lines_sized(
+    lines: &[OcrLine],
+    rules: &Rules,
+    sizes: &[(BBox, f32)],
+) -> Vec<TextBlock> {
     let usable: Vec<OcrLine> = lines
         .iter()
         .filter(|l| !l.text.trim().is_empty())
@@ -195,7 +207,7 @@ pub fn group_lines_with(lines: &[OcrLine], rules: &Rules) -> Vec<TextBlock> {
     }
 
     let (columns, rows) = split_columns(usable);
-    let mut out = group_rows(rows, false, rules);
+    let mut out = group_rows(rows, false, rules, sizes);
     harmonize_line_heights(&mut out);
     // Vertical text: the columns turned into rows (right to left becomes
     // top to bottom, the top of a column its left edge) take the same
@@ -208,7 +220,7 @@ pub fn group_lines_with(lines: &[OcrLine], rules: &Rules) -> Vec<TextBlock> {
         })
         .collect();
     out.extend(
-        group_rows(turned, true, &Rules::default())
+        group_rows(turned, true, &Rules::default(), &[])
             .into_iter()
             .map(|b| TextBlock {
                 bbox: from_rows(b.bbox),
@@ -323,7 +335,13 @@ fn split_columns(lines: Vec<OcrLine>) -> (Vec<OcrLine>, Vec<OcrLine>) {
 /// the rows are turned columns of vertical text, where a paragraph
 /// starts with an indent rather than after a short line (columns of
 /// speech balloons end wherever the letterer broke them).
-fn group_rows(mut usable: Vec<OcrLine>, columns: bool, rules: &Rules) -> Vec<TextBlock> {
+fn group_rows(
+    mut usable: Vec<OcrLine>,
+    columns: bool,
+    rules: &Rules,
+    sizes: &[(BBox, f32)],
+) -> Vec<TextBlock> {
+    let size_of = |r: &BBox| sizes.iter().find(|(b, _)| b == r).map(|(_, px)| *px);
     if usable.is_empty() {
         return vec![];
     }
@@ -417,8 +435,14 @@ fn group_rows(mut usable: Vec<OcrLine>, columns: bool, rules: &Rules) -> Vec<Tex
                     || (!wrapped_in_cell
                         && is_list_row(prev_text, &b.last, h)
                         && is_list_row(&line.text, &lb, h)));
+            // 中央揃えの行：文字サイズが 1.25 倍超異なる行（題名と著者名）は別の段落。
+            let other_size = centred
+                && size_of(&b.last)
+                    .zip(size_of(&lb))
+                    .is_some_and(|(a, c)| a.max(c) > a.min(c) * 1.25);
             if gap <= max_gap
                 && !list_item
+                && !other_size
                 && gap >= -prev_h * 0.5
                 && (size_ratio <= MAX_LINE_HEIGHT_RATIO || marks_column)
                 && overlap > 0.0
@@ -1619,6 +1643,37 @@ mod tests {
         let texts: Vec<&str> = blocks.iter().map(|b| b.text.as_str()).collect();
         assert!(texts.contains(&"left col one left col two"));
         assert!(texts.contains(&"right col one right col two"));
+    }
+
+    #[test]
+    fn a_centred_title_and_its_authors_stay_apart_by_font_size() {
+        // OCR の枠の高さは同程度（24・22）、文字サイズは 1.4 倍差。
+        let lines = vec![
+            line(
+                "Mixed Reality: A model of Mixed Interaction",
+                200.0,
+                140.0,
+                680.0,
+                24.0,
+            ),
+            line(
+                "Céline Coutrix and Laurence Nigay",
+                370.0,
+                186.0,
+                330.0,
+                22.0,
+            ),
+        ];
+        let unsized_count = group_lines_sized(&lines, &Rules::default(), &[]).len();
+        let sizes = [(lines[0].bbox, 31.0), (lines[1].bbox, 22.0)];
+        let apart = group_lines_sized(&lines, &Rules::default(), &sizes);
+        assert_eq!(apart.len(), 2);
+        // 同じ大きさの中央揃えの行は 1 段落のまま。
+        let same = [(lines[0].bbox, 23.0), (lines[1].bbox, 22.0)];
+        assert_eq!(
+            group_lines_sized(&lines, &Rules::default(), &same).len(),
+            unsized_count
+        );
     }
 
     #[test]

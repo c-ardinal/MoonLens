@@ -210,6 +210,8 @@ mod tests {
             vertical: false,
             cell: None,
             fills_cell: false,
+            decorative: false,
+            style: None,
         }
     }
 

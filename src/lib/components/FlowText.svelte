@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { LensBlock } from '$lib/ipc';
   import { flowColumns, flowLayout, wordCap, writesVertically, type FlowResult, type Row } from '$lib/flow-layout';
-  import { padOf } from '$lib/lens-overlay';
+  import { fontOf, padOf, textLook } from '$lib/lens-overlay';
 
   // Translation laid over the source rows of one block (Lens style). The
   // parent positions the masking box; this fills it.
@@ -34,7 +34,7 @@
     fontCap?: number;
     /** CSS font-family of the translation. */
     fontFamily?: string;
-    /** CSS font-weight; null follows the source (block.bold). */
+    /** CSS font-weight; null follows the source (block.style). */
     weight?: number | null;
     /**
      * The lines as placed, on every new layout, and the font size the
@@ -47,6 +47,9 @@
   let layout = $state<FlowResult | null>(null);
 
   let canvas: HTMLCanvasElement | null = null;
+
+  // 原文準拠の書式（文字サイズの上限・ウェイト・字幅・斜体）。
+  const look = $derived(textLook(block, scale, weight));
 
   // Vertical source text (縦書き): a Japanese or Chinese translation runs
   // down the source columns; any other is written across the box.
@@ -72,21 +75,22 @@
     const width = block.bbox[2] / scale + pad * 2;
     const height = block.bbox[3] / scale + pad * 2;
     const cs = getComputedStyle(host);
-    const w = weight ?? (block.bold ? 700 : 500);
     canvas ??= document.createElement('canvas');
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
     // Measure at 100 px and scale: widths are linear in the font size.
-    ctx.font = `${w} 100px ${cs.fontFamily}`;
+    ctx.font = fontOf(look, 100, cs.fontFamily);
     const across = !!block.vertical && !columns;
-    const measure = (t: string) => ctx.measureText(t).width / 100;
-    const maxFont = (block.line_height / scale) * 0.9;
+    // 長体：字幅を原文の倍率で縮小（描画は行単位の横方向の縮小）。
+    const measure = (t: string) => (ctx.measureText(t).width / 100) * look.stretch;
+    const maxFont = look.maxFont;
     const options = {
       width,
       height,
       rows: across ? [] : rowsOf(block),
       align: across ? 'center' : (block.align ?? 'left'),
       maxFont: across ? Math.min(maxFont, wordCap(text, width - pad * 2, measure)) : maxFont,
+      fillMax: look.fillMax,
       grow: block.vertical ? 0 : grow,
       measure
     } as const;
@@ -103,14 +107,17 @@
   bind:this={host}
   class="flow"
   class:outlined={!!outline}
-  style="font-family: {fontFamily}; font-weight: {weight ?? (block.bold ? 700 : 500)}; --flow-outline: {outline ?? 'transparent'}"
+  style="font-family: {fontFamily}; font-weight: {look.weight}; font-style: {look.italic ? 'italic' : 'normal'};
+         --flow-outline: {outline ?? 'transparent'}"
 >
   {#if layout}
     {#each layout.lines as l, i (i)}
       {@const back = l.textWidth > (layout.vertical ? l.height : l.width)}
+      {@const squeeze = layout.vertical ? 1 : look.stretch}
       <span
         class="flow-line"
-        style="left: {l.left}px; top: {l.top}px; width: {l.width}px; height: {l.height}px;
+        style="left: {l.left}px; top: {l.top}px; width: {l.width / squeeze}px; height: {l.height}px;
+               transform: {squeeze < 1 ? `scaleX(${squeeze})` : 'none'};
                line-height: {layout.vertical ? l.width : l.height}px; font-size: {layout.fontSize}px;
                writing-mode: {layout.vertical ? 'vertical-rl' : 'horizontal-tb'};
                text-align: {block.vertical && !layout.vertical ? 'center' : (block.align ?? 'left')}"
@@ -138,6 +145,7 @@
     position: absolute;
     white-space: pre;
     overflow: visible;
+    transform-origin: 0 0;
   }
   /* 縁取り：8 方向の影（静的描画のみ、文字サイズへ比例） */
   .flow.outlined .flow-line {

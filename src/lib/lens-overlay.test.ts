@@ -16,6 +16,8 @@ import {
   maskClip,
   rgb,
   splitStreaming,
+  fontOf,
+  textLook,
   toCssRect,
   toFrameRect,
   toolbarPosition,
@@ -201,7 +203,8 @@ describe('growRoom', () => {
   it('stops before the next block on the same row and at the edge', () => {
     const blocks = [b([10, 10, 60, 20]), b([100, 12, 50, 20])];
     expect(growRoom(blocks, 0, 1000)).toBe(100 - 20 * 0.4 - 70);
-    expect(growRoom([b([10, 10, 60, 20])], 0, 90)).toBe(20);
+    // 範囲の端から文字 1 字分の余白。
+    expect(growRoom([b([10, 10, 60, 20])], 0, 90)).toBe(90 - 20 - 70);
   });
   it('keeps paragraphs at their width', () => {
     expect(growRoom([b([10, 10, 300, 60], 3)], 0, 1000)).toBe(0);
@@ -310,5 +313,33 @@ describe('label groups', () => {
     expect(caps.get('c')).toBe(19);
     // Its own fit (9) stays below the cap.
     expect(caps.get('long')).toBe(19);
+  });
+});
+
+describe('textLook', () => {
+  const style = { font_px: 30, weight: 800, stretch: 0.7, italic: true };
+  it('follows the estimated source style', () => {
+    expect(textLook(block({ style }), 2)).toEqual({ maxFont: 15, fillMax: 15, weight: 800, stretch: 0.7, italic: true });
+  });
+  it('keeps the estimated size within the row height and padding', () => {
+    // 大文字のみの見出し（墨 16 px → 推定 22 px）の行の高さ 17 px：17 + 余白 2 × 2 まで。
+    const look = textLook(block({ style: { ...style, font_px: 22 }, lines: [[10, 20, 100, 17]] }), 1);
+    expect([look.maxFont, look.fillMax]).toEqual([21, 21]);
+  });
+  it('keeps regular source text at the readable weight', () => {
+    expect(textLook(block({ style: { ...style, weight: 300 } }), 1).weight).toBe(500);
+  });
+  it('lets the user weight win over the source', () => {
+    expect(textLook(block({ style }), 1, 500).weight).toBe(500);
+  });
+  it('falls back to the row height and bold flag without an estimate', () => {
+    expect(textLook(block({ bold: true }), 1)).toEqual({ maxFont: 16 * 0.9, fillMax: undefined, weight: 700, stretch: 1, italic: false });
+  });
+  it('keeps vertical text at full width and upright', () => {
+    const look = textLook(block({ style, vertical: true }), 1);
+    expect([look.stretch, look.italic]).toEqual([1, false]);
+  });
+  it('writes the CSS font shorthand', () => {
+    expect(fontOf(textLook(block({ style }), 1), 100, 'serif')).toBe('italic 800 100px serif');
   });
 });

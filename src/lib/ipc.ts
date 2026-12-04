@@ -72,6 +72,10 @@ export interface LensBlock {
   align?: 'left' | 'center' | 'right';
   /** Source text looks bold; draw the translation bold too. */
   bold?: boolean;
+  /** 原文の書式の推定値（文字サイズ：取込み画像の px、ウェイト：CSS、字幅：長体で 1 未満）。 */
+  style?: { font_px: number; weight: number; stretch: number; italic: boolean };
+  /** ロゴ等の装飾文字：原文のまま表示（`same_language` も設定済み）。 */
+  decorative?: boolean;
   /** Source text rows `[x, y, w, h]` (captured-image px), top to bottom. */
   lines?: [number, number, number, number][];
   /**

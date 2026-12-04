@@ -5,7 +5,7 @@
  */
 
 import type { FlowLine, FlowResult } from './flow-layout';
-import { maskBands } from './lens-overlay';
+import { maskBands, textLook } from './lens-overlay';
 import type { LiveBox } from './live';
 import { DEFAULT_WINDOW_TEXT, fontWeight, type WindowText } from './window-text';
 
@@ -44,6 +44,9 @@ export interface StreamItem {
   background: Rgb;
   foreground: Rgb;
   bold: boolean;
+  /** CSS の font-weight（原文準拠・利用者の指定）。 */
+  weight: number;
+  italic: boolean;
   /** 書体名（空値：合成側の標準書体）。 */
   font: string;
   /** 枠・訳文の不透明度（0〜1）。 */
@@ -76,12 +79,16 @@ export function streamItems(
     const layout = b.pending ? undefined : layouts.get(b.rect.key);
     const x = b.rect.left;
     const y = b.rect.top + top;
+    // 字幅（長体）は行の文字列幅（text_width）へ反映済み：合成側が同一の幅へ縮小。
+    const look = textLook(b.block, dpr, style.weight === 'source' ? null : fontWeight(style.weight, false));
     return {
       rect: [px(x), px(y), px(b.rect.width), px(b.rect.height)],
       fills: maskBands(b.block, dpr).map((m) => [px(x), px(y + m.top), px(m.right), px(m.bottom - m.top)]),
       background: b.block.colors?.background ?? PAPER,
       foreground: b.block.colors?.foreground ?? INK,
-      bold: fontWeight(style.weight, b.block.bold) >= 700,
+      bold: look.weight >= 700,
+      weight: look.weight,
+      italic: look.italic,
       font: style.native,
       opacity: style.opacity,
       font_px: px(layout?.fontSize ?? 0),

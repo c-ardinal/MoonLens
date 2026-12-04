@@ -28,7 +28,7 @@ use crate::{
     },
     step_timing::{self, StepTiming},
     storage::Storage,
-    translate_plan,
+    text_style, translate_plan,
     translation_cache::{self, CachedTranslation, DiskCache, Lookup, TranslationCache},
 };
 
@@ -877,7 +877,18 @@ impl Pipeline {
         // 表の罫線：罫線越しの段落の連結の禁止・セルへの訳文の収容。
         let rules =
             crate::table_rules::Rules::of_pixels(rgba.width(), rgba.height(), rgba.as_raw(), 4);
-        let mut text_blocks = layout::group_lines_with(&lines, &rules);
+        // 各行の文字サイズ（墨の高さ基準）：中央揃えの題名と著者名等、枠の高さは
+        // 同程度でも文字の大きさが異なる行の連結を防止。
+        let sizes: Vec<(layout::BBox, f32)> = lines
+            .iter()
+            .filter(|l| l.text.trim().chars().count() >= 4 && l.bbox[2] > l.bbox[3])
+            .filter_map(|l| {
+                let c = layout::estimate_colors(&rgba, l.bbox);
+                let m = text_style::measure(&rgba, l.bbox, c)?;
+                Some((l.bbox, text_style::estimate(&m, &l.text, &[l.bbox]).font_px))
+            })
+            .collect();
+        let mut text_blocks = layout::group_lines_sized(&lines, &rules, &sizes);
         let height = img.height() as f32;
         let (view_top, view_bottom) =
             visible.map_or((0.0, height), |v| (v.y as f32, v.y as f32 + v.h as f32));
@@ -919,8 +930,10 @@ impl Pipeline {
         }
 
         let developer = self.settings.snapshot().developer.clone();
+        let readings = ocr_boxes_of(&lines, &text_blocks);
+        let decorative = decorative_blocks(&text_blocks, &readings);
         let mut ocr_boxes = match developer.enabled && developer.ocr_boxes {
-            true => ocr_boxes_of(&lines, &text_blocks),
+            true => readings,
             false => Vec::new(),
         }
         .into_iter();
@@ -929,7 +942,8 @@ impl Pipeline {
         let mut blocks: Vec<LensBlock> = text_blocks
             .iter()
             .zip(cells)
-            .map(|(b, cell)| {
+            .zip(decorative)
+            .map(|((b, cell), decorative)| {
                 // Colours and stroke weight are read from one row: the
                 // box of a paragraph may also hold a picture beside it.
                 // Of the rows in the picture: a scroll may have taken
@@ -960,6 +974,23 @@ impl Pipeline {
                 let bold = colors.is_some_and(|c| {
                     layout::looks_bold(&b.text, layout::stroke_ratio(&rgba, sample, c, row_height))
                 });
+                // 原文の書式（文字サイズ・ウェイト・字幅・斜体）。縦書きは対象外。
+                let metrics = colors
+                    .filter(|_| !b.vertical && !in_picture.lines.is_empty())
+                    .and_then(|c| text_style::measure(&rgba, sample, c));
+                // 字幅の推定は段落の全文と全行の幅の比：画像外の行が有る段落は対象外
+                // （表示中の行の幅のみでは長体と誤判定）。
+                let width_rows: &[layout::BBox] = match in_picture.lines.len() == b.lines.len() {
+                    true => &in_picture.lines,
+                    false => &[],
+                };
+                let style = metrics.map(|m| text_style::estimate(&m, &b.text, width_rows));
+                // 行の枠の外側へ続く墨（OCR の枠が切ったディセンダ等）：見本の行と段落の枠を
+                // 墨の範囲まで拡張（訳文の表示範囲・原文の消去範囲が文字の一部を欠く現象の防止）。
+                let b = &match metrics.map(|m| m.outside) {
+                    Some([up, down]) if up > 0.0 || down > 0.0 => grow_row(b, sample, up, down),
+                    _ => b.clone(),
+                };
                 let row_limits = colors
                     .map(|c| layout::row_limits(&rgba, b, c.background))
                     .unwrap_or_default();
@@ -1012,6 +1043,8 @@ impl Pipeline {
                     from_cache: false,
                     align: b.align,
                     bold,
+                    style,
+                    decorative,
                     lines: b.lines.clone(),
                     row_limits,
                     erase,
@@ -1028,6 +1061,7 @@ impl Pipeline {
             erase_time.get().as_secs_f64() * 1e3
         );
         table_size_groups(&mut blocks);
+        center_titles(&mut blocks, img.width() as f32);
         if let Some(v) = visible {
             v.to_window(&mut blocks);
         }
@@ -1068,6 +1102,7 @@ impl Pipeline {
         for b in &mut bundle.blocks {
             // 表のセルの型番・記号・数値（`CAL2_L`・`rw`・`0D`）は原文のまま。
             b.same_language = lang::already_in(&b.source, target)
+                || b.decorative
                 || (b.cell.is_some() && lang::looks_like_code(&b.source));
             b.translation = b.same_language.then(|| b.source.clone());
             b.from_cache = false;
@@ -1719,6 +1754,12 @@ pub struct LensBlock {
     /// セル内の唯一の段落：`bbox` はセル（[`Self::cell`]）と同一。塗りつぶしは罫線の手前まで。
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub fills_cell: bool,
+    /// 原文の書式の推定値（`None`：推定不可）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub style: Option<text_style::TextStyle>,
+    /// ロゴ等の装飾文字（大型かつ低信頼度の読取り）：訳文で上書きせず原文のまま。
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub decorative: bool,
     /// The OCR readings the block was made of, before rows were merged.
     /// Filled only while `developer.enabled` and `developer.ocr_boxes`, which
     /// draws them over the window.
@@ -1821,6 +1862,108 @@ pub struct OcrBox {
     /// `[x, y, w, h]`, the same pixels as the block's `bbox`.
     pub bbox: [f32; 4],
     pub confidence: f32,
+}
+
+/// 本文の行の高さ：段落の行の高さの下側の中央値（大型の文字が多い画面
+/// （ゲームのタイトル）でも本文の高さを基準へ）。
+fn body_height(blocks: &[layout::TextBlock]) -> f32 {
+    let mut heights: Vec<f32> = blocks.iter().map(|b| b.line_height).collect();
+    heights.sort_unstable_by(f32::total_cmp);
+    heights
+        .get(heights.len().saturating_sub(1) / 2)
+        .copied()
+        .unwrap_or(0.0)
+}
+
+/// 段落 `b` の行 `row` を上へ `up`・下へ `down` 拡張し、段落の枠も追従。
+fn grow_row(b: &layout::TextBlock, row: layout::BBox, up: f32, down: f32) -> layout::TextBlock {
+    let mut b = b.clone();
+    for r in b.lines.iter_mut().filter(|r| **r == row) {
+        *r = [r[0], r[1] - up, r[2], r[3] + up + down];
+    }
+    let top = b.bbox[1].min(row[1] - up);
+    let bottom = (b.bbox[1] + b.bbox[3]).max(row[1] + row[3] + down);
+    b.bbox = [b.bbox[0], top, b.bbox[2], bottom - top];
+    b
+}
+
+/// 中央揃えの 1 行（論文・文書・ゲームの題名、著者名等）：原文の行が紙面（全段落の
+/// 文字の範囲）の中央に位置し、左端が紙面の左端から明確に離れている。訳文を原文の
+/// 中央へ揃え、左右へ同じ幅まで伸長可能な枠へ拡大（訳文の長短に関わらず中央を維持）。
+/// 紙面の左端から始まる見出し・ラベルは開始位置へ準拠（対象外）。
+fn center_titles(blocks: &mut [LensBlock], image_width: f32) {
+    let shown = || blocks.iter().filter(|b| b.bbox[2] > 0.0 && !b.vertical);
+    let page_left = shown().map(|b| b.bbox[0]).fold(f32::INFINITY, f32::min);
+    let page_right = shown()
+        .map(|b| b.bbox[0] + b.bbox[2])
+        .fold(f32::NEG_INFINITY, f32::max);
+    let page = page_right - page_left;
+    if blocks.len() < 2 || page <= 0.0 {
+        return;
+    }
+    let centre = page_left + page / 2.0;
+    let titles: Vec<usize> = (0..blocks.len())
+        .filter(|&i| {
+            let b = &blocks[i];
+            let [x, _, w, h] = b.bbox;
+            b.lines.len() == 1
+                && !b.vertical
+                && !b.decorative
+                && b.cell.is_none()
+                && w <= page * 0.8
+                // 中央：紙面の幅の 2 %（または文字の高さの半分）以内。
+                && (x + w / 2.0 - centre).abs() <= (page * 0.02).max(h * 0.5)
+                // 紙面の左端からの字下げ：文字 1 字分かつ紙面の幅の 1 割以上。
+                && x - page_left >= h.max(page * 0.1)
+        })
+        .collect();
+    for i in titles {
+        let [x, y, w, h] = blocks[i].bbox;
+        let margin = h * 0.3;
+        // 同一の行の高さの範囲に重なる他の段落の手前まで。
+        let (mut left, mut right) = (margin, image_width - margin);
+        for (j, o) in blocks.iter().enumerate() {
+            let [ox, oy, ow, oh] = o.bbox;
+            if j == i || ow <= 0.0 || oy >= y + h || oy + oh <= y {
+                continue;
+            }
+            if ox + ow <= x {
+                left = left.max(ox + ow + margin);
+            } else if ox >= x + w {
+                right = right.min(ox - margin);
+            }
+        }
+        let room = (x - left).min(right - (x + w)).clamp(0.0, w * 0.5);
+        let b = &mut blocks[i];
+        b.bbox = [x - room, y, w + room * 2.0, h];
+        b.lines[0] = [
+            b.lines[0][0] - room,
+            b.lines[0][1],
+            b.lines[0][2] + room * 2.0,
+            b.lines[0][3],
+        ];
+        b.row_limits.clear();
+        b.align = layout::Align::Center;
+    }
+}
+
+/// ロゴ等の装飾文字の段落：1 行、読取りの信頼度 0.8 未満、かつ文字の高さが
+/// 画面内の段落の行の高さの中央値の 2 倍以上。装飾書体の誤読（`PeKMoN`）を
+/// 訳文で上書きすると判読性を損なうため、原文のまま表示。
+fn decorative_blocks(blocks: &[layout::TextBlock], readings: &[Vec<OcrBox>]) -> Vec<bool> {
+    let median = body_height(blocks);
+    blocks
+        .iter()
+        .zip(readings)
+        .map(|(b, r)| {
+            let confidence = r.iter().map(|o| o.confidence).fold(1.0, f32::min);
+            blocks.len() > 1
+                && b.line_count == 1
+                && !b.vertical
+                && confidence < 0.8
+                && b.line_height >= median * 2.0
+        })
+        .collect()
 }
 
 /// The OCR readings of each block: a reading belongs to the first block
@@ -2221,6 +2364,8 @@ mod table_tests {
             vertical: false,
             cell: Some(bbox),
             fills_cell: true,
+            style: None,
+            decorative: false,
         }
     }
 
@@ -2287,5 +2432,150 @@ mod table_tests {
         // 2 段落のセル：セルは保持、セルの全体への拡張は対象外。
         assert_eq!(cells[1], Some(([1.5, 51.5, 197.0, 47.0], false)));
         assert_eq!(cells[2], Some(([1.5, 51.5, 197.0, 47.0], false)));
+    }
+}
+
+#[cfg(test)]
+mod decorative_tests {
+    use super::*;
+
+    fn row(text: &str, h: f32) -> layout::TextBlock {
+        layout::TextBlock {
+            text: text.into(),
+            bbox: [0.0, 0.0, h * 4.0, h],
+            line_height: h,
+            line_count: 1,
+            align: layout::Align::Left,
+            lines: vec![[0.0, 0.0, h * 4.0, h]],
+            size_group: None,
+            vertical: false,
+        }
+    }
+
+    fn read(confidence: f32) -> Vec<OcrBox> {
+        vec![OcrBox {
+            bbox: [0.0; 4],
+            confidence,
+        }]
+    }
+
+    #[test]
+    fn a_large_misread_logo_keeps_its_source() {
+        // ゲームのタイトル画面：ロゴ（誤読・大型）、題名（大型・正読）、本文。
+        let blocks = [
+            row("PeKMoN", 126.0),
+            row("THE LAST FIRE RED", 86.0),
+            row("PRESS START", 25.0),
+            row("© 2021", 25.0),
+        ];
+        let readings = [read(0.66), read(0.96), read(1.0), read(0.98)];
+        assert_eq!(
+            decorative_blocks(&blocks, &readings),
+            [true, false, false, false]
+        );
+        // 本文と同程度の大きさの誤読は対象外（訳文で上書き）。
+        let small = [row("Setfings", 25.0), row("PRESS START", 25.0)];
+        assert_eq!(
+            decorative_blocks(&small, &[read(0.6), read(1.0)]),
+            [false, false]
+        );
+    }
+}
+
+#[cfg(test)]
+mod title_tests {
+    use super::*;
+
+    fn block(bbox: [f32; 4], on_picture: bool) -> LensBlock {
+        LensBlock {
+            bbox,
+            cell: None,
+            fills_cell: false,
+            style: None,
+            decorative: false,
+            line_height: bbox[3],
+            source: "x".into(),
+            translation: None,
+            colors: None,
+            same_language: false,
+            from_cache: false,
+            align: layout::Align::Left,
+            bold: false,
+            lines: vec![bbox],
+            row_limits: Vec::new(),
+            erase: on_picture.then(|| erase::ErasePatch {
+                rect: bbox.map(|v| v as i32),
+                image: String::new(),
+                foreground: [255, 255, 255],
+                outline: true,
+            }),
+            size_group: None,
+            vertical: false,
+            ocr: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn a_centred_title_is_centred_on_its_source() {
+        // ゲームのタイトル画面：中央の題名、左右のラベル。紙面 30〜660、中央 345。
+        let mut blocks = [
+            block([145.0, 300.0, 400.0, 80.0], true),
+            block([30.0, 470.0, 200.0, 25.0], false),
+            block([500.0, 470.0, 160.0, 25.0], false),
+        ];
+        center_titles(&mut blocks, 700.0);
+        let t = &blocks[0];
+        assert_eq!(t.align, layout::Align::Center);
+        // 左右の同じ幅（右の余地 700 − 24 − 545 = 131、左 145 − 24 = 121 の小さい側）
+        // だけ拡大、中央は不変。
+        assert_eq!(t.bbox, [24.0, 300.0, 642.0, 80.0]);
+        assert_eq!(t.lines[0], t.bbox);
+        assert_eq!(blocks[2].align, layout::Align::Left);
+    }
+
+    #[test]
+    fn a_paper_title_on_a_plain_page_is_centred_too() {
+        // 論文：中央の題名（無地の背景）、本文。
+        let mut blocks = [
+            block([200.0, 10.0, 300.0, 30.0], false),
+            block([50.0, 60.0, 600.0, 14.0], false),
+        ];
+        center_titles(&mut blocks, 700.0);
+        assert_eq!(blocks[0].align, layout::Align::Center);
+        assert_eq!(blocks[1].align, layout::Align::Left);
+    }
+
+    #[test]
+    fn a_heading_at_the_left_margin_keeps_its_start() {
+        let mut blocks = [
+            block([50.0, 10.0, 300.0, 30.0], false),
+            block([50.0, 60.0, 600.0, 14.0], false),
+        ];
+        center_titles(&mut blocks, 700.0);
+        assert_eq!(blocks[0].align, layout::Align::Left);
+        assert_eq!(blocks[0].bbox, [50.0, 10.0, 300.0, 30.0]);
+    }
+}
+
+#[cfg(test)]
+mod grow_row_tests {
+    use super::*;
+
+    #[test]
+    fn ink_below_the_row_box_grows_the_row_and_the_block() {
+        let rows = [[10.0, 0.0, 200.0, 20.0], [10.0, 30.0, 180.0, 20.0]];
+        let b = layout::TextBlock {
+            text: "x".into(),
+            bbox: [10.0, 0.0, 200.0, 50.0],
+            line_height: 20.0,
+            line_count: 2,
+            align: layout::Align::Left,
+            lines: rows.to_vec(),
+            size_group: None,
+            vertical: false,
+        };
+        let g = grow_row(&b, rows[1], 0.0, 6.0);
+        assert_eq!(g.lines, vec![rows[0], [10.0, 30.0, 180.0, 26.0]]);
+        assert_eq!(g.bbox, [10.0, 0.0, 200.0, 56.0]);
     }
 }
