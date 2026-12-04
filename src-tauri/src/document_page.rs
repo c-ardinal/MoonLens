@@ -111,8 +111,8 @@ fn split_by_rules(line: &PageLine, rules: &Rules) -> Vec<PageLine> {
 type FontFace = (Option<u16>, Option<bool>);
 
 /// 片の集合の書式：最大の文字サイズ、主体（文字数の最多）の太さ・斜体。
-/// 上付き・下付き等の小さな片は主体の対象外。太さ・斜体の判定不可：無し（画像からの推定値を使用、
-/// 他セルの書式の非波及）。文字サイズの判定不可：行全体の値。
+/// 上付き・下付き等の小さな片は主体の対象外。書体名の判定不可の片も集計し、主体の場合は
+/// 太さ・斜体＝無し（画像からの推定値を使用、他セルの書式の非波及）。文字サイズの判定不可：行全体の値。
 fn font_of(parts: &[&LinePart], line: &PageLine) -> (Option<f32>, Option<u16>, Option<bool>) {
     let size = parts
         .iter()
@@ -122,9 +122,6 @@ fn font_of(parts: &[&LinePart], line: &PageLine) -> (Option<f32>, Option<u16>, O
         .or(line.size);
     let mut fonts: Vec<(FontFace, usize)> = Vec::new();
     for p in parts {
-        if p.weight.is_none() && p.italic.is_none() {
-            continue;
-        }
         if let (Some(s), Some(max)) = (p.size, size) {
             if s < max * 0.85 {
                 continue;
@@ -137,11 +134,11 @@ fn font_of(parts: &[&LinePart], line: &PageLine) -> (Option<f32>, Option<u16>, O
             None => fonts.push((key, chars)),
         }
     }
-    let main = fonts.iter().max_by_key(|(_, n)| *n).map(|(k, _)| *k);
-    match main {
-        Some((weight, italic)) => (size, weight, italic),
-        None => (size, None, None),
-    }
+    let (weight, italic) = fonts
+        .iter()
+        .max_by_key(|(_, n)| *n)
+        .map_or((None, None), |(k, _)| *k);
+    (size, weight, italic)
 }
 
 /// 要求の付帯情報。
@@ -364,7 +361,7 @@ mod tests {
                 part("Address", 10.0, 35.0, Some(700)),
                 part(" 13", 60.0, 20.0, Some(400)),
                 part(" Calibration", 110.0, 50.0, None),
-                part(" Register", 162.0, 28.0, None),
+                part(" Register", 162.0, 28.0, Some(700)),
             ],
             size: Some(12.0),
             weight: Some(700),
@@ -376,7 +373,7 @@ mod tests {
         assert_eq!(texts, ["Address", "13", "Calibration Register"]);
         assert_eq!(got[2].bbox, [110.0, 20.0, 80.0, 14.0]);
         // セルごとの書式：セル内の片から再判定（行全体の太字の非波及）。
-        // 書体名の判定不可のセル：無し（画像からの推定値を使用）。
+        // 書体名の判定不可の片の主体のセル：無し（画像からの推定値を使用）。
         let weights: Vec<Option<u16>> = cells.iter().map(|c| c.weight).collect();
         assert_eq!(weights, [Some(700), Some(400), None]);
         assert_eq!(cells[2].italic, None);
