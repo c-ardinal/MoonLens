@@ -166,7 +166,9 @@ fn os_version() -> Option<(u32, u32)> {
     if rc != 0 {
         return None;
     }
-    let text = std::str::from_utf8(&buf[..len]).ok()?.trim_end_matches('\0');
+    let text = std::str::from_utf8(&buf[..len])
+        .ok()?
+        .trim_end_matches('\0');
     parse_os_version(text)
 }
 
