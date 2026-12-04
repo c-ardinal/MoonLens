@@ -15,7 +15,8 @@ on:
   push:
     tags: ['v*']
   # Package builds for a PR, on demand: label the PR
-  # `installer:windows` (portable zip) and/or `installer:macos` (dmg).
+  # `installer:windows` (portable zip), `installer:macos` (dmg) and/or
+  # `installer:macos-intel` (Intel Mac dmg, test builds only).
   # Nothing is published; the packages are kept as run artifacts for
   # 7 days. Used for test
   # builds of unreleased work and to dry-run changes to this file.
@@ -72,6 +73,9 @@ jobs:
           # "Portable zip" step), so there is nothing for the bundler.
           windows='{"name":"windows","os":"windows-latest","bundle":""}'
           macos='{"name":"macos","os":"macos-latest","bundle":"app,dmg"}'
+          # Intel Macs: a test build for PRs only (`installer:macos-intel`),
+          # never part of a release.
+          macos_intel='{"name":"macos-intel","os":"macos-15-intel","bundle":"app,dmg"}'
           if [ "$EVENT" != pull_request ]; then
             list="$linux,$windows,$macos"
           elif [ "$ACTION" = labeled ] && [ "${ADDED#installer:}" = "$ADDED" ]; then
@@ -80,6 +84,7 @@ jobs:
             list=""
             if echo "$LABELS" | grep -q '"installer:windows"'; then list="$windows"; fi
             if echo "$LABELS" | grep -q '"installer:macos"'; then list="${list:+$list,}$macos"; fi
+            if echo "$LABELS" | grep -q '"installer:macos-intel"'; then list="${list:+$list,}$macos_intel"; fi
           fi
           echo "matrix=[$list]" >> "$GITHUB_OUTPUT"
           echo "Build matrix: [$list]"
@@ -257,8 +262,14 @@ jobs:
           cache-targets: false
 
       - uses: taiki-e/install-action@v2
+        if: matrix.name != 'macos-intel'
         with:
           tool: cargo-about
+      # No prebuilt cargo-about for Intel Macs: the action's source
+      # fallback builds it without the `cli` feature (no binary).
+      - name: cargo-about from source (macos-intel)
+        if: matrix.name == 'macos-intel'
+        run: cargo install cargo-about --locked --features cli
 
       # `tauri build` runs `npm run build` itself (beforeBuildCommand),
       # so there is no separate frontend build step here.
@@ -277,7 +288,7 @@ jobs:
       # APPLE_SIGNING_IDENTITY would override the ad-hoc identity ("-")
       # in tauri.conf.json, so export only the non-empty ones.
       - name: Apple signing secrets (macos)
-        if: matrix.name == 'macos'
+        if: startsWith(matrix.name, 'macos')
         shell: bash
         env:
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
@@ -319,7 +330,7 @@ jobs:
       # starts on (`minimumSystemVersion`): a native part built for a
       # newer release would fail only on an older Mac.
       - name: Check the minimum macOS of the binaries (macos)
-        if: matrix.name == 'macos'
+        if: startsWith(matrix.name, 'macos')
         shell: bash
         run: |
           want=$(node -p "require('./src-tauri/tauri.conf.json').bundle.macOS.minimumSystemVersion")
@@ -371,10 +382,10 @@ jobs:
           retention-days: 7
 
       - name: Keep the package (dry run, macos)
-        if: github.event_name == 'pull_request' && matrix.name == 'macos'
+        if: github.event_name == 'pull_request' && startsWith(matrix.name, 'macos')
         uses: actions/upload-artifact@v4
         with:
-          name: moonlens-macos-installers
+          name: moonlens-${{ matrix.name }}-installers
           path: src-tauri/target/release/bundle/dmg/*.dmg
           if-no-files-found: error
           retention-days: 7
