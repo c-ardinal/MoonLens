@@ -146,7 +146,7 @@
   let display = $state<DisplayMode>(DEFAULT_DISPLAY);
   let dpr = $state(typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1);
   let vw = $state(typeof window !== 'undefined' ? window.innerWidth : 0);
-  const boxes = $derived(liveBoxes(blocks, hidden, dpr, vw * dpr));
+  const boxes = $derived(liveBoxes(blocks, hidden, dpr, vw * dpr, busy || translating));
   /** 開発者設定：文字認識の検出枠の重畳（`OcrBoxes.svelte`）。 */
   let ocrBoxes = $state(false);
   const hasText = $derived(!!(source?.trim() || translation.trim()));

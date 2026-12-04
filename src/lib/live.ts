@@ -64,7 +64,9 @@ export interface LiveBox {
 
 /**
  * Boxes to paint: blocks with an area, not already in the target
- * language and not hidden as stale.
+ * language and not hidden as stale. A block without a translation is
+ * painted (pending) only while the translation is still running: after
+ * it ended or failed, its source stays visible.
  */
 export function liveBoxes(
   blocks: LensBlock[],
@@ -72,12 +74,15 @@ export function liveBoxes(
   dpr: number,
   /** Width of the region in capture pixels. */
   regionWidth = Infinity,
+  /** The translation of these blocks is still running. */
+  translating = true,
 ): LiveBox[] {
   const origin = { x: 0, y: 0, w: 0, h: 0 };
   const out: LiveBox[] = [];
   blocks.forEach((b, i) => {
     if (hidden.has(i) || b.same_language || b.bbox[2] <= 0 || b.bbox[3] <= 0)
       return;
+    if (b.translation == null && !translating) return;
     const r = blockCssRect(b, origin, dpr);
     out.push({
       block: b,
