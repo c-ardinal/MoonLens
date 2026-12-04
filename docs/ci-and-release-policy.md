@@ -233,6 +233,12 @@ macOS multiplier no longer applies. Since `v0.1.0-rc.1` every tag also
 builds `macos-latest` (Apple silicon, `app,dmg`); on a PR, label
 `installer:macos` (see above).
 
+Intel Macs: label a PR `installer:macos-intel` to build an x86_64 dmg
+on `macos-15-intel` (artifact `moonlens-macos-intel-installers`). A test
+build for checking on an Intel Mac only: tags never build it and the
+release ships Apple silicon only. ONNX Runtime has no Intel Mac build,
+so OCR there runs on rten.
+
 - Ad-hoc signed (`bundle.macOS.signingIdentity: "-"`): Gatekeeper asks
   once ("Open Anyway"), no "damaged" error. Apple secrets, when added,
   are exported only if non-empty and replace the ad-hoc identity.
