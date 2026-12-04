@@ -84,7 +84,7 @@ export interface TextLook {
 
 /**
  * 原文に準拠した訳文の書式。`weight`：利用者の指定（null：原文準拠）。
- * 原文の細字・標準（400 以下）は判読性のため 500。縦書きの原文は字幅・斜体の対象外。
+ * 原文の細字（400 未満）は判読性のため 400。縦書きの原文は字幅・斜体の対象外。
  * 推定の文字サイズは行の高さ＋上下の余白まで（大文字のみの原文は墨の高さが 1em 未満のため、
  * 字面の大きな訳文（漢字・かな等）が描画範囲の上下で欠ける現象の防止）。
  */
@@ -96,7 +96,7 @@ export function textLook(block: LensBlock, scale: number, weight: number | null 
   return {
     maxFont,
     fillMax: s ? maxFont : undefined,
-    weight: weight ?? (s ? Math.max(500, s.weight) : block.bold ? 700 : 500),
+    weight: weight ?? (s ? Math.max(400, s.weight) : block.bold ? 700 : 500),
     stretch: block.vertical ? 1 : (s?.stretch ?? 1),
     italic: !block.vertical && !!s?.italic
   };
