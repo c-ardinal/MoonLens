@@ -1,1 +1,0 @@
-- Settings: the log level moved from System > Advanced to the hidden Developer group; its config.toml key `privacy.log_level` is now `developer.log_level` and existing files are upgraded automatically.

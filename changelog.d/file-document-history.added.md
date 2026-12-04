@@ -1,1 +1,0 @@
-- File translation: a translated PDF or set of images is kept in history as one entry per file, with every translated paragraph listed by page; it can be copied or exported as text.

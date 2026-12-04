@@ -1,2 +1,0 @@
-- History, text translation and file translation: the engine id ("llamacpp") and the local / cloud mark are gone. An info button shows the translation model, the languages and conversation mode of a recorded audio / file run, and the time taken on demand.
-- File translation subtitles (video / audio files) are recorded as "File translation" under the "File" tab instead of "Audio translation"; their details name the file.

@@ -1,1 +1,0 @@
-- Diagnostics export in the developer settings: one zip with a summary (version, OS, CPU, RAM, GPUs, GPU probe result, WebView and Visual C++ runtime versions, current usage, and each loaded model with the device it runs on), `config.toml` and the logs. Your user folder is written as `~` in every file. Nothing is sent anywhere.

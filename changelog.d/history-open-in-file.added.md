@@ -1,1 +1,0 @@
-- History: "Open in File Translation" on image, PDF and audio/video entries shows the saved result again in File Translation without translating it again. Entries whose file was moved, deleted or changed, and entries from earlier versions, stay text only.

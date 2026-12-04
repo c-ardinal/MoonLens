@@ -1,1 +1,0 @@
-- Developer settings: a Loaded models page lists each model in memory with where it runs (GPU and layers on it, Vulkan, DirectML or CPU), its memory and GPU memory, and whether it is working, waiting or unused, with buttons to free one model or all of them now.

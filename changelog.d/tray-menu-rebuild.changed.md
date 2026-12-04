@@ -1,1 +1,0 @@
-- Rebuilt the tray menu around the current features: window translation (with pause/resume and layout sets: save and restore), audio translation and conversation, file translation, text translation, history and settings.

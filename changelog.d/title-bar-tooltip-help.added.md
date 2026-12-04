@@ -1,1 +1,0 @@
-- Title bar buttons and menu items in the Window Translation and Audio Translation windows now show a tooltip with the feature name on the first line and a short description below it (for example, the difference between the Subtitles and UI read modes).

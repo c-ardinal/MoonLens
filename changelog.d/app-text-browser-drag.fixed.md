@@ -1,1 +1,0 @@
-- Window translation: reading text directly from apps no longer interferes with using the app underneath (e.g. dragging a browser window); apps are asked for text only after about a second without mouse or keyboard input, and only around the window.

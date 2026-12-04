@@ -20,15 +20,16 @@ import { existsSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-// Keep a Changelog order; "Performance" is this project's addition.
+// Keep a Changelog order; "performance" is this project's addition.
+// Headings are Japanese, like the entries and the release notes.
 export const SECTIONS = [
-  ['added', 'Added'],
-  ['changed', 'Changed'],
-  ['deprecated', 'Deprecated'],
-  ['removed', 'Removed'],
-  ['performance', 'Performance'],
-  ['fixed', 'Fixed'],
-  ['security', 'Security'],
+  ['added', '追加'],
+  ['changed', '変更'],
+  ['deprecated', '非推奨'],
+  ['removed', '削除'],
+  ['performance', '性能改善'],
+  ['fixed', '修正'],
+  ['security', 'セキュリティ'],
 ];
 const SECTION_KEYS = SECTIONS.map(([k]) => k);
 const NAME_RE = /^([a-z0-9][a-z0-9-]*)\.([a-z]+)\.md$/;

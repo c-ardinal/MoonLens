@@ -1,1 +1,0 @@
-- Maximize / restore button on the main window title bar (previously only double-clicking the title bar maximized it).

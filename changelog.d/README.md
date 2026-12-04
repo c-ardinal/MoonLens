@@ -14,8 +14,10 @@ node scripts/changelog.mjs new fixed lens-capture-exclusion
 - ファイル名：`<slug>.<section>.md`
   - `slug`：英小文字・数字・`-` のみ。ブランチの主題など、他 PR と重複しない名称。
   - `section`：`added` / `changed` / `deprecated` / `removed` / `performance` / `fixed` / `security`
-- 本文：`- ` 始まりの Markdown 箇条書き（英語、既存 CHANGELOG と同一の書式）。見出し不可。
+- 本文：`- ` 始まりの Markdown 箇条書き。日本語で記述し、文体規則（CLAUDE.md「文体」）を適用。見出し不可。
   1 ファイルに複数項目も可。
+- 記述対象は利用者から見た変更のみ。画面上の機能名で記述し、内部の設定キー・実装・開発経緯は不記載。
+- 未公開の機能の修正・仕様変更は、該当機能の既存断片の編集で対応（新規の断片は不要）。
 - 利用者に見えない変更（リファクタリング、CI、テストのみ等）は断片不要。
 - 既存断片の修正は同一ファイルの編集で対応（他 PR と競合しない限り自由）。
 

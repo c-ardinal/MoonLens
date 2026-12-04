@@ -1,1 +1,0 @@
-- New setting Appearance › Date format (Y/M/D, Y-M-D, M/D/Y, D/M/Y), independent of the display language; used for history details.

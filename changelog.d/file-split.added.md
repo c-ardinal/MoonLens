@@ -1,1 +1,0 @@
-- File translation: drag the border between the file and the translation to change their widths. The share is kept per kind (image, PDF, video, audio) in `config.toml` and restored at any window size; double-click the border to restore the default.

@@ -1,1 +1,0 @@
-- History stays fast with many entries or very long translations: the list loads only a preview of each entry and draws only the rows on screen, and long details are drawn as they scroll into view.

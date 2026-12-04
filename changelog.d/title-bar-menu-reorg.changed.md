@@ -1,1 +1,0 @@
-- Translation window title bars: action buttons stay on the bar, while settings (on/off and choice items) are listed by name in the ⋮ menu, where on/off items show a switch at the right edge.

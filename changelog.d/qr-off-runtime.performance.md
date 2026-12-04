@@ -1,1 +1,0 @@
-- QR code detection runs on a worker thread instead of the async runtime, so other windows and commands stay responsive while a large capture is searched (about 130 ms on a 4K screen).

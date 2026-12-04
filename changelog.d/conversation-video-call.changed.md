@@ -1,1 +1,0 @@
-- Conversation lines follow chat apps: your speech on the right, the other person's on the left.

@@ -1,1 +1,0 @@
-- The home screen scales up as a whole in large windows: the magic circle, the info column and all text keep their proportions instead of leaving wide empty space (pixel sizes stay whole multiples, so nothing blurs).

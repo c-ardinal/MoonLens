@@ -1,1 +1,0 @@
-- Window and file translation: new "Interlinear" display mode places a small translation in the gap under (or above) each source line, like ruby text, without covering the source. Paragraphs whose line gaps are too tight show their translation in a balloon on hover instead.

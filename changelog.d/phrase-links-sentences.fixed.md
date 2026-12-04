@@ -1,3 +1,0 @@
-- Phrase links: long texts no longer highlight unrelated words or the same word in another sentence; links are now matched sentence by sentence.
-- Phrase links: links for History entries are saved with the entry and reused instead of being computed again.
-- Settings: the Phrase links model row now uses the same selectable model list as the other model roles.

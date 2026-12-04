@@ -1,1 +1,0 @@
-- Window translation and audio translation windows no longer turn dark grey instead of see-through now and then. The main window's background colour could override their transparency depending on which stylesheet loaded last.

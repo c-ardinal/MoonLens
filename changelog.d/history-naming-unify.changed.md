@@ -1,4 +1,0 @@
-- History: the details no longer repeat the kind shown in the list. "Window translation (continuous)" is merged into "Window translation"; image and PDF entries are now "File translation" under a "File" tab.
-- History: the right-click Copy item is a sub-menu (translation / source / both), like Export.
-- Wording unified across history, file translation and text translation ("Both", "Export SRT", "Export text", "Copy translation", "Target language"); the clear-all dialog uses the shared buttons.
-- Home "Recent" shows the entry kind and a relative time.

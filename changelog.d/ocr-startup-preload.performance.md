@@ -1,1 +1,0 @@
-- The text recogniser now loads, and on a GPU measures its backends, right after startup, so the first window translation no longer waits several seconds for it.
