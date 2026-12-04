@@ -872,6 +872,7 @@ mod tests {
             sha256: Box::leak(sha256(&zip).into_boxed_str()),
             members: &[("pkg/capi/lib.bin", "lib.bin")],
             library: "lib.bin",
+            min_os: None,
         };
         let dir = tempfile::tempdir().unwrap();
         verify_and_unpack(&zip, &package, dir.path()).unwrap();
@@ -888,6 +889,7 @@ mod tests {
             sha256: "00",
             members: &[("pkg/capi/lib.bin", "lib.bin")],
             library: "lib.bin",
+            min_os: None,
         };
         let dir = tempfile::tempdir().unwrap();
         assert!(verify_and_unpack(&zip, &package, dir.path()).is_err());
@@ -902,6 +904,7 @@ mod tests {
             sha256: Box::leak(sha256(&zip).into_boxed_str()),
             members: &[("pkg/capi/lib.bin", "lib.bin")],
             library: "lib.bin",
+            min_os: None,
         };
         let dir = tempfile::tempdir().unwrap();
         assert!(verify_and_unpack(&zip, &package, dir.path()).is_err());
