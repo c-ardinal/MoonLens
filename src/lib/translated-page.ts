@@ -2,8 +2,9 @@
  * 翻訳済みのページ画像：原画像へ訳文を重ね描き（画面の重ね表示と同一の配置）。
  * 配置の計算（`pageLayout`）は純粋関数、描画（`paintTranslatedPage`）は canvas。
  */
-import type { CaptureFlowResult, LensBlock } from '$lib/ipc';
-import { flowColumns, flowLayout, wordCap, writesVertically, type FlowResult, type Row } from '$lib/flow-layout';
+import type { CaptureFlowResult } from '$lib/ipc';
+import type { FlowResult } from '$lib/flow-layout';
+import { flowPlan, paintsBlock, placeWithCap } from '$lib/block-flow';
 import {
   blockCssRect,
   blockPaint,
@@ -39,22 +40,6 @@ export interface BlockLayout {
 /** 字幅の計測（フォントサイズ 1 px の幅、字幅の倍率は適用前）。 */
 export type MeasureFor = (look: TextLook) => (text: string) => number;
 
-function rowsOf(b: LensBlock, scale: number): Row[] {
-  const [bx, by] = b.bbox;
-  // 箱の余白（描画先の画素、画面の重ね表示と同一）。
-  const PAD = padOf(b);
-  return (b.lines ?? []).map(([x, y, w, h], i) => {
-    const limit = b.row_limits?.[i];
-    return {
-      left: (x - bx) / scale + PAD,
-      top: (y - by) / scale + PAD,
-      width: w / scale,
-      height: h / scale,
-      ...(limit == null ? {} : { limit: (limit - bx) / scale + PAD })
-    };
-  });
-}
-
 /**
  * ページの全ブロックの配置。`scale`：結果の座標（取込み画像の画素）÷描画先の画素。
  * 同一の字形の見出し群（`size_group`）は画面と同一の共通サイズ。
@@ -65,42 +50,26 @@ export function pageLayout(result: CaptureFlowResult, scale: number, measureFor:
   const crop = { x: 0, y: 0, w: imageW, h: imageH };
   const drawn = blocks
     .map((b, i) => ({ b, i }))
-    .filter(({ b }) => b.bbox[2] > 0 && !b.same_language && b.translation != null && b.translation.trim() !== '');
+    .filter(({ b }) => paintsBlock(b, false) && b.translation?.trim());
 
-  const plan = drawn.map(({ b, i }) => {
+  const planned = drawn.map(({ b, i }) => {
     const text = b.translation ?? '';
     const look = textLook(b, scale);
     const plain = measureFor(look);
     const measure = (t: string) => plain(t) * look.stretch;
-    const columns = !!b.vertical && writesVertically(text);
-    const across = !!b.vertical && !columns;
-    const PAD = padOf(b);
-    const width = b.bbox[2] / scale + PAD * 2;
-    const height = b.bbox[3] / scale + PAD * 2;
-    const maxFont = look.maxFont;
-    const options = {
-      width,
-      height,
-      rows: across ? [] : rowsOf(b, scale),
-      align: across ? 'center' : (b.align ?? 'left'),
-      maxFont: across ? Math.min(maxFont, wordCap(text, width - PAD * 2, measure)) : maxFont,
-      fillMax: look.fillMax,
-      grow: b.vertical ? 0 : growRoom(blocks, i, imageW) / scale,
-      measure
-    } as const;
-    const flow = columns ? flowColumns : flowLayout;
-    const fit = flow(text, options);
-    return { b, i, text, look, flow, options, fit, across };
+    const plan = flowPlan({ block: b, text, scale, look, measure, grow: growRoom(blocks, i, imageW) / scale });
+    const fit = plan.flow(text, plan.options);
+    return { b, i, text, look, plan, fit };
   });
 
   const fits = new Map<string, FittedSize>(
-    plan.map((p) => [String(p.i), { group: sizeGroupKey(p.b), fit: p.fit.fontSize }])
+    planned.map((p) => [String(p.i), { group: sizeGroupKey(p.b), fit: p.fit.fontSize }])
   );
   const caps = groupFontCaps(fits);
 
-  return plan.map((p) => {
+  return planned.map((p) => {
     const cap = caps.get(String(p.i));
-    const layout = cap != null && cap < p.fit.fontSize ? p.flow(p.text, { ...p.options, maxFont: cap, fillMax: cap }) : p.fit;
+    const layout = placeWithCap(p.text, p.plan, p.fit, cap);
     return {
       rect: blockCssRect(p.b, crop, scale),
       paint: blockPaint(p.b, scale),

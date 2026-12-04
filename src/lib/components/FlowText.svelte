@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { LensBlock } from '$lib/ipc';
-  import { flowColumns, flowLayout, wordCap, writesVertically, type FlowResult, type Row } from '$lib/flow-layout';
+  import type { FlowResult } from '$lib/flow-layout';
+  import { flowPlan, placeWithCap } from '$lib/block-flow';
   import { fontOf, padOf, textLook } from '$lib/lens-overlay';
 
   // Translation laid over the source rows of one block (Lens style). The
@@ -51,53 +52,20 @@
   // 原文準拠の書式（文字サイズの上限・ウェイト・字幅・斜体）。
   const look = $derived(textLook(block, scale, weight));
 
-  // Vertical source text (縦書き): a Japanese or Chinese translation runs
-  // down the source columns; any other is written across the box.
-  const columns = $derived(!!block.vertical && writesVertically(text));
-
-  function rowsOf(b: LensBlock): Row[] {
-    const [bx, by] = b.bbox;
-    return (b.lines ?? []).map(([x, y, w, h], i) => {
-      const limit = b.row_limits?.[i];
-      return {
-        left: (x - bx) / scale + pad,
-        top: (y - by) / scale + pad,
-        width: w / scale,
-        height: h / scale,
-        ...(limit == null ? {} : { limit: (limit - bx) / scale + pad })
-      };
-    });
-  }
-
   $effect(() => {
     // Reading fontFamily here lays the text out again for a new family.
     if (!host || !fontFamily) return;
-    const width = block.bbox[2] / scale + pad * 2;
-    const height = block.bbox[3] / scale + pad * 2;
     const cs = getComputedStyle(host);
     canvas ??= document.createElement('canvas');
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
     // Measure at 100 px and scale: widths are linear in the font size.
     ctx.font = fontOf(look, 100, cs.fontFamily);
-    const across = !!block.vertical && !columns;
     // 長体：字幅を原文の倍率で縮小（描画は行単位の横方向の縮小）。
     const measure = (t: string) => (ctx.measureText(t).width / 100) * look.stretch;
-    const maxFont = look.maxFont;
-    const options = {
-      width,
-      height,
-      rows: across ? [] : rowsOf(block),
-      align: across ? 'center' : (block.align ?? 'left'),
-      maxFont: across ? Math.min(maxFont, wordCap(text, width - pad * 2, measure)) : maxFont,
-      fillMax: look.fillMax,
-      grow: block.vertical ? 0 : grow,
-      measure
-    } as const;
-    const flow = columns ? flowColumns : flowLayout;
-    const fit = flow(text, options);
-
-    const placed = fontCap < fit.fontSize ? flow(text, { ...options, maxFont: fontCap, fillMax: fontCap }) : fit;
+    const plan = flowPlan({ block, text, scale, look, measure, grow, pad });
+    const fit = plan.flow(text, plan.options);
+    const placed = placeWithCap(text, plan, fit, fontCap);
     layout = placed;
     onlayout?.(placed, fit.fontSize);
   });
