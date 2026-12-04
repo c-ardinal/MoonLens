@@ -108,7 +108,8 @@ fn split_by_rules(line: &PageLine, rules: &Rules) -> Vec<PageLine> {
 }
 
 /// 片の集合の書式：最大の文字サイズ、主体（文字数の最多）の太さ・斜体。
-/// 上付き・下付き等の小さな片は主体の対象外。判定不可の項目は行全体の値。
+/// 上付き・下付き等の小さな片は主体の対象外。太さ・斜体の判定不可：無し（画像からの推定値を使用、
+/// 他セルの書式の非波及）。文字サイズの判定不可：行全体の値。
 fn font_of(parts: &[&LinePart], line: &PageLine) -> (Option<f32>, Option<u16>, Option<bool>) {
     let size = parts
         .iter()
@@ -136,7 +137,7 @@ fn font_of(parts: &[&LinePart], line: &PageLine) -> (Option<f32>, Option<u16>, O
     let main = fonts.iter().max_by_key(|(_, n)| *n).map(|(k, _)| *k);
     match main {
         Some((weight, italic)) => (size, weight, italic),
-        None => (size, line.weight, line.italic),
+        None => (size, None, None),
     }
 }
 
@@ -359,7 +360,7 @@ mod tests {
             parts: vec![
                 part("Address", 10.0, 35.0, Some(700)),
                 part(" 13", 60.0, 20.0, Some(400)),
-                part(" Calibration", 110.0, 50.0, Some(400)),
+                part(" Calibration", 110.0, 50.0, None),
                 part(" Register", 162.0, 28.0, None),
             ],
             size: Some(12.0),
@@ -372,8 +373,10 @@ mod tests {
         assert_eq!(texts, ["Address", "13", "Calibration Register"]);
         assert_eq!(got[2].bbox, [110.0, 20.0, 80.0, 14.0]);
         // セルごとの書式：セル内の片から再判定（行全体の太字の非波及）。
+        // 書体名の判定不可のセル：無し（画像からの推定値を使用）。
         let weights: Vec<Option<u16>> = cells.iter().map(|c| c.weight).collect();
-        assert_eq!(weights, [Some(700), Some(400), Some(400)]);
+        assert_eq!(weights, [Some(700), Some(400), None]);
+        assert_eq!(cells[2].italic, None);
         assert!(cells.iter().all(|c| c.size == Some(12.0)));
     }
 

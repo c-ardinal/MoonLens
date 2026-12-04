@@ -205,6 +205,14 @@ describe('buildLines fonts', () => {
     ]);
     expect(lines[0]).toMatchObject({ size: 10, weight: 700, italic: false });
   });
+  it('leaves out small pieces measured against the finished line, whatever their order', () => {
+    const { lines } = buildLines([
+      piece('123', 0, { weight: 700, italic: false }, 7),
+      piece('x', 20, { weight: 400, italic: true })
+    ]);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toMatchObject({ size: 10, weight: 400, italic: true });
+  });
   it('omits what the font name does not tell', () => {
     const { lines } = buildLines([piece('Unknown font', 0, { weight: null, italic: null })]);
     expect(lines[0].size).toBe(10);

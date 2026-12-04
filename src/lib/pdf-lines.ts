@@ -130,8 +130,8 @@ interface Building {
   baseline: number;
   size: number;
   parts: LinePart[];
-  /** フォント別の文字数（主体のフォントの判定）。 */
-  fonts: Map<string, { font: FontStyle; chars: number }>;
+  /** フォントの判明した片（主体のフォントの判定、行の完成後に集計）。 */
+  fonts: { font: FontStyle; size: number; chars: number }[];
 }
 
 /** テキスト層の組立結果。 */
@@ -153,13 +153,22 @@ function countChars(s: string): number {
   return s.replace(/\s+/g, '').length;
 }
 
-/** 行の主体のフォントの集計（上付き・下付き等の小さな片は対象外）。 */
+/** 片のフォントの記録。 */
 function countFont(line: Building, p: TextPiece): void {
-  if (!p.font || p.size < line.size * 0.85) return;
-  const key = `${p.font.weight}:${p.font.italic}`;
-  const entry = line.fonts.get(key) ?? { font: p.font, chars: 0 };
-  entry.chars += countChars(p.text);
-  line.fonts.set(key, entry);
+  if (p.font) line.fonts.push({ font: p.font, size: p.size, chars: countChars(p.text) });
+}
+
+/** 行の主体（文字数の最多）のフォント。上付き・下付き等の小さな片（完成後の行の最大の文字サイズ基準）は対象外。 */
+function mainFont(line: Building): FontStyle | undefined {
+  const votes = new Map<string, { font: FontStyle; chars: number }>();
+  for (const f of line.fonts) {
+    if (f.size < line.size * 0.85) continue;
+    const key = `${f.font.weight}:${f.font.italic}`;
+    const entry = votes.get(key) ?? { font: f.font, chars: 0 };
+    entry.chars += f.chars;
+    votes.set(key, entry);
+  }
+  return [...votes.values()].sort((a, b) => b.chars - a.chars)[0]?.font;
 }
 
 /** 文字列片（読込器の出力順）から行を組立。 */
@@ -177,7 +186,7 @@ export function buildLines(pieces: TextPiece[]): PageText {
       const bbox: PageLine['bbox'] = [cur.left, cur.top, cur.right - cur.left, cur.bottom - cur.top];
       const line: PageLine = cur.parts.length > 1 ? { text, bbox, parts: cur.parts } : { text, bbox };
       line.size = cur.size;
-      const main = [...cur.fonts.values()].sort((a, b) => b.chars - a.chars)[0]?.font;
+      const main = mainFont(cur);
       if (main?.weight != null) line.weight = main.weight;
       if (main?.italic != null) line.italic = main.italic;
       lines.push(line);
@@ -228,7 +237,7 @@ export function buildLines(pieces: TextPiece[]): PageText {
         baseline: p.y,
         size: p.size,
         parts: [partOf(p, p.text)],
-        fonts: new Map()
+        fonts: []
       };
       countFont(cur, p);
     }
