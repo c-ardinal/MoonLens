@@ -262,8 +262,14 @@ jobs:
           cache-targets: false
 
       - uses: taiki-e/install-action@v2
+        if: matrix.name != 'macos-intel'
         with:
           tool: cargo-about
+      # No prebuilt cargo-about for Intel Macs: the action's source
+      # fallback builds it without the `cli` feature (no binary).
+      - name: cargo-about from source (macos-intel)
+        if: matrix.name == 'macos-intel'
+        run: cargo install cargo-about --locked --features cli
 
       # `tauri build` runs `npm run build` itself (beforeBuildCommand),
       # so there is no separate frontend build step here.
