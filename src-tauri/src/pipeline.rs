@@ -14,6 +14,7 @@ use tokio::time::timeout;
 use futures::StreamExt;
 
 use crate::{
+    block_analysis::{self, BlockInput, RowProbe},
     erase, intent, lang, layout, ocr_cleanup,
     plugins::PluginRegistry,
     providers::{
@@ -877,17 +878,8 @@ impl Pipeline {
         // 表の罫線：罫線越しの段落の連結の禁止・セルへの訳文の収容。
         let rules =
             crate::table_rules::Rules::of_pixels(rgba.width(), rgba.height(), rgba.as_raw(), 4);
-        // 各行の文字サイズ（墨の高さ基準）：中央揃えの題名と著者名等、枠の高さは
-        // 同程度でも文字の大きさが異なる行の連結を防止。
-        let sizes: Vec<(layout::BBox, f32)> = lines
-            .iter()
-            .filter(|l| l.text.trim().chars().count() >= 4 && l.bbox[2] > l.bbox[3])
-            .filter_map(|l| {
-                let c = layout::estimate_colors(&rgba, l.bbox);
-                let m = text_style::measure(&rgba, l.bbox, c)?;
-                Some((l.bbox, text_style::estimate(&m, &l.text, &[l.bbox]).font_px))
-            })
-            .collect();
+        let mut probe = RowProbe::new(&rgba);
+        let sizes = probe.line_sizes(&lines);
         let mut text_blocks = layout::group_lines_sized(&lines, &rules, &sizes);
         let height = img.height() as f32;
         let (view_top, view_bottom) =
@@ -937,128 +929,29 @@ impl Pipeline {
             false => Vec::new(),
         }
         .into_iter();
-        let erase_time = std::cell::Cell::new(Duration::ZERO);
+        let mut erase_time = Duration::ZERO;
         let cells = table_cells(&rules, &text_blocks);
         let mut blocks: Vec<LensBlock> = text_blocks
             .iter()
             .zip(cells)
             .zip(decorative)
             .map(|((b, cell), decorative)| {
-                // Colours and stroke weight are read from one row: the
-                // box of a paragraph may also hold a picture beside it.
-                // Of the rows in the picture: a scroll may have taken
-                // the others out of view.
-                let in_picture = layout::TextBlock {
-                    lines: b
-                        .lines
-                        .iter()
-                        .filter(|r| r[1] >= 0.0 && r[1] + r[3] <= height)
-                        .copied()
-                        .collect(),
-                    ..b.clone()
-                };
-                let sample = match in_picture.lines.is_empty() {
-                    true => b.bbox,
-                    false => layout::sample_row(&in_picture),
-                };
-                let colors = (b.bbox[2] > 0.0)
-                    .then(|| layout::estimate_colors_in(&rgba, sample, cell.map(|(c, _)| c)));
-                // Against the sampled row's own height: the font-size hint
-                // of a block may come from its neighbours (see
-                // `layout::group_lines`).
-                let row_height = match (in_picture.lines.is_empty(), b.vertical) {
-                    (true, _) => b.line_height,
-                    (false, false) => sample[3],
-                    (false, true) => sample[2],
-                };
-                let bold = colors.is_some_and(|c| {
-                    layout::looks_bold(&b.text, layout::stroke_ratio(&rgba, sample, c, row_height))
-                });
-                // 原文の書式（文字サイズ・ウェイト・字幅・斜体）。縦書きは対象外。
-                let metrics = colors
-                    .filter(|_| !b.vertical && !in_picture.lines.is_empty())
-                    .and_then(|c| text_style::measure(&rgba, sample, c));
-                // 字幅の推定は段落の全文と全行の幅の比：画像外の行が有る段落は対象外
-                // （表示中の行の幅のみでは長体と誤判定）。
-                let width_rows: &[layout::BBox] = match in_picture.lines.len() == b.lines.len() {
-                    true => &in_picture.lines,
-                    false => &[],
-                };
-                let style = metrics.map(|m| text_style::estimate(&m, &b.text, width_rows));
-                // 行の枠の外側へ続く墨（OCR の枠が切ったディセンダ等）：見本の行と段落の枠を
-                // 墨の範囲まで拡張（訳文の表示範囲・原文の消去範囲が文字の一部を欠く現象の防止）。
-                let b = &match metrics.map(|m| m.outside) {
-                    Some([up, down]) if up > 0.0 || down > 0.0 => grow_row(b, sample, up, down),
-                    _ => b.clone(),
-                };
-                let row_limits = colors
-                    .map(|c| layout::row_limits(&rgba, b, c.background))
-                    .unwrap_or_default();
-                // Text on a picture or gradient: repaint the text pixels
-                // only (see `erase`). `None` on a plain background.
-                let rows: &[layout::BBox] = if b.lines.is_empty() {
-                    std::slice::from_ref(&b.bbox)
-                } else {
-                    &b.lines
-                };
-                // セルを満たす段落：罫線・透かしを残し、原文の文字の画素のみ消去。
-                let plain_cell = cell.is_some_and(|(_, alone)| alone);
-                let started = Instant::now();
-                let erase = colors.and_then(|c| {
-                    erase::patch(
-                        &rgba,
-                        &erase::Target {
-                            rows,
-                            limits: &row_limits,
-                            line_height: b.line_height,
-                            foreground: c.foreground,
-                            bounds: cell.filter(|(_, alone)| *alone).map(|(c, _)| c),
-                            plain_too: plain_cell,
-                        },
-                    )
-                });
-                erase_time.set(erase_time.get() + started.elapsed());
-                // On a picture the erase reads the text colour better.
-                // 無地のセル：コントラスト基準の色（消去の色は透かし等の淡色を誤検出）。
-                let colors = colors.map(|c| layout::BlockColors {
-                    foreground: erase
-                        .as_ref()
-                        .filter(|_| !plain_cell)
-                        .map_or(c.foreground, |e| e.foreground),
-                    ..c
-                });
-                LensBlock {
-                    // セル内の唯一の段落：セルの全体を訳文の範囲へ（罫線の内側で改行・縮小）。
-                    bbox: match cell {
-                        Some((c, true)) => c,
-                        _ => b.bbox,
-                    },
-                    cell: cell.map(|(c, _)| c),
-                    fills_cell: cell.is_some_and(|(_, alone)| alone),
-                    line_height: b.line_height,
-                    source: b.text.clone(),
-                    translation: None,
-                    colors,
-                    same_language: false,
-                    from_cache: false,
-                    align: b.align,
-                    bold,
-                    style,
+                let input = BlockInput {
+                    block: b,
+                    cell,
                     decorative,
-                    lines: b.lines.clone(),
-                    row_limits,
-                    erase,
-                    size_group: b.size_group,
-                    vertical: b.vertical,
                     ocr: ocr_boxes.next().unwrap_or_default(),
-                }
+                };
+                let a = block_analysis::analyze(&mut probe, input, height);
+                erase_time += a.erase_time;
+                a.block
             })
             .collect();
         tracing::debug!(
             "text-only erase: {} of {} blocks, {:.1} ms",
             blocks.iter().filter(|b| b.erase.is_some()).count(),
             blocks.len(),
-            erase_time.get().as_secs_f64() * 1e3
+            erase_time.as_secs_f64() * 1e3
         );
         table_size_groups(&mut blocks);
         center_titles(&mut blocks, img.width() as f32);
@@ -1875,18 +1768,6 @@ fn body_height(blocks: &[layout::TextBlock]) -> f32 {
         .unwrap_or(0.0)
 }
 
-/// 段落 `b` の行 `row` を上へ `up`・下へ `down` 拡張し、段落の枠も追従。
-fn grow_row(b: &layout::TextBlock, row: layout::BBox, up: f32, down: f32) -> layout::TextBlock {
-    let mut b = b.clone();
-    for r in b.lines.iter_mut().filter(|r| **r == row) {
-        *r = [r[0], r[1] - up, r[2], r[3] + up + down];
-    }
-    let top = b.bbox[1].min(row[1] - up);
-    let bottom = (b.bbox[1] + b.bbox[3]).max(row[1] + row[3] + down);
-    b.bbox = [b.bbox[0], top, b.bbox[2], bottom - top];
-    b
-}
-
 /// 中央揃えの 1 行（論文・文書・ゲームの題名、著者名等）：原文の行が紙面（全段落の
 /// 文字の範囲）の中央に位置し、左端が紙面の左端から明確に離れている。訳文を原文の
 /// 中央へ揃え、左右へ同じ幅まで伸長可能な枠へ拡大（訳文の長短に関わらず中央を維持）。
@@ -2554,28 +2435,5 @@ mod title_tests {
         center_titles(&mut blocks, 700.0);
         assert_eq!(blocks[0].align, layout::Align::Left);
         assert_eq!(blocks[0].bbox, [50.0, 10.0, 300.0, 30.0]);
-    }
-}
-
-#[cfg(test)]
-mod grow_row_tests {
-    use super::*;
-
-    #[test]
-    fn ink_below_the_row_box_grows_the_row_and_the_block() {
-        let rows = [[10.0, 0.0, 200.0, 20.0], [10.0, 30.0, 180.0, 20.0]];
-        let b = layout::TextBlock {
-            text: "x".into(),
-            bbox: [10.0, 0.0, 200.0, 50.0],
-            line_height: 20.0,
-            line_count: 2,
-            align: layout::Align::Left,
-            lines: rows.to_vec(),
-            size_group: None,
-            vertical: false,
-        };
-        let g = grow_row(&b, rows[1], 0.0, 6.0);
-        assert_eq!(g.lines, vec![rows[0], [10.0, 30.0, 180.0, 26.0]]);
-        assert_eq!(g.bbox, [10.0, 0.0, 200.0, 56.0]);
     }
 }

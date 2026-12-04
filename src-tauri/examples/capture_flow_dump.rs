@@ -6,6 +6,10 @@
 //! cd src-tauri
 //! cargo run --release --example capture_flow_dump -- a.png b.png > out.json
 //! ```
+//!
+//! `MOONLENS_ANALYZE_ONLY=N`: no translation; the layout stage (OCR lines →
+//! blocks) is run N more times and its mean time printed to stderr, for
+//! comparing the analysis before and after a change.
 
 use std::sync::Arc;
 
@@ -41,9 +45,28 @@ async fn main() -> anyhow::Result<()> {
     )?);
     let pipeline = Pipeline::new(store, Arc::new(Storage::open_in_memory()?), plugins);
     let mut out = serde_json::Map::new();
+    let analyze_only = std::env::var("MOONLENS_ANALYZE_ONLY")
+        .ok()
+        .and_then(|n| n.parse::<u32>().ok());
     for path in std::env::args().skip(1) {
         let png = std::fs::read(&path)?;
-        let bundle = pipeline.run_capture_flow(png).await?;
+        let bundle = match analyze_only {
+            Some(runs) => {
+                let img = image::load_from_memory(&png)?;
+                let (bundle, lines) = pipeline.analyze_capture_lines(png, None).await?;
+                let started = std::time::Instant::now();
+                for _ in 0..runs {
+                    std::hint::black_box(pipeline.analyze_known_lines(&img, &lines));
+                }
+                eprintln!(
+                    "{path}: {} lines, layout {:.2} ms",
+                    lines.len(),
+                    started.elapsed().as_secs_f64() * 1e3 / f64::from(runs.max(1))
+                );
+                bundle
+            }
+            None => pipeline.run_capture_flow(png).await?,
+        };
         out.insert(path, serde_json::to_value(&bundle)?);
     }
     println!("{}", serde_json::to_string_pretty(&out)?);
