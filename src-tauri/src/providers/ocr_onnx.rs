@@ -12,6 +12,7 @@
 //! on rten.
 
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 /// ONNX Runtime release the app loads. The `api-NN` feature of the
 /// `ort` crate must name the same minor version.
@@ -56,6 +57,9 @@ pub struct RuntimePackage {
     pub sha256: &'static str,
     /// `(path in the archive, file name on disk)`.
     pub members: &'static [(&'static str, &'static str)],
+    /// Oldest OS release the library runs on (`(major, minor)`), when
+    /// it is newer than the app's own minimum.
+    pub min_os: Option<(u32, u32)>,
     /// The member ONNX Runtime is loaded from.
     pub library: &'static str,
 }
@@ -69,6 +73,7 @@ pub const RUNTIME: Option<RuntimePackage> = Some(RuntimePackage {
         ("onnxruntime/capi/DirectML.dll", DIRECTML_LIBRARY),
     ],
     library: "onnxruntime.dll",
+    min_os: None,
 });
 
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
@@ -80,6 +85,7 @@ pub const RUNTIME: Option<RuntimePackage> = Some(RuntimePackage {
         "libonnxruntime.so",
     )],
     library: "libonnxruntime.so",
+    min_os: None,
 });
 
 #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
@@ -91,6 +97,7 @@ pub const RUNTIME: Option<RuntimePackage> = Some(RuntimePackage {
         "libonnxruntime.so",
     )],
     library: "libonnxruntime.so",
+    min_os: None,
 });
 
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
@@ -102,6 +109,9 @@ pub const RUNTIME: Option<RuntimePackage> = Some(RuntimePackage {
         "libonnxruntime.dylib",
     )],
     library: "libonnxruntime.dylib",
+    // The wheel is built for macOS 14 (`macosx_14_0`). Older Macs run
+    // OCR on rten.
+    min_os: Some((14, 0)),
 });
 
 /// No build of this release for the platform: OCR stays on rten.
@@ -119,9 +129,66 @@ pub const RUNTIME: Option<RuntimePackage> = None;
 /// than the one this release needs.
 pub const DIRECTML_LIBRARY: &str = "DirectML.dll";
 
-/// Whether this build can use ONNX Runtime on this platform at all.
+/// The runtime build this PC can load: [`RUNTIME`] unless the OS is
+/// older than the build needs.
+pub fn runtime() -> Option<&'static RuntimePackage> {
+    static FITS: OnceLock<bool> = OnceLock::new();
+    let runtime = RUNTIME.as_ref()?;
+    FITS.get_or_init(|| fits(runtime.min_os, os_version()))
+        .then_some(runtime)
+}
+
+/// Whether a library that needs `min` runs on OS release `os`. An OS
+/// release that cannot be read is taken as new enough: the load then
+/// fails on its own and OCR stays on rten.
+pub fn fits(min: Option<(u32, u32)>, os: Option<(u32, u32)>) -> bool {
+    match (min, os) {
+        (Some(min), Some(os)) => os >= min,
+        _ => true,
+    }
+}
+
+/// The OS release (`(major, minor)`), where a runtime build depends on it.
+#[cfg(target_os = "macos")]
+fn os_version() -> Option<(u32, u32)> {
+    let mut buf = [0u8; 32];
+    let mut len = buf.len();
+    // SAFETY: the name is NUL-terminated and `len` is the buffer size.
+    let rc = unsafe {
+        libc::sysctlbyname(
+            c"kern.osproductversion".as_ptr(),
+            buf.as_mut_ptr().cast(),
+            &mut len,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    if rc != 0 {
+        return None;
+    }
+    let text = std::str::from_utf8(&buf[..len])
+        .ok()?
+        .trim_end_matches('\0');
+    parse_os_version(text)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn os_version() -> Option<(u32, u32)> {
+    None
+}
+
+/// `"12.7.6"` → `(12, 7)`.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn parse_os_version(text: &str) -> Option<(u32, u32)> {
+    let mut parts = text.trim().split('.');
+    let major = parts.next()?.parse().ok()?;
+    let minor = parts.next().map_or(Some(0), |m| m.parse().ok())?;
+    Some((major, minor))
+}
+
+/// Whether this build can use ONNX Runtime on this PC at all.
 pub fn supported() -> bool {
-    cfg!(feature = "ocr-onnx") && RUNTIME.is_some()
+    cfg!(feature = "ocr-onnx") && runtime().is_some()
 }
 
 /// Where the runtime libraries live; one directory per release, so an
@@ -136,7 +203,7 @@ pub fn library_path(models_dir: &Path) -> Option<PathBuf> {
     if let Some(p) = std::env::var_os("MOONLENS_ONNXRUNTIME") {
         return Some(PathBuf::from(p));
     }
-    Some(runtime_dir(models_dir).join(RUNTIME.as_ref()?.library))
+    Some(runtime_dir(models_dir).join(runtime()?.library))
 }
 
 fn present(path: &Path) -> bool {
@@ -147,7 +214,7 @@ fn present(path: &Path) -> bool {
 
 /// Whether the runtime library is on disk.
 pub fn installed(models_dir: &Path) -> bool {
-    let Some(runtime) = RUNTIME.as_ref() else {
+    let Some(runtime) = runtime() else {
         return false;
     };
     let dir = runtime_dir(models_dir);
@@ -208,7 +275,7 @@ pub fn verify_and_unpack(
 }
 
 /// Download the runtime into `models_dir`. No-op when it is installed
-/// or the platform has no runtime build. Installers (OCR, phrase links)
+/// or this PC has no runtime build. Installers (OCR, phrase links)
 /// share the runtime's files, so one runs at a time and the next finds
 /// them already present.
 pub async fn install(
@@ -216,7 +283,7 @@ pub async fn install(
     progress: Option<&super::ocr_ocrs::ProgressCb>,
 ) -> anyhow::Result<()> {
     static INSTALLING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-    let Some(runtime) = RUNTIME.as_ref() else {
+    let Some(runtime) = runtime() else {
         return Ok(());
     };
     let _one = INSTALLING.lock().await;
@@ -753,6 +820,28 @@ pub mod runtime {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_build_for_a_newer_os_is_left_out() {
+        // The macOS wheel needs 14: a Mac on 12.7 runs OCR on rten.
+        assert!(!fits(Some((14, 0)), Some((12, 7))));
+        assert!(!fits(Some((14, 0)), Some((13, 6))));
+        assert!(fits(Some((14, 0)), Some((14, 0))));
+        assert!(fits(Some((14, 0)), Some((26, 1))));
+        // No minimum, or an OS release that cannot be read: try to load.
+        assert!(fits(None, Some((12, 7))));
+        assert!(fits(Some((14, 0)), None));
+    }
+
+    #[test]
+    fn os_versions_parse() {
+        assert_eq!(parse_os_version("12.7.6"), Some((12, 7)));
+        assert_eq!(parse_os_version("14.0"), Some((14, 0)));
+        assert_eq!(parse_os_version("26"), Some((26, 0)));
+        assert_eq!(parse_os_version(" 15.1\n"), Some((15, 1)));
+        assert_eq!(parse_os_version(""), None);
+        assert_eq!(parse_os_version("x.1"), None);
+    }
+
     fn sha256(bytes: &[u8]) -> String {
         use sha2::{Digest, Sha256};
         Sha256::digest(bytes)
@@ -783,6 +872,7 @@ mod tests {
             sha256: Box::leak(sha256(&zip).into_boxed_str()),
             members: &[("pkg/capi/lib.bin", "lib.bin")],
             library: "lib.bin",
+            min_os: None,
         };
         let dir = tempfile::tempdir().unwrap();
         verify_and_unpack(&zip, &package, dir.path()).unwrap();
@@ -799,6 +889,7 @@ mod tests {
             sha256: "00",
             members: &[("pkg/capi/lib.bin", "lib.bin")],
             library: "lib.bin",
+            min_os: None,
         };
         let dir = tempfile::tempdir().unwrap();
         assert!(verify_and_unpack(&zip, &package, dir.path()).is_err());
@@ -813,6 +904,7 @@ mod tests {
             sha256: Box::leak(sha256(&zip).into_boxed_str()),
             members: &[("pkg/capi/lib.bin", "lib.bin")],
             library: "lib.bin",
+            min_os: None,
         };
         let dir = tempfile::tempdir().unwrap();
         assert!(verify_and_unpack(&zip, &package, dir.path()).is_err());
