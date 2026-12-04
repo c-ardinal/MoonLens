@@ -43,7 +43,7 @@ cd ..
 python3 bench/asr-bias/score.py work/ja work/en
 ```
 
-CI：`.github/workflows/asr-bias.yml`（本ディレクトリ変更時のみ実行、GPU 無しで 1 ジョブ約 2 時間）。
+CI：`.github/workflows/bench-asr-bias.yml`（本ディレクトリ変更時のみ実行、GPU 無しで 1 ジョブ約 2 時間）。
 結果はジョブ概要と成果物 `asr-bias-*` に出力。
 
 ## 結果（2026-11-27、CI、GPU 無し）

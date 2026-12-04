@@ -1,4 +1,4 @@
-name: release
+name: 'release: app'
 
 # Tag-driven releases on a two-branch repository:
 #   * `release` branch → pre-release tags (`v0.1.0-rc.1`, `-beta.N`,

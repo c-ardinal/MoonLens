@@ -23,7 +23,7 @@ node scripts/changelog.mjs new fixed lens-capture-exclusion
 
 ## CI
 
-`.github/workflows/changelog.yml` が全 PR で以下を検査。
+`.github/workflows/ci-changelog.yml` が全 PR で以下を検査。
 
 - 断片の名称・本文の書式
 - `CHANGELOG.md` への項目の直接追加（断片削除を伴う結合 PR のみ許可）。

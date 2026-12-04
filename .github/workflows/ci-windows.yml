@@ -1,4 +1,4 @@
-name: windows
+name: 'ci: windows'
 
 # Windows check for changes to native code: the bundled llama.cpp
 # (built with CMake + MSVC, bindings via libclang), its build flags and
@@ -47,7 +47,7 @@ on:
       - 'src-tauri/vendor/whisper.cpp/**'
       - 'src-tauri/tests/fixtures/audio/**'
       - 'src-tauri/tests/subtitle_live.rs'
-      - '.github/workflows/windows.yml'
+      - '.github/workflows/ci-windows.yml'
   # Cache writer. A PR run can read caches saved on its base branch
   # only, so the `rust` job also runs on `develop` whenever the
   # dependency graph or the native code changes and saves the compiled
@@ -62,7 +62,7 @@ on:
       - 'src-tauri/.cargo/**'
       - 'src-tauri/native/**'
       - 'src-tauri/vendor/whisper.cpp/**'
-      - '.github/workflows/windows.yml'
+      - '.github/workflows/ci-windows.yml'
   workflow_dispatch:
 
 permissions:

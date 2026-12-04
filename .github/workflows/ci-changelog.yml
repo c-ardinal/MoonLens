@@ -1,7 +1,7 @@
-name: changelog
+name: 'ci: changelog'
 
 # Changelog fragments (changelog.d/, see changelog.d/README.md). Runs on
-# every PR, docs-only ones included, because build.yml ignores `**.md`.
+# every PR, docs-only ones included, because ci-build.yml ignores `**.md`.
 # Node only, no installs: ~10 s.
 #
 #   * fragment names / bodies are valid;

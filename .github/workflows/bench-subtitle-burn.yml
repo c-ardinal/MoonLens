@@ -1,4 +1,4 @@
-name: burn-bench
+name: 'bench: subtitle-burn'
 
 # 字幕合成（焼込み）の計測：Windows の CI ランナー（4 vCPU、GPU 無し）で
 # 1080p・4K の動画へ字幕を合成し、処理時間・ffmpeg のピークメモリー・

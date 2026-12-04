@@ -1,8 +1,8 @@
-name: unix-e2e
+name: 'e2e: unix'
 
 # Screen → OCR → translation and live subtitles on a real desktop, on
 # macOS and Linux: the counterpart of the `lens-e2e` job in
-# `windows.yml`. Linux runs under Xvfb (X11); macOS on the hosted Apple
+# `ci-windows.yml`. Linux runs under Xvfb (X11); macOS on the hosted Apple
 # silicon runner. Neither runner has a usable GPU, so translation runs
 # on the CPU.
 #
@@ -94,7 +94,7 @@ jobs:
             /opt/hostedtoolcache/CodeQL || true
           sudo apt-get clean
 
-      # Build deps as in build.yml, plus the X server, Tk for the image
+      # Build deps as in ci-build.yml, plus the X server, Tk for the image
       # window (scripts/e2e/show-image.py) and ImageMagick for the
       # desktop screenshot. No Vulkan driver: the runner has no GPU, and
       # the app must start and translate on the CPU without one.

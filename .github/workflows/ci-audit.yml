@@ -1,4 +1,4 @@
-name: audit
+name: 'ci: audit'
 
 # Dependency vulnerability scan (RustSec + npm advisories).
 #
@@ -23,7 +23,7 @@ on:
       - '**/Cargo.toml'
       - 'package-lock.json'
       - 'package.json'
-      - '.github/workflows/audit.yml'
+      - '.github/workflows/ci-audit.yml'
 
 permissions:
   contents: read

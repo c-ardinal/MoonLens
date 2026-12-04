@@ -132,7 +132,7 @@ Visual Studio ジェネレーターではカスタムコマンドが並列実行
 インストール手順が開始。発生はタイミング依存。パス長とは無関係。
 
 - 対策：`npm run tauri` / `tauri:dev` / `tauri:dev:fast` / `tauri:build` の起動時に
-  `scripts/tauri.mjs` が CI（`windows.yml`）と同一の Ninja ビルドへ自動切替。
+  `scripts/tauri.mjs` が CI（`ci-windows.yml`）と同一の Ninja ビルドへ自動切替。
   - 使用シェル（cmd・PowerShell・nushell 等）は任意。Visual Studio を vswhere で検出し、
     `vcvars64.bat` の環境を自動読込（Native Tools のシェルは不要）。
   - Ninja は `PATH` 上、または Visual Studio 同梱版（「C++ CMake ツール」）を使用。
@@ -147,9 +147,9 @@ Visual Studio ジェネレーターではカスタムコマンドが並列実行
 
 ### CI
 
-`.github/workflows/build.yml` が PR 単位で Linux 上の svelte-check / vitest / vite build と
-`cargo fmt` / `clippy` / `cargo test` を実行。ネイティブコード変更を含む PR は `windows.yml` で
-Windows でも検証。配布物（Windows はポータブル zip）はタグ push 時に `release.yml` が生成。
+`.github/workflows/ci-build.yml` が PR 単位で Linux 上の svelte-check / vitest / vite build と
+`cargo fmt` / `clippy` / `cargo test` を実行。ネイティブコード変更を含む PR は `ci-windows.yml` で
+Windows でも検証。配布物（Windows はポータブル zip）はタグ push 時に `release-app.yml` が生成。
 方針は [docs/ci-and-release-policy.md](ci-and-release-policy.md)、
 リリース手順は [docs/RELEASING.md](RELEASING.md)。
 

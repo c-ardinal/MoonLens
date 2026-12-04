@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Tauri CLI の起動補助（`npm run tauri` / `tauri:dev` / `tauri:build` の実体）。
 //
-// Windows：llama.cpp の CMake ビルドを CI（windows.yml）と同一の Ninja で実行。
+// Windows：llama.cpp の CMake ビルドを CI（ci-windows.yml）と同一の Ninja で実行。
 // Visual Studio ジェネレーター（MSBuild）では vulkan-shaders-gen の
 // ビルド手順とインストール手順が並列実行され、exe の生成前にインストールが
 // 開始して失敗する場合が有る（タイミング依存、docs/development.md 参照）。
