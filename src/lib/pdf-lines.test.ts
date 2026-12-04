@@ -13,12 +13,18 @@ const piece = (text: string, x: number, y: number, width: number, extra: Partial
 
 describe('buildLines', () => {
   it('keeps the pieces of a joined line for splitting at table rules', () => {
-    const r = buildLines([piece('rw', 10, 100, 20), piece('13', 50, 100, 20), piece('Register', 90, 100, 80)]);
+    const bold = { weight: 700, italic: false };
+    const r = buildLines([
+      piece('rw', 10, 100, 20, { font: bold }),
+      piece('13', 50, 100, 20, { font: { weight: null, italic: null } }),
+      piece('Register', 90, 100, 80)
+    ]);
     expect(r.lines[0].text).toBe('rw 13 Register');
+    // 片ごとの書式：表のセルへの分割後の書式の判定用。判定不可の項目は省略。
     expect(r.lines[0].parts).toEqual([
-      { text: 'rw', x: 10, w: 20 },
-      { text: ' 13', x: 50, w: 20 },
-      { text: ' Register', x: 90, w: 80 }
+      { text: 'rw', x: 10, w: 20, size: 20, weight: 700, italic: false },
+      { text: ' 13', x: 50, w: 20, size: 20 },
+      { text: ' Register', x: 90, w: 80, size: 20 }
     ]);
     expect(buildLines([piece('alone', 10, 100, 50)]).lines[0].parts).toBeUndefined();
   });

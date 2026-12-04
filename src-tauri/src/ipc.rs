@@ -437,7 +437,9 @@ pub async fn translate_document_page(
     .map_err(|_| user_error::coded("error", tr!("file:could_not_read_the_pdf_page")))?;
     let rgba = img.to_rgba8();
     let rules = crate::table_rules::Rules::of_pixels(rgba.width(), rgba.height(), rgba.as_raw(), 4);
-    let lines = crate::document_page::ocr_lines(&meta.lines, img.width(), img.height(), &rules);
+    // 表の罫線を挟む行はセルごとに分割（書式もセル内の片から再判定）。
+    let cells = crate::document_page::split_cells(&meta.lines, &rules);
+    let lines = crate::document_page::ocr_lines(&cells, img.width(), img.height());
     let mut bundle = if lines.is_empty() {
         state
             .pipeline
@@ -447,7 +449,7 @@ pub async fn translate_document_page(
     } else {
         let mut bundle = state.pipeline.analyze_known_lines(&img, &lines);
         // テキスト層のフォントの情報（正確な文字サイズ・書体名の太さ・斜体）を優先。
-        crate::document_page::apply_fonts(&mut bundle.blocks, &meta.lines);
+        crate::document_page::apply_fonts(&mut bundle.blocks, &cells);
         bundle
     };
     bundle.earlier = meta.earlier;

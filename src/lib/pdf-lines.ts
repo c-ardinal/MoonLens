@@ -76,6 +76,18 @@ export interface LinePart {
   text: string;
   x: number;
   w: number;
+  /** 片の文字サイズ・太さ・斜体（表の罫線での分割後のセルごとの書式の判定用）。判定不可の項目は省略。 */
+  size?: number;
+  weight?: number;
+  italic?: boolean;
+}
+
+/** 文字列片から行の構成片を作成。 */
+function partOf(p: TextPiece, text: string): LinePart {
+  const part: LinePart = { text, x: p.x, w: Math.max(p.width, 0), size: p.size };
+  if (p.font?.weight != null) part.weight = p.font.weight;
+  if (p.font?.italic != null) part.italic = p.font.italic;
+  return part;
 }
 
 /** 文字の上端・下端（ベースライン基準、文字の高さの比）。 */
@@ -198,7 +210,7 @@ export function buildLines(pieces: TextPiece[]): PageText {
       const gap = p.x - c.right;
       const space = gap > Math.min(c.size, p.size) * SPACE_GAP && needsSpace(c.text, p.text) ? ' ' : '';
       c.text += space + p.text;
-      c.parts.push({ text: space + p.text, x: p.x, w: Math.max(p.width, 0) });
+      c.parts.push(partOf(p, space + p.text));
       c.left = Math.min(c.left, p.x);
       c.right = Math.max(c.right, right);
       c.top = Math.min(c.top, top);
@@ -215,7 +227,7 @@ export function buildLines(pieces: TextPiece[]): PageText {
         bottom,
         baseline: p.y,
         size: p.size,
-        parts: [{ text: p.text, x: p.x, w: Math.max(p.width, 0) }],
+        parts: [partOf(p, p.text)],
         fonts: new Map()
       };
       countFont(cur, p);

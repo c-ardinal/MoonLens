@@ -37,19 +37,36 @@ pub struct PageLine {
     pub italic: Option<bool>,
 }
 
-/// 行の文字列片：連結時の空白を含む文字列と横方向の範囲（`x`〜`x + w`）。
-#[derive(Debug, Clone, Deserialize)]
+/// 行の文字列片：連結時の空白を含む文字列と横方向の範囲（`x`〜`x + w`）、片の書式。
+#[derive(Debug, Clone, Default, Deserialize)]
 pub struct LinePart {
     pub text: String,
     pub x: f32,
     pub w: f32,
+    /// 片の文字サイズ（描画画像の画素）。
+    #[serde(default)]
+    pub size: Option<f32>,
+    /// フォント名から判定した片の太さ・斜体。無し：判定不可。
+    #[serde(default)]
+    pub weight: Option<u16>,
+    #[serde(default)]
+    pub italic: Option<bool>,
+}
+
+/// テキスト層の行を表の罫線（`rules`）の位置でセルごとの行へ分割。
+/// 分割後の行の書式はセル内の片から再判定（行全体の書式の他セルへの波及を回避）。
+pub fn split_cells(lines: &[PageLine], rules: &Rules) -> Vec<PageLine> {
+    lines
+        .iter()
+        .flat_map(|l| split_by_rules(l, rules))
+        .collect()
 }
 
 /// 罫線を挟む文字列片の行の分割（セルごとの行へ）。片の無い行・罫線の無い行はそのまま。
-fn split_by_rules(line: &PageLine, rules: &Rules) -> Vec<(String, [f32; 4])> {
+fn split_by_rules(line: &PageLine, rules: &Rules) -> Vec<PageLine> {
     let spans = rules.split_spans(line.bbox);
     if spans.len() < 2 || line.parts.len() < 2 {
-        return vec![(line.text.clone(), line.bbox)];
+        return vec![line.clone()];
     }
     let [_, y, _, h] = line.bbox;
     spans
@@ -75,9 +92,52 @@ fn split_by_rules(line: &PageLine, rules: &Rules) -> Vec<(String, [f32; 4])> {
                 .iter()
                 .map(|p| p.x + p.w)
                 .fold(f32::NEG_INFINITY, f32::max);
-            (!text.is_empty() && x1 > x0).then_some((text, [x0, y, x1 - x0, h]))
+            (!text.is_empty() && x1 > x0).then(|| {
+                let (size, weight, italic) = font_of(&parts, line);
+                PageLine {
+                    text,
+                    bbox: [x0, y, x1 - x0, h],
+                    parts: Vec::new(),
+                    size,
+                    weight,
+                    italic,
+                }
+            })
         })
         .collect()
+}
+
+/// 片の集合の書式：最大の文字サイズ、主体（文字数の最多）の太さ・斜体。
+/// 上付き・下付き等の小さな片は主体の対象外。判定不可の項目は行全体の値。
+fn font_of(parts: &[&LinePart], line: &PageLine) -> (Option<f32>, Option<u16>, Option<bool>) {
+    let size = parts
+        .iter()
+        .filter_map(|p| p.size)
+        .filter(|s| s.is_finite() && *s > 0.0)
+        .reduce(f32::max)
+        .or(line.size);
+    let mut fonts: Vec<((Option<u16>, Option<bool>), usize)> = Vec::new();
+    for p in parts {
+        if p.weight.is_none() && p.italic.is_none() {
+            continue;
+        }
+        if let (Some(s), Some(max)) = (p.size, size) {
+            if s < max * 0.85 {
+                continue;
+            }
+        }
+        let key = (p.weight, p.italic);
+        let chars = p.text.chars().filter(|c| !c.is_whitespace()).count();
+        match fonts.iter_mut().find(|(k, _)| *k == key) {
+            Some((_, n)) => *n += chars,
+            None => fonts.push((key, chars)),
+        }
+    }
+    let main = fonts.iter().max_by_key(|(_, n)| *n).map(|(k, _)| *k);
+    match main {
+        Some((weight, italic)) => (size, weight, italic),
+        None => (size, line.weight, line.italic),
+    }
 }
 
 /// 要求の付帯情報。
@@ -134,16 +194,14 @@ pub fn parse_request(body: &[u8]) -> Result<PageRequest<'_>, String> {
     Ok(PageRequest { meta, image })
 }
 
-/// テキスト層の行を OCR の行へ変換。空文字・寸法なし・画像外の行は除外。
-/// 表の罫線（`rules`）を挟む行はセルごとに分割。
-pub fn ocr_lines(lines: &[PageLine], width: u32, height: u32, rules: &Rules) -> Vec<OcrLine> {
+/// テキスト層の行（[`split_cells`] の分割後）を OCR の行へ変換。空文字・寸法なし・画像外の行は除外。
+pub fn ocr_lines(lines: &[PageLine], width: u32, height: u32) -> Vec<OcrLine> {
     let (w, h) = (width as f32, height as f32);
     lines
         .iter()
-        .flat_map(|l| split_by_rules(l, rules))
-        .filter_map(|(text, bbox)| {
-            let text = text.trim();
-            let [x, y, bw, bh] = bbox;
+        .filter_map(|l| {
+            let text = l.text.trim();
+            let [x, y, bw, bh] = l.bbox;
             if text.is_empty() || !(bw > 0.0 && bh > 0.0) || !x.is_finite() || !y.is_finite() {
                 return None;
             }
@@ -265,7 +323,6 @@ mod tests {
             ],
             200,
             100,
-            &Rules::default(),
         );
         let texts: Vec<&str> = got.iter().map(|l| l.text.as_str()).collect();
         assert_eq!(texts, ["Title", "edge"]);
@@ -287,26 +344,37 @@ mod tests {
             horizontal: vec![],
             vertical: vec![rule(50.0), rule(100.0)],
         };
-        let part = |text: &str, x: f32, w: f32| LinePart {
+        let part = |text: &str, x: f32, w: f32, weight: Option<u16>| LinePart {
             text: text.into(),
             x,
             w,
+            size: Some(12.0),
+            weight,
+            italic: weight.map(|_| false),
         };
+        // 行全体の主体：太字の見出し。値のセルは標準の太さ。
         let line = PageLine {
-            text: "rw 13 Calibration Register".into(),
+            text: "Address 13 Calibration Register".into(),
             bbox: [10.0, 20.0, 180.0, 14.0],
             parts: vec![
-                part("rw", 10.0, 20.0),
-                part(" 13", 60.0, 20.0),
-                part(" Calibration", 110.0, 50.0),
-                part(" Register", 162.0, 28.0),
+                part("Address", 10.0, 35.0, Some(700)),
+                part(" 13", 60.0, 20.0, Some(400)),
+                part(" Calibration", 110.0, 50.0, Some(400)),
+                part(" Register", 162.0, 28.0, None),
             ],
-            ..Default::default()
+            size: Some(12.0),
+            weight: Some(700),
+            italic: Some(false),
         };
-        let got = ocr_lines(&[line], 200, 100, &rules);
+        let cells = split_cells(&[line], &rules);
+        let got = ocr_lines(&cells, 200, 100);
         let texts: Vec<&str> = got.iter().map(|l| l.text.as_str()).collect();
-        assert_eq!(texts, ["rw", "13", "Calibration Register"]);
+        assert_eq!(texts, ["Address", "13", "Calibration Register"]);
         assert_eq!(got[2].bbox, [110.0, 20.0, 80.0, 14.0]);
+        // セルごとの書式：セル内の片から再判定（行全体の太字の非波及）。
+        let weights: Vec<Option<u16>> = cells.iter().map(|c| c.weight).collect();
+        assert_eq!(weights, [Some(700), Some(400), Some(400)]);
+        assert!(cells.iter().all(|c| c.size == Some(12.0)));
     }
 
     fn block(bbox: [f32; 4], style: Option<TextStyle>) -> LensBlock {
