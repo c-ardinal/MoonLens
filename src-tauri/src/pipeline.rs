@@ -988,6 +988,12 @@ impl Pipeline {
                     .filter(|_| !b.vertical && !in_picture.lines.is_empty())
                     .and_then(|c| text_style::measure(&rgba, sample, c));
                 let style = metrics.map(|m| text_style::estimate(&m, &b.text, &in_picture.lines));
+                // 行の枠の外側へ続く墨（OCR の枠が切ったディセンダ等）：見本の行と段落の枠を
+                // 墨の範囲まで拡張（訳文の表示範囲・原文の消去範囲が文字の一部を欠く現象の防止）。
+                let b = &match metrics.map(|m| m.outside) {
+                    Some([up, down]) if up > 0.0 || down > 0.0 => grow_row(b, sample, up, down),
+                    _ => b.clone(),
+                };
                 let row_limits = colors
                     .map(|c| layout::row_limits(&rgba, b, c.background))
                     .unwrap_or_default();
@@ -1874,6 +1880,18 @@ fn body_height(blocks: &[layout::TextBlock]) -> f32 {
         .unwrap_or(0.0)
 }
 
+/// 段落 `b` の行 `row` を上へ `up`・下へ `down` 拡張し、段落の枠も追従。
+fn grow_row(b: &layout::TextBlock, row: layout::BBox, up: f32, down: f32) -> layout::TextBlock {
+    let mut b = b.clone();
+    for r in b.lines.iter_mut().filter(|r| **r == row) {
+        *r = [r[0], r[1] - up, r[2], r[3] + up + down];
+    }
+    let top = b.bbox[1].min(row[1] - up);
+    let bottom = (b.bbox[1] + b.bbox[3]).max(row[1] + row[3] + down);
+    b.bbox = [b.bbox[0], top, b.bbox[2], bottom - top];
+    b
+}
+
 /// 中央揃えの 1 行（論文・文書・ゲームの題名、著者名等）：原文の行が紙面（全段落の
 /// 文字の範囲）の中央に位置し、左端が紙面の左端から明確に離れている。訳文を原文の
 /// 中央へ揃え、左右へ同じ幅まで伸長可能な枠へ拡大（訳文の長短に関わらず中央を維持）。
@@ -2589,5 +2607,28 @@ mod title_tests {
         center_titles(&mut blocks, 700.0);
         assert_eq!(blocks[0].align, layout::Align::Left);
         assert_eq!(blocks[0].bbox, [50.0, 10.0, 300.0, 30.0]);
+    }
+}
+
+#[cfg(test)]
+mod grow_row_tests {
+    use super::*;
+
+    #[test]
+    fn ink_below_the_row_box_grows_the_row_and_the_block() {
+        let rows = [[10.0, 0.0, 200.0, 20.0], [10.0, 30.0, 180.0, 20.0]];
+        let b = layout::TextBlock {
+            text: "x".into(),
+            bbox: [10.0, 0.0, 200.0, 50.0],
+            line_height: 20.0,
+            line_count: 2,
+            align: layout::Align::Left,
+            lines: rows.to_vec(),
+            size_group: None,
+            vertical: false,
+        };
+        let g = grow_row(&b, rows[1], 0.0, 6.0);
+        assert_eq!(g.lines, vec![rows[0], [10.0, 30.0, 180.0, 26.0]]);
+        assert_eq!(g.bbox, [10.0, 0.0, 200.0, 56.0]);
     }
 }

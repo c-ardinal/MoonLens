@@ -41,6 +41,8 @@ pub struct Metrics {
     pub slant: f32,
     /// 傾き 0 に対する、最良の傾きの揃い具合の比。
     pub slant_gain: f32,
+    /// 行の枠の上・下の外側へ続く墨の高さ（px、ディセンダ・アクセント）。
+    pub outside: [f32; 2],
 }
 
 /// 段落の文字の字種の構成。
@@ -270,6 +272,7 @@ pub fn measure(img: &RgbaImage, row: BBox, colors: BlockColors) -> Option<Metric
         stem,
         slant,
         slant_gain: if base > 0.0 { best / base } else { 1.0 },
+        outside: [(above * st) as f32, (below * st) as f32],
     })
 }
 
@@ -375,6 +378,7 @@ mod tests {
         }
         let m = measure(&img, [5.0, 10.0, 230.0, 24.0], INK).unwrap();
         assert_eq!(m.ink_height, 30.0);
+        assert_eq!(m.outside, [0.0, 6.0]);
     }
 
     #[test]
@@ -403,6 +407,7 @@ mod tests {
             stem,
             slant: 0.0,
             slant_gain: 1.0,
+            outside: [0.0, 0.0],
         }
     }
 
