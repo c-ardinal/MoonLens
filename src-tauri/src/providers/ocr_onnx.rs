@@ -380,10 +380,11 @@ pub mod best_class {
     pub fn with_best_class(model: &[u8]) -> Result<Vec<u8>> {
         let mut out = Vec::with_capacity(model.len() + 256);
         let mut graphs = 0;
+        let opset = default_opset(model)?;
         for f in fields(model)? {
             if f.number == 7 && f.wire == 2 {
                 graphs += 1;
-                put_bytes(&mut out, 7, &graph(f.payload)?);
+                put_bytes(&mut out, 7, &graph(f.payload, opset)?);
             } else {
                 out.extend_from_slice(f.raw);
             }
@@ -394,7 +395,33 @@ pub mod best_class {
         Ok(out)
     }
 
-    fn graph(graph: &[u8]) -> Result<Vec<u8>> {
+    /// The version of the default (`ai.onnx`) operator set the model
+    /// imports (ModelProto field 8). `TopK` takes `k` as an input from
+    /// version 10 and as an attribute before it; the additional-script
+    /// recognition models import an older set than the standard ones.
+    fn default_opset(model: &[u8]) -> Result<u64> {
+        let mut version = None;
+        for f in fields(model)? {
+            if f.number != 8 || f.wire != 2 {
+                continue;
+            }
+            let (mut domain, mut v) = (String::new(), 0);
+            for g in fields(f.payload)? {
+                match (g.number, g.wire) {
+                    (1, 2) => domain = String::from_utf8(g.payload.to_vec())?,
+                    (2, 0) => v = varint(&mut { g.payload })?,
+                    _ => {}
+                }
+            }
+            if domain.is_empty() || domain == "ai.onnx" {
+                version = Some(v);
+            }
+        }
+        // No import of the default set: the newest form.
+        Ok(version.unwrap_or(u64::MAX))
+    }
+
+    fn graph(graph: &[u8], opset: u64) -> Result<Vec<u8>> {
         let mut out = Vec::with_capacity(graph.len() + 256);
         let mut scores = None;
         for f in fields(graph)? {
@@ -408,21 +435,34 @@ pub mod best_class {
             }
         }
         let scores = scores.ok_or_else(|| anyhow!("graph has no output"))?;
-        // 5: initializer, k = [1] as int64.
-        let mut k = Vec::new();
-        put_varint_field(&mut k, 1, 1); // dims
-        put_varint_field(&mut k, 2, INT64); // data_type
-        put_bytes(&mut k, 8, K.as_bytes()); // name
-        put_bytes(&mut k, 9, &1i64.to_le_bytes()); // raw_data
-        put_bytes(&mut out, 5, &k);
-        // 1: node TopK(scores, k) -> (score, class), on the last axis.
+        let k_input = opset >= 10;
+        if k_input {
+            // 5: initializer, k = [1] as int64.
+            let mut k = Vec::new();
+            put_varint_field(&mut k, 1, 1); // dims
+            put_varint_field(&mut k, 2, INT64); // data_type
+            put_bytes(&mut k, 8, K.as_bytes()); // name
+            put_bytes(&mut k, 9, &1i64.to_le_bytes()); // raw_data
+            put_bytes(&mut out, 5, &k);
+        }
+        // 1: node TopK(scores[, k]) -> (score, class), on the last axis.
         let mut node = Vec::new();
         put_bytes(&mut node, 1, scores.as_bytes());
-        put_bytes(&mut node, 1, K.as_bytes());
+        if k_input {
+            put_bytes(&mut node, 1, K.as_bytes());
+        }
         put_bytes(&mut node, 2, SCORE.as_bytes());
         put_bytes(&mut node, 2, CLASS.as_bytes());
         put_bytes(&mut node, 3, b"moonlens_best_class");
         put_bytes(&mut node, 4, b"TopK");
+        if !k_input {
+            // 5: attribute k = 1 (AttributeProto: name, i, type INT).
+            let mut k = Vec::new();
+            put_bytes(&mut k, 1, b"k");
+            put_varint_field(&mut k, 3, 1);
+            put_varint_field(&mut k, 20, 2);
+            put_bytes(&mut node, 5, &k);
+        }
         put_bytes(&mut out, 1, &node);
         put_bytes(&mut out, 12, &value_info(SCORE, FLOAT));
         put_bytes(&mut out, 12, &value_info(CLASS, INT64));
@@ -458,7 +498,7 @@ pub mod best_class {
         wire: u8,
         /// The whole field, tag included.
         raw: &'a [u8],
-        /// The bytes of a length-delimited field.
+        /// The bytes of a length-delimited field, or a varint's bytes.
         payload: &'a [u8],
     }
 
@@ -470,8 +510,9 @@ pub mod best_class {
             let wire = (tag & 7) as u8;
             let payload: &[u8] = match wire {
                 0 => {
+                    let at = b;
                     varint(&mut b)?;
-                    &[]
+                    &at[..at.len() - b.len()]
                 }
                 1 => take(&mut b, 8)?,
                 2 => {
@@ -579,6 +620,65 @@ pub mod best_class {
                 .map(|f| f.payload)
                 .collect();
             assert_eq!(inputs, [b"logits".as_slice(), K.as_bytes()]);
+        }
+
+        /// A model importing `ai.onnx` at `version`, with one output.
+        fn model_with_opset(version: Option<u64>) -> Vec<u8> {
+            let mut graph = Vec::new();
+            put_bytes(&mut graph, 2, b"g");
+            put_bytes(&mut graph, 12, &value_info("logits", FLOAT));
+            let mut model = Vec::new();
+            put_varint_field(&mut model, 1, 8);
+            if let Some(v) = version {
+                let mut set = Vec::new();
+                put_bytes(&mut set, 1, b"");
+                put_varint_field(&mut set, 2, v);
+                put_bytes(&mut model, 8, &set);
+            }
+            put_bytes(&mut model, 7, &graph);
+            model
+        }
+
+        /// The TopK node of a rewritten model: (inputs, attribute count).
+        fn top_k(model: &[u8]) -> (Vec<Vec<u8>>, usize) {
+            let rewritten = with_best_class(model).unwrap();
+            let g = fields(&rewritten)
+                .unwrap()
+                .into_iter()
+                .find(|f| f.number == 7)
+                .unwrap()
+                .payload;
+            let node = fields(g)
+                .unwrap()
+                .into_iter()
+                .find(|f| f.number == 1)
+                .unwrap();
+            let all = fields(node.payload).unwrap();
+            (
+                all.iter()
+                    .filter(|f| f.number == 1)
+                    .map(|f| f.payload.to_vec())
+                    .collect(),
+                all.iter().filter(|f| f.number == 5).count(),
+            )
+        }
+
+        #[test]
+        fn k_is_an_input_from_operator_set_10() {
+            for v in [Some(10), Some(17), None] {
+                let (inputs, attrs) = top_k(&model_with_opset(v));
+                assert_eq!(inputs, [b"logits".to_vec(), K.as_bytes().to_vec()], "{v:?}");
+                assert_eq!(attrs, 0);
+            }
+        }
+
+        #[test]
+        fn k_is_an_attribute_before_operator_set_10() {
+            for v in [7, 9] {
+                let (inputs, attrs) = top_k(&model_with_opset(Some(v)));
+                assert_eq!(inputs, [b"logits".to_vec()], "opset {v}");
+                assert_eq!(attrs, 1);
+            }
         }
 
         #[test]
