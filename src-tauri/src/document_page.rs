@@ -107,6 +107,9 @@ fn split_by_rules(line: &PageLine, rules: &Rules) -> Vec<PageLine> {
         .collect()
 }
 
+/// フォント名から判定した太さ・斜体の組。
+type FontFace = (Option<u16>, Option<bool>);
+
 /// 片の集合の書式：最大の文字サイズ、主体（文字数の最多）の太さ・斜体。
 /// 上付き・下付き等の小さな片は主体の対象外。太さ・斜体の判定不可：無し（画像からの推定値を使用、
 /// 他セルの書式の非波及）。文字サイズの判定不可：行全体の値。
@@ -117,7 +120,7 @@ fn font_of(parts: &[&LinePart], line: &PageLine) -> (Option<f32>, Option<u16>, O
         .filter(|s| s.is_finite() && *s > 0.0)
         .reduce(f32::max)
         .or(line.size);
-    let mut fonts: Vec<((Option<u16>, Option<bool>), usize)> = Vec::new();
+    let mut fonts: Vec<(FontFace, usize)> = Vec::new();
     for p in parts {
         if p.weight.is_none() && p.italic.is_none() {
             continue;
