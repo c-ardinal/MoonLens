@@ -129,7 +129,6 @@ fn parse_cap(s: &str) -> Option<Capability> {
         "asr" => Capability::Asr,
         "explain" => Capability::Explain,
         "summarize" => Capability::Summarize,
-        "reverse_image_search" => Capability::ReverseImageSearch,
         "qr_handler" => Capability::QrHandler,
         "intent_classifier" => Capability::IntentClassifier,
         _ => return None,
@@ -231,7 +230,6 @@ fn capability_tag(c: Capability) -> &'static str {
         Capability::Asr => "asr",
         Capability::Explain => "explain",
         Capability::Summarize => "summarize",
-        Capability::ReverseImageSearch => "reverse_image_search",
         Capability::QrHandler => "qr_handler",
         Capability::IntentClassifier => "intent_classifier",
     }
@@ -279,10 +277,6 @@ mod tests {
         assert_eq!(capability_tag(Capability::Asr), "asr");
         assert_eq!(capability_tag(Capability::Explain), "explain");
         assert_eq!(capability_tag(Capability::Summarize), "summarize");
-        assert_eq!(
-            capability_tag(Capability::ReverseImageSearch),
-            "reverse_image_search"
-        );
         assert_eq!(capability_tag(Capability::QrHandler), "qr_handler");
         assert_eq!(
             capability_tag(Capability::IntentClassifier),

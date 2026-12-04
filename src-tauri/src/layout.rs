@@ -706,8 +706,8 @@ pub fn unwrap_lines<'a, I: IntoIterator<Item = &'a str>>(lines: I) -> String {
 }
 
 /// Separator used when several blocks are translated in one request.
-/// A blank line is preserved by every translator we ship (DeepL,
-/// Gemini, Ollama-hosted LLMs) and does not need a special prompt.
+/// A blank line is preserved by the built-in translator and does not
+/// need a special prompt.
 pub const BLOCK_SEPARATOR: &str = "\n\n";
 
 /// Join block texts for a single translation request.

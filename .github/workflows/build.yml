@@ -252,7 +252,6 @@ jobs:
             src-tauri
             plugin-sdk/rust
             plugin-sdk/examples/hello-translator
-            plugin-sdk/examples/music-recognizer
           key: ${{ matrix.platform.name }}
           # Only develop/main/release write the cache. PR runs restore
           # from it (base-branch caches are visible to PRs), which keeps
@@ -272,7 +271,7 @@ jobs:
         shell: bash
         run: |
           set -e
-          for d in src-tauri plugin-sdk/rust plugin-sdk/examples/hello-translator plugin-sdk/examples/music-recognizer; do
+          for d in src-tauri plugin-sdk/rust plugin-sdk/examples/hello-translator; do
             echo "::group::rustfmt $d"
             (cd "$d" && cargo fmt --all -- --check)
             echo "::endgroup::"
@@ -290,10 +289,6 @@ jobs:
         working-directory: plugin-sdk/examples/hello-translator
         run: cargo clippy --all-targets --no-deps --locked -- -D warnings
 
-      - name: Clippy (music-recognizer)
-        working-directory: plugin-sdk/examples/music-recognizer
-        run: cargo clippy --all-targets --no-deps --locked -- -D warnings
-
       - name: Tests (src-tauri, unit + integration)
         working-directory: src-tauri
         run: cargo test --locked --no-fail-fast
@@ -306,6 +301,3 @@ jobs:
         working-directory: plugin-sdk/examples/hello-translator
         run: cargo test --locked
 
-      - name: Tests (music-recognizer)
-        working-directory: plugin-sdk/examples/music-recognizer
-        run: cargo test --locked

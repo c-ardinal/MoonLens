@@ -23,8 +23,6 @@ pub const NOTICE_HOTKEYS: &str = "hotkeys";
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
     /// Window translation: open one more window under the mouse pointer.
-    /// (`capture_window` is no longer bound: a maximized window is the
-    /// full-screen translation.)
     OpenWindow,
     /// Window translation: open a window when there is none, otherwise
     /// close them all.

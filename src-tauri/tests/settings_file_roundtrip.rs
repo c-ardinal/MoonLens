@@ -28,8 +28,6 @@ fn user_overrides_merge_on_top_of_defaults() {
         accent = "#8B5CF6"
         density = "normal"
         ui_language = "ja"
-        font_family_ui = "Inter Variable"
-        font_family_mono = "JetBrains Mono"
         reduced_motion = false
         "##,
     )

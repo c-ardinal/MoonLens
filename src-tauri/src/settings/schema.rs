@@ -25,7 +25,6 @@ pub struct Settings {
     pub subtitle: SubtitleSettings,
     pub clipboard: ClipboardSettings,
     pub translation: TranslationSettings,
-    pub privacy: PrivacySettings,
     pub storage: StorageSettings,
     pub performance: PerformanceSettings,
     pub startup: StartupSettings,
@@ -74,8 +73,6 @@ pub struct Appearance {
     /// from `ui_language`: the user picks the order regardless of the
     /// display language.
     pub date_format: DateFormat,
-    pub font_family_ui: String,
-    pub font_family_mono: String,
     pub reduced_motion: bool,
     /// Translation windows (window translation, audio translation) show
     /// their title bar and frame only while the pointer is on the title
@@ -99,8 +96,6 @@ impl Default for Appearance {
             text_size: TextSize::default(),
             ui_language: default_ui_language(),
             date_format: DateFormat::default(),
-            font_family_ui: "Inter Variable".into(),
-            font_family_mono: "JetBrains Mono".into(),
             reduced_motion: false,
             auto_hide_title_bar: false,
             auto_hide_delay_s: 3.0,
@@ -230,9 +225,6 @@ pub enum DateFormat {
 pub struct Hotkeys {
     /// Open one more window-translation window under the mouse pointer.
     pub capture_region: String,
-    /// Unused (the full-screen selector is gone: a maximized window
-    /// translates the whole screen); kept so existing configs still load.
-    pub capture_window: String,
     /// Window translation: open a window when there is none, otherwise
     /// close them all.
     pub toggle_pin_overlay: String,
@@ -254,7 +246,6 @@ pub struct Hotkeys {
     pub toggle_auto_hide_title_bar: String,
     pub open_command_palette: String,
     pub open_history: String,
-    pub reverse_image_search: String,
     /// Free-form additional bindings keyed by plugin/action id.
     pub custom: BTreeMap<String, String>,
 }
@@ -263,7 +254,6 @@ impl Default for Hotkeys {
     fn default() -> Self {
         Self {
             capture_region: "CommandOrControl+Shift+Space".into(),
-            capture_window: "CommandOrControl+Shift+W".into(),
             toggle_pin_overlay: "CommandOrControl+Shift+P".into(),
             toggle_window_operate: "CommandOrControl+Shift+E".into(),
             toggle_window_pause: "CommandOrControl+Shift+X".into(),
@@ -273,7 +263,6 @@ impl Default for Hotkeys {
             toggle_auto_hide_title_bar: "CommandOrControl+Shift+F".into(),
             open_command_palette: "CommandOrControl+K".into(),
             open_history: "CommandOrControl+Shift+H".into(),
-            reverse_image_search: "CommandOrControl+Shift+G".into(),
             custom: BTreeMap::new(),
         }
     }
@@ -305,8 +294,6 @@ pub struct Triggers {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct OverlaySettings {
-    #[schemars(range(min = 240, max = 480))]
-    pub max_width_px: u32,
     /// Opacity of the translations laid over the source (window
     /// translation).
     #[schemars(range(min = 0.3, max = 1.0))]
@@ -315,17 +302,10 @@ pub struct OverlaySettings {
     /// (`sans-serif`, `serif`, `monospace`). Empty = the app's font.
     pub font_family: String,
     pub font_weight: OverlayFontWeight,
-    #[schemars(range(min = 0, max = 40))]
-    pub blur_px: u32,
-    pub saturation: f32,
     #[schemars(range(min = 10, max = 28))]
     pub font_size_px: u32,
     #[schemars(range(min = 1.1, max = 2.0))]
     pub line_height: f32,
-    /// Unused since live translation became continuous window
-    /// translation (kept so existing config files still load).
-    pub follow_source: bool,
-    pub auto_hide_ms: Option<u32>,
     pub position: OverlayPosition,
     /// Translation windows appear in screenshots and recordings
     /// (Windows; they are excluded only while MoonLens reads the
@@ -336,16 +316,11 @@ pub struct OverlaySettings {
 impl Default for OverlaySettings {
     fn default() -> Self {
         Self {
-            max_width_px: 480,
             opacity: 1.0,
             font_family: String::new(),
             font_weight: OverlayFontWeight::Source,
-            blur_px: 24,
-            saturation: 1.8,
             font_size_px: 14,
             line_height: 1.5,
-            follow_source: true,
-            auto_hide_ms: None,
             position: OverlayPosition::NearSource,
             show_in_screenshots: true,
         }
@@ -386,9 +361,6 @@ pub struct SubtitleSettings {
     /// Empty: the OS default recording device.
     pub microphone: String,
     pub model: String,
-    pub fallback_model: String,
-    #[schemars(range(min = 0, max = 3))]
-    pub vad_aggressiveness: u8,
     #[schemars(range(min = 1.0, max = 10.0))]
     pub chunk_seconds: f32,
     #[schemars(range(min = 0.0, max = 2.0))]
@@ -422,8 +394,6 @@ impl Default for SubtitleSettings {
             conversation_language: "en".into(),
             microphone: String::new(),
             model: "large-v3-turbo".into(),
-            fallback_model: "base".into(),
-            vad_aggressiveness: 2,
             chunk_seconds: 3.0,
             overlap_seconds: 0.5,
             show_original: true,
@@ -515,30 +485,6 @@ pub struct GlossaryEntry {
     pub lang: String,
 }
 
-/* -------------------------------- privacy -------------------------------- */
-
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-#[serde(default, deny_unknown_fields)]
-pub struct PrivacySettings {
-    /// Global kill switch: if false, any cloud provider is refused regardless
-    /// of per-task `allow_cloud`.
-    pub allow_cloud_globally: bool,
-    pub show_privacy_indicator: bool,
-    pub notify_on_fallback_to_cloud: bool,
-    pub redact_sensitive_in_logs: bool,
-}
-
-impl Default for PrivacySettings {
-    fn default() -> Self {
-        Self {
-            allow_cloud_globally: false,
-            show_privacy_indicator: true,
-            notify_on_fallback_to_cloud: true,
-            redact_sensitive_in_logs: true,
-        }
-    }
-}
-
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum LogLevel {
@@ -563,8 +509,6 @@ pub struct StorageSettings {
     pub retention_days: u32,
     #[schemars(range(min = 0, max = 1000000))]
     pub max_entries: u32,
-    pub encrypt_at_rest: bool,
-    pub save_capture_images: bool,
     /// Folder of the downloaded models (absolute path). Empty: the
     /// built-in folder under the app's local data. Changed from the
     /// settings screen, which moves the models along (`crate::models_dir`).
@@ -578,8 +522,6 @@ impl Default for StorageSettings {
             keep_translation_cache: true,
             retention_days: 90,
             max_entries: 10_000,
-            encrypt_at_rest: false,
-            save_capture_images: true,
             models_dir: String::new(),
         }
     }
@@ -590,7 +532,6 @@ impl Default for StorageSettings {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct PerformanceSettings {
-    pub streaming_debounce_ms: u32,
     #[schemars(range(min = 100, max = 2000))]
     pub region_watcher_poll_ms: u32,
     /// Width (CSS pixels) a translation window reads beyond its frame
@@ -614,7 +555,6 @@ pub struct PerformanceSettings {
 impl Default for PerformanceSettings {
     fn default() -> Self {
         Self {
-            streaming_debounce_ms: 50,
             region_watcher_poll_ms: 250,
             scan_margin_px: 32,
             read_app_text: true,
@@ -691,11 +631,10 @@ pub struct Providers {
     pub asr: TaskChain,
     pub explain: TaskChain,
     pub summarize: TaskChain,
-    pub reverse_image_search: TaskChain,
     pub qr_handler: TaskChain,
     pub intent_classifier: TaskChain,
     /// Per-provider configuration blobs, keyed by the provider id that
-    /// appears in a chain (e.g. "ollama.gemma4", "deepl", "plugin.<id>").
+    /// appears in a chain (e.g. "llamacpp", "ppocr", "plugin.<id>").
     ///
     /// Stored as `serde_json::Value` so we can round-trip through both TOML
     /// (for on-disk persistence) and JSON Schema (for the auto-generated
@@ -707,13 +646,9 @@ pub struct Providers {
 #[serde(default, deny_unknown_fields)]
 pub struct TaskChain {
     pub chain: Vec<String>,
-    pub parallel_race: bool,
     pub fallback_on: Vec<FallbackCondition>,
     #[schemars(range(min = 100, max = 3600000))]
     pub timeout_ms: u32,
-    pub allow_cloud: bool,
-    pub allow_network: bool,
-    pub max_cost_per_request: f32,
     pub sticky_session_ms: u32,
 }
 
@@ -721,16 +656,12 @@ impl Default for TaskChain {
     fn default() -> Self {
         Self {
             chain: Vec::new(),
-            parallel_race: false,
             fallback_on: vec![
                 FallbackCondition::Timeout,
                 FallbackCondition::Error,
                 FallbackCondition::Offline,
             ],
             timeout_ms: 3000,
-            allow_cloud: true,
-            allow_network: true,
-            max_cost_per_request: 0.01,
             sticky_session_ms: 30_000,
         }
     }

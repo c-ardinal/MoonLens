@@ -22,8 +22,7 @@ use super::lang::translation_prompt_with;
 use super::llm_models::{self, PromptStyle};
 use super::{Capability, Provider, ProviderError, TaskInput, TaskOutput, TranslateContext};
 
-/// Per-chunk streaming callback `(delta, done)`, same contract as the
-/// Ollama provider's sink.
+/// Per-chunk streaming callback `(delta, done)`.
 pub type ChunkSink = Arc<dyn Fn(String, bool) + Send + Sync>;
 
 #[derive(Debug, Clone)]

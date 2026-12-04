@@ -134,9 +134,9 @@ impl SettingsStore {
                 report(&outcome, kept.as_deref());
             }
             let before = settings_table(&s).ok();
-            let legacy = super::migrate::migrate_legacy_defaults(&mut s);
+            let repaired = super::migrate::repair(&mut s);
             let versioned = super::migrate::migrate_versioned(&mut s, outcome.file_version);
-            if legacy || versioned {
+            if repaired || versioned {
                 tracing::info!(
                     "upgraded config.toml from format {} to {}",
                     outcome.file_version,
@@ -206,7 +206,7 @@ impl SettingsStore {
             return Ok(false);
         }
         crate::notices::clear(NOTICE_CONFIG);
-        super::migrate::migrate_legacy_defaults(&mut settings);
+        super::migrate::repair(&mut settings);
         super::migrate::migrate_versioned(&mut settings, outcome.file_version);
         let changed = {
             let current = self.inner.read();

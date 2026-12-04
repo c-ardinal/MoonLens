@@ -2,7 +2,7 @@
 //!
 //! Models are loaded lazily and cached for the life of the process: on
 //! first `run` the provider looks for `text-detection.onnx` and
-//! `text-recognition.onnx` (or the legacy `.rten` files) under the data dir.
+//! `text-recognition.onnx` under the data dir.
 //! If either is missing the provider returns `LowConfidence` so chains can
 //! fall through (e.g. to a plugin-provided OCR). The `download_models`
 //! helper populates the directory from the upstream S3 bucket and is
@@ -27,10 +27,6 @@ pub const RECOGNITION_MODEL_URL: &str =
 
 pub const DETECTION_MODEL_FILE: &str = "text-detection.onnx";
 pub const RECOGNITION_MODEL_FILE: &str = "text-recognition.onnx";
-/// Pre-0.2 installs downloaded `.rten` files; keep loading them so
-/// existing users do not have to re-download.
-const LEGACY_DETECTION_FILE: &str = "text-detection.rten";
-const LEGACY_RECOGNITION_FILE: &str = "text-recognition.rten";
 
 /// Bundle identifier from `tauri.conf.json`. Tauri names the app's data
 /// folders after it; README's removal steps list exactly those folders.
@@ -45,54 +41,9 @@ pub fn default_models_dir() -> Option<PathBuf> {
 
 /// The folder used when the user chose none:
 /// `<local app data>/io.moonlens.app/models` (`%LOCALAPPDATA%` on
-/// Windows, so multi-GB files never roam with the profile). Up to v0.1.0
-/// models went to `<data dir>/moonlens/models`, outside the app's
-/// folders, so uninstalling left them behind; the first call moves such
-/// a folder over.
+/// Windows, so multi-GB files never roam with the profile).
 pub fn builtin_models_dir() -> Option<PathBuf> {
-    static DIR: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
-    DIR.get_or_init(|| {
-        let new = local_data_base()?.join(APP_IDENTIFIER).join("models");
-        Some(match legacy_models_dir() {
-            Some(old) => adopt_legacy_dir(&old, &new),
-            None => new,
-        })
-    })
-    .clone()
-}
-
-/// Move `old` to `new` when only `old` exists. Returns the folder to use:
-/// `old` if it could not be moved (e.g. another volume), else `new`.
-pub fn adopt_legacy_dir(old: &Path, new: &Path) -> PathBuf {
-    if new.exists() || !old.is_dir() {
-        return new.to_path_buf();
-    }
-    if let Some(parent) = new.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
-    match std::fs::rename(old, new) {
-        Ok(()) => {
-            tracing::info!("moved models from {} to {}", old.display(), new.display());
-            // Drop the now empty `moonlens` folder too.
-            if let Some(p) = old.parent() {
-                let _ = std::fs::remove_dir(p);
-            }
-            new.to_path_buf()
-        }
-        Err(e) => {
-            tracing::warn!("keeping models in {}: {e}", old.display());
-            old.to_path_buf()
-        }
-    }
-}
-
-fn legacy_models_dir() -> Option<PathBuf> {
-    let base = if cfg!(target_os = "windows") {
-        std::env::var_os("APPDATA").map(PathBuf::from)
-    } else {
-        local_data_base()
-    };
-    base.map(|b| b.join("moonlens").join("models"))
+    Some(local_data_base()?.join(APP_IDENTIFIER).join("models"))
 }
 
 /// Tauri's `app_local_data_dir` base, without needing an `AppHandle`.
@@ -111,21 +62,13 @@ pub fn local_data_base() -> Option<PathBuf> {
     }
 }
 
-/// Resolve the detection / recognition model paths in `dir`, preferring
-/// ONNX and falling back to legacy `.rten` files.
+/// Resolve the detection / recognition model paths in `dir`.
 pub fn model_paths(dir: &Path) -> Option<(PathBuf, PathBuf)> {
-    let pick = |new: &str, legacy: &str| {
-        let p = dir.join(new);
-        if non_empty(&p) {
-            return Some(p);
-        }
-        let l = dir.join(legacy);
-        non_empty(&l).then_some(l)
+    let pick = |name: &str| {
+        let p = dir.join(name);
+        non_empty(&p).then_some(p)
     };
-    Some((
-        pick(DETECTION_MODEL_FILE, LEGACY_DETECTION_FILE)?,
-        pick(RECOGNITION_MODEL_FILE, LEGACY_RECOGNITION_FILE)?,
-    ))
+    Some((pick(DETECTION_MODEL_FILE)?, pick(RECOGNITION_MODEL_FILE)?))
 }
 
 fn non_empty(p: &Path) -> bool {
@@ -498,31 +441,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn legacy_models_folder_is_moved_once() {
-        let tmp = tempfile::tempdir().unwrap();
-        let old = tmp.path().join("moonlens/models");
-        let new = tmp.path().join("io.moonlens.app/models");
-        std::fs::create_dir_all(old.join("llm")).unwrap();
-        std::fs::write(old.join("llm/a.gguf"), b"x").unwrap();
-        assert_eq!(adopt_legacy_dir(&old, &new), new);
-        assert!(new.join("llm/a.gguf").exists());
-        assert!(!tmp.path().join("moonlens").exists());
-        // Second run: nothing left to move.
-        assert_eq!(adopt_legacy_dir(&old, &new), new);
-    }
-
-    #[test]
-    fn existing_new_folder_wins() {
-        let tmp = tempfile::tempdir().unwrap();
-        let old = tmp.path().join("old");
-        let new = tmp.path().join("new");
-        std::fs::create_dir_all(&old).unwrap();
-        std::fs::create_dir_all(&new).unwrap();
-        assert_eq!(adopt_legacy_dir(&old, &new), new);
-        assert!(old.exists());
-    }
-
-    #[test]
     fn upscale_is_opt_in_and_clamped() {
         assert_eq!(upscale_factor(0.0), 1.0);
         assert_eq!(upscale_factor(2.0), 2.0);
@@ -531,20 +449,17 @@ mod tests {
     }
 
     #[test]
-    fn model_paths_prefer_onnx_and_accept_legacy_rten() {
+    fn model_paths_need_both_non_empty_files() {
         let dir = tempfile::tempdir().unwrap();
         assert!(model_paths(dir.path()).is_none());
-        std::fs::write(dir.path().join("text-detection.rten"), b"x").unwrap();
-        std::fs::write(dir.path().join("text-recognition.rten"), b"x").unwrap();
-        let (d, r) = model_paths(dir.path()).unwrap();
-        assert!(d.ends_with("text-detection.rten"));
-        assert!(r.ends_with("text-recognition.rten"));
         std::fs::write(dir.path().join(DETECTION_MODEL_FILE), b"x").unwrap();
-        let (d, _) = model_paths(dir.path()).unwrap();
-        assert!(d.ends_with(DETECTION_MODEL_FILE));
+        assert!(model_paths(dir.path()).is_none());
         // Empty files (interrupted downloads) are ignored.
         std::fs::write(dir.path().join(RECOGNITION_MODEL_FILE), b"").unwrap();
-        let (_, r) = model_paths(dir.path()).unwrap();
-        assert!(r.ends_with("text-recognition.rten"));
+        assert!(model_paths(dir.path()).is_none());
+        std::fs::write(dir.path().join(RECOGNITION_MODEL_FILE), b"x").unwrap();
+        let (d, r) = model_paths(dir.path()).unwrap();
+        assert!(d.ends_with(DETECTION_MODEL_FILE));
+        assert!(r.ends_with(RECOGNITION_MODEL_FILE));
     }
 }

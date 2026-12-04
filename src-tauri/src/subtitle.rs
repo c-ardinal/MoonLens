@@ -441,7 +441,6 @@ impl SubtitleService {
         let empty = serde_json::Value::Object(Default::default());
         let use_gpu = s.performance.use_gpu_if_available;
         let mut first_error = None;
-        let mut unreachable = Vec::new();
         for id in chain {
             let cfg = s.providers.configs.get(id).unwrap_or(&empty);
             if id == LOCAL_ASR_ID {
@@ -471,22 +470,6 @@ impl SubtitleService {
                         ),
                     )
                 });
-            } else if id.starts_with("whisper_cpp.") {
-                let endpoint = cfg
-                    .get("endpoint")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("http://127.0.0.1:9002")
-                    .trim_end_matches('/')
-                    .to_string();
-                let http = reqwest::Client::builder()
-                    .timeout(Duration::from_millis(1500))
-                    .build()
-                    .map_err(|e| e.to_string())?;
-                // Any HTTP answer means a server is listening.
-                if http.get(&endpoint).send().await.is_ok() {
-                    return Ok(());
-                }
-                unreachable.push(endpoint);
             } else {
                 // Plugins and other providers report their own errors.
                 return Ok(());
@@ -495,10 +478,7 @@ impl SubtitleService {
         Err(first_error.unwrap_or_else(|| {
             crate::user_error::coded(
                 "asr_unavailable",
-                tr!(
-                    "subtitle:speech_recognition_server_unreachable",
-                    servers = unreachable.join(crate::i18n::text("common:list_separator"))
-                ),
+                tr!("subtitle:no_speech_recognition_provider_is_set"),
             )
         }))
     }

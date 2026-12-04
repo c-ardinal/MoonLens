@@ -8,9 +8,11 @@
 //   * llama.cpp / ggml          — vendored by llama-cpp-sys-2, its own
 //                                 LICENSE file is not a crate licence
 //   * whisper.cpp, Silero VAD   — vendored in src-tauri/vendor
+//   * DotGothic16 font          — static/fonts
 //   * npm runtime dependencies  — the non-dev packages in package-lock.json
 //                                 (bundled into the webview JS)
-//   * downloadable models       — not shipped, listed for reference
+//   * downloadable models and   — not shipped, listed for reference
+//     runtimes (ONNX Runtime)
 //
 // Usage: node scripts/third-party-licenses.mjs [output path]
 
@@ -78,6 +80,14 @@ for (const [name, file, id] of [
   else console.error(`warning: ${lic} not found; ${name} licence omitted`);
 }
 
+// --- フォント（static/fonts へ同梱）-----------------------------------
+const font = join(root, 'static/fonts/DotGothic16-OFL.txt');
+if (existsSync(font)) {
+  extra.push({ name: 'DotGothic16 (SIL OFL 1.1)', text: readFileSync(font, 'utf8'), crates: ['DotGothic16 font'] });
+} else {
+  console.error(`warning: ${font} not found; DotGothic16 licence omitted`);
+}
+
 // --- npm runtime deps -------------------------------------------------
 const lock = JSON.parse(readFileSync(join(root, 'package-lock.json'), 'utf8'));
 const npmGroups = new Map();
@@ -115,13 +125,38 @@ const models = [
     url: 'https://plamo.preferredai.jp/info/plamo-community-license-en',
     note: 'Built with PLaMo',
   },
+  {
+    name: 'Hy-MT3 1.8B (Tencent)',
+    license: 'Apache-2.0',
+    url: 'https://huggingface.co/tencent/Hy-MT3-1.8B-GGUF/blob/main/LICENSE.txt',
+  },
   { name: 'Gemma 4 E4B / E2B (Google)', license: 'Apache-2.0', url: 'https://ai.google.dev/gemma/apache_2' },
   {
-    name: 'PP-OCRv5 mobile (PaddlePaddle, via @rustors/model-ppocrv5-mobile)',
+    name: 'PP-OCRv6 small, PP-OCRv5 mobile recognition models of additional scripts (PaddlePaddle)',
     license: 'Apache-2.0',
     url: 'https://github.com/PaddlePaddle/PaddleOCR/blob/main/LICENSE',
   },
   { name: 'ocrs text detection / recognition models', license: 'see project', url: 'https://github.com/robertknight/ocrs-models' },
+  {
+    name: 'Whisper large-v3-turbo / small (OpenAI, ggml conversion by whisper.cpp)',
+    license: 'MIT',
+    url: 'https://github.com/openai/whisper/blob/main/LICENSE',
+  },
+  {
+    name: 'LaBSE (Google, via sentence-transformers), word alignment encoder',
+    license: 'Apache-2.0',
+    url: 'https://huggingface.co/sentence-transformers/LaBSE',
+  },
+  {
+    name: 'ONNX Runtime (Microsoft), runtime for PP-OCR',
+    license: 'MIT',
+    url: 'https://github.com/microsoft/onnxruntime/blob/main/LICENSE',
+  },
+  {
+    name: 'DirectML (Microsoft), GPU runtime for PP-OCR on Windows',
+    license: 'MIT',
+    url: 'https://github.com/microsoft/DirectML/blob/master/LICENSE',
+  },
 ];
 
 // --- render ------------------------------------------------------------
@@ -155,8 +190,8 @@ table{border-collapse:collapse}td,th{border:1px solid #ccc;padding:.25rem .5rem;
 <h1>MoonLens ${esc(pkg.version)} — Third-party licences</h1>
 <p>MoonLens includes the open-source software listed below. Each entry lists the packages
 it covers, followed by the full licence text.</p>
-<h2>Models (downloaded on request, not included in the package)</h2>
-<table><tr><th>Model</th><th>Licence</th></tr>
+<h2>Models and runtimes (downloaded on request, not included in the package)</h2>
+<table><tr><th>Model / runtime</th><th>Licence</th></tr>
 ${models
   .map(
     (m) =>
