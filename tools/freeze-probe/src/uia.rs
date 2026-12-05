@@ -63,12 +63,12 @@ pub static BUSY_SKIPS: AtomicU64 = AtomicU64::new(0);
 /// area's center (ElementFromPoint), no tree walk.
 pub static WALK: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 /// Durations (ms) of single cross-process requests.
-pub static CALLS: std::sync::Mutex<Vec<f64>> = std::sync::Mutex::new(Vec::new());
+pub static CALLS: std::sync::Mutex<Vec<(&'static str, f64)>> = std::sync::Mutex::new(Vec::new());
 
-fn timed<T>(f: impl FnOnce() -> T) -> T {
+fn timed<T>(label: &'static str, f: impl FnOnce() -> T) -> T {
     let t = Instant::now();
     let out = f();
-    CALLS.lock().unwrap().push(t.elapsed().as_secs_f64() * 1000.0);
+    CALLS.lock().unwrap().push((label, t.elapsed().as_secs_f64() * 1000.0));
     out
 }
 
@@ -315,8 +315,8 @@ fn read_area(
         }
         // SAFETY: COM calls on a live client; a stale handle fails.
         let root = unsafe {
-            timed(|| client.ElementFromHandle(hwnd))
-                .and_then(|e| timed(|| e.BuildUpdatedCache(&cache)))
+            timed("ElementFromHandle", || client.ElementFromHandle(hwnd))
+                .and_then(|e| timed("BuildUpdatedCache", || e.BuildUpdatedCache(&cache)))
         };
         if let Ok(root) = root {
             let mut lines = Vec::new();
@@ -443,7 +443,7 @@ fn collect(
     if password {
         return;
     }
-    if text_pattern && !rect.empty() {
+    if text_pattern && !rect.empty() && WALK.load(Ordering::Relaxed) != 3 {
         let before = out.len();
         text_lines(el, area, deadline, out);
         if out.len() > before {
@@ -496,7 +496,7 @@ fn collect(
                 }
             }
             // SAFETY: COM call on a live element; a stale one fails.
-            if let Ok(child) = timed(|| unsafe { child.BuildUpdatedCache(cache) }) {
+            if let Ok(child) = timed("BuildUpdatedCache", || unsafe { child.BuildUpdatedCache(cache) }) {
                 collect(&child, cache, area, deadline, out);
             }
         }
@@ -507,11 +507,11 @@ fn collect(
 fn text_lines(el: &IUIAutomationElement, area: Rect, deadline: Instant, out: &mut Vec<ScreenLine>) {
     // SAFETY: COM calls on a live element and the ranges it returns.
     unsafe {
-        let Ok(pattern) = el.GetCurrentPatternAs::<IUIAutomationTextPattern>(UIA_TextPatternId)
+        let Ok(pattern) = timed("GetCurrentPattern", || el.GetCurrentPatternAs::<IUIAutomationTextPattern>(UIA_TextPatternId))
         else {
             return;
         };
-        let Ok(ranges) = pattern.GetVisibleRanges() else {
+        let Ok(ranges) = timed("GetVisibleRanges", || pattern.GetVisibleRanges()) else {
             return;
         };
         let count = ranges.Length().unwrap_or(0);
@@ -548,13 +548,13 @@ unsafe fn range_lines(
             if Instant::now() >= deadline || user_busy() {
                 break;
             }
-            line.ExpandToEnclosingUnit(TextUnit_Line)?;
+            timed("ExpandToLine", || line.ExpandToEnclosingUnit(TextUnit_Line))?;
             // Past the end of the visible range.
-            if line.CompareEndpoints(
+            if timed("CompareEndpoints", || line.CompareEndpoints(
                 TextPatternRangeEndpoint_Start,
                 range,
                 TextPatternRangeEndpoint_End,
-            )? >= 0
+            ))? >= 0
             {
                 break;
             }
@@ -562,11 +562,11 @@ unsafe fn range_lines(
             // text scrolled out of view (a field scrolled sideways, the
             // first line of a range that starts mid-line).
             let piece = line.Clone()?;
-            if piece.CompareEndpoints(
+            if timed("CompareEndpoints", || piece.CompareEndpoints(
                 TextPatternRangeEndpoint_Start,
                 range,
                 TextPatternRangeEndpoint_Start,
-            )? < 0
+            ))? < 0
             {
                 piece.MoveEndpointByRange(
                     TextPatternRangeEndpoint_Start,
@@ -574,11 +574,11 @@ unsafe fn range_lines(
                     TextPatternRangeEndpoint_Start,
                 )?;
             }
-            if piece.CompareEndpoints(
+            if timed("CompareEndpoints", || piece.CompareEndpoints(
                 TextPatternRangeEndpoint_End,
                 range,
                 TextPatternRangeEndpoint_End,
-            )? > 0
+            ))? > 0
             {
                 piece.MoveEndpointByRange(
                     TextPatternRangeEndpoint_End,
@@ -586,9 +586,9 @@ unsafe fn range_lines(
                     TextPatternRangeEndpoint_End,
                 )?;
             }
-            let text = piece.GetText(MAX_LINE_CHARS)?.to_string();
+            let text = timed("GetText", || piece.GetText(MAX_LINE_CHARS))?.to_string();
             if !text.trim().is_empty() {
-                if let Some(r) = union(piece.GetBoundingRectangles()?) {
+                if let Some(r) = union(timed("GetBoundingRectangles", || piece.GetBoundingRectangles())?) {
                     if !r.empty() && r.intersects(&area) {
                         out.push(ScreenLine {
                             text: text.trim_end_matches(['\r', '\n']).to_string(),
@@ -598,7 +598,7 @@ unsafe fn range_lines(
                     }
                 }
             }
-            if line.Move(TextUnit_Line, 1)? == 0 {
+            if timed("MoveLine", || line.Move(TextUnit_Line, 1))? == 0 {
                 break;
             }
         }
@@ -671,9 +671,9 @@ unsafe fn range_lines_lean(
             if Instant::now() >= deadline || user_busy() {
                 break;
             }
-            line.ExpandToEnclosingUnit(TextUnit_Line)?;
-            let text = line.GetText(MAX_LINE_CHARS)?.to_string();
-            let Some(r) = union(line.GetBoundingRectangles()?) else {
+            timed("ExpandToLine", || line.ExpandToEnclosingUnit(TextUnit_Line))?;
+            let text = timed("GetText", || line.GetText(MAX_LINE_CHARS))?.to_string();
+            let Some(r) = union(timed("GetBoundingRectangles", || line.GetBoundingRectangles())?) else {
                 break;
             };
             if !text.trim().is_empty() && !r.empty() && r.intersects(&area) {
@@ -683,7 +683,7 @@ unsafe fn range_lines_lean(
                     kind: LineKind::Line,
                 });
             }
-            if line.Move(TextUnit_Line, 1)? == 0 {
+            if timed("MoveLine", || line.Move(TextUnit_Line, 1))? == 0 {
                 break;
             }
         }
@@ -705,19 +705,19 @@ fn read_document(
             x: area.l + (area.r - area.l) / 2,
             y: area.t + (area.b - area.t) / 2,
         };
-        let mut el = timed(|| client.ElementFromPoint(pt))?;
+        let mut el = timed("ElementFromPoint", || client.ElementFromPoint(pt))?;
         let walker = client.ControlViewWalker()?;
         for _ in 0..30 {
-            let has = timed(|| el.GetCurrentPropertyValue(UIA_IsTextPatternAvailablePropertyId))
+            let has = timed("GetCurrentPropertyValue", || el.GetCurrentPropertyValue(UIA_IsTextPatternAvailablePropertyId))
                 .ok()
                 .and_then(|v| bool::try_from(&v).ok())
                 .unwrap_or(false);
-            let kind = timed(|| el.CurrentControlType()).unwrap_or_default();
+            let kind = timed("CurrentControlType", || el.CurrentControlType()).unwrap_or_default();
             if has && kind == UIA_DocumentControlTypeId {
-                timed(|| text_lines(&el, area, deadline, &mut out));
+                timed("text_lines_total", || text_lines(&el, area, deadline, &mut out));
                 return Ok(out);
             }
-            el = timed(|| walker.GetParentElement(&el))?;
+            el = timed("GetParentElement", || walker.GetParentElement(&el))?;
         }
     }
     Ok(out)

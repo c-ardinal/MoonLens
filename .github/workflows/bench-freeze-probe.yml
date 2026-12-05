@@ -67,13 +67,13 @@ jobs:
             Write-Host $json
             Add-Content $out $json
           }
-          # Round 4: is the stall the client timeout, or accessibility being switched on again and again?
+          # Round 5: which request is slow, and reading without the text pattern.
           $env:TIMEOUT_MS = "60000"; $env:BUDGET_MS = "60000"
-          Run-Edge "t1" "static.html" { Probe "big-static-every-30s-long-timeout" 0 "every:30000" 120 "" }
+          Run-Edge "p1" "static.html" { Probe "big-static-breakdown-long-timeout" 0 "every:20000" 75 "" }
           Remove-Item Env:TIMEOUT_MS; Remove-Item Env:BUDGET_MS
-          Run-Edge "f0" "static.html" { Probe "big-static-forced-a11y-no-reads" 0 "none" 60 "" } @("--force-renderer-accessibility")
-          Run-Edge "f1" "static.html" { Probe "big-static-forced-a11y-continuous" 0 "continuous" 60 "" } @("--force-renderer-accessibility")
-          Run-Edge "f2" "static.html" { Probe "big-static-no-autodisable-continuous" 0 "continuous" 60 "" } @("--disable-features=AutoDisableAccessibility,AutoDisableAccessibilityV2")
+          Run-Edge "p2" "static.html" { Probe "big-static-names-only-continuous" 3 "continuous" 60 "" }
+          Run-Edge "p3" "page.html" { Probe "big-dynamic-names-only-continuous" 3 "continuous" 60 "" }
+          Run-Edge "p4" "small.html" { Probe "small-static-names-only-continuous" 3 "continuous" 30 "" }
           Get-Process msedge -ErrorAction SilentlyContinue | Stop-Process -Force
           foreach ($m in @()) {
             $line = & $probe flicker $m 20 | Select-Object -Last 1

@@ -260,6 +260,18 @@ fn uia_probe(title: &str, mode: &str, secs: u64, lean: bool) {
         stats("read_ms", &mut reads),
         stats("lines", &mut lines),
         uia::BUSY_SKIPS.load(Ordering::Relaxed),
-        stats("call_ms", &mut uia::CALLS.lock().unwrap())
+        {
+            let calls = uia::CALLS.lock().unwrap();
+            let mut labels: Vec<&str> = calls.iter().map(|c| c.0).collect();
+            labels.sort();
+            labels.dedup();
+            let mut parts = Vec::new();
+            for l in labels {
+                let mut v: Vec<f64> = calls.iter().filter(|c| c.0 == l).map(|c| c.1).collect();
+                let sum: f64 = v.iter().sum();
+                parts.push(format!("{},\"{l}_sum_ms\":{sum:.0}", stats(l, &mut v)));
+            }
+            format!("\"calls\":{{{}}}", parts.join(","))
+        }
     );
 }
