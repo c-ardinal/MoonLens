@@ -82,8 +82,8 @@ All jobs run in parallel; the slowest one sets the wall-clock time:
 ### Skipping untouched parts (PRs only)
 
 - `ui-audit` runs when the PR touches `src/`, `static/`, `locales/`,
-  `scripts/ui-audit/` or the Vite / Svelte / Tailwind / PostCSS /
-  TypeScript configs.
+  `scripts/ui-audit/`, the Vite plugin `scripts/locale-names-plugin.mjs`
+  or the Vite / Svelte / Tailwind / PostCSS / TypeScript configs.
 - `rust` runs when the PR touches `src-tauri/`, `plugin-sdk/`, `locales/`
   or the Rust toolchain file.
 - `package.json`, `package-lock.json` and `ci-build.yml` run everything:

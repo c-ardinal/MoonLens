@@ -90,7 +90,7 @@ jobs:
           files=$(git diff --name-only HEAD^1 HEAD)
           echo "$files"
           all='^(package\.json|package-lock\.json|\.github/workflows/ci-build\.yml)$'
-          ui='^(src/|static/|locales/|scripts/ui-audit/|(vite|svelte|vitest)\.config\.|tailwind\.config\.|postcss\.config\.|tsconfig\.json$)'
+          ui='^(src/|static/|locales/|scripts/ui-audit/|scripts/locale-names-plugin\.mjs$|(vite|svelte|vitest)\.config\.|tailwind\.config\.|postcss\.config\.|tsconfig\.json$)'
           rust='^(src-tauri/|plugin-sdk/|locales/|rust-toolchain)'
           has() { grep -Eq "$1" <<< "$files" && echo true || echo false; }
           if [ "$(has "$all")" = true ]; then
