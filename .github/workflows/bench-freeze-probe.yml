@@ -69,18 +69,20 @@ jobs:
           }
           # Round 9: the app's own module (structure rule, change detection, slow apps).
           function App($scenario, $secs) {
+            $env:DIAG_DIR = "$env:RUNNER_TEMP\diag\$scenario"
+            New-Item -ItemType Directory -Force $env:DIAG_DIR | Out-Null
             $line = & $probe app freeze-probe $secs | Select-Object -Last 1
             $json = "{""scenario"":""$scenario""," + $line.Substring(1)
             Write-Host $json
             Add-Content $out $json
           }
-          Run-Edge "a1" "static.html" { App "app-big-static" 60 }
-          Run-Edge "a2" "page.html" { App "app-big-dynamic" 60 }
-          Run-Edge "a3" "small.html" { App "app-small-static" 30 }
+          Run-Edge "a1" "static.html" { App "app-big-static" 20 }
+          Run-Edge "a2" "page.html" { App "app-big-dynamic" 20 }
+          Run-Edge "a3" "small.html" { App "app-small-static" 15 }
           Get-Process msedge -ErrorAction SilentlyContinue | Stop-Process -Force
           Start-Process notepad.exe -ArgumentList "$env:RUNNER_TEMP\freeze-probe.txt"
           Start-Sleep 5
-          App "app-notepad" 30
+          App "app-notepad" 15
           Get-Process notepad -ErrorAction SilentlyContinue | Stop-Process -Force
           Get-Process msedge -ErrorAction SilentlyContinue | Stop-Process -Force
           foreach ($m in @()) {
@@ -139,19 +141,21 @@ jobs:
         run: |
           $probe = "tools\freeze-probe\target\release\freeze-probe.exe"
           $out = "$env:RUNNER_TEMP\results.jsonl"
-          # Round 9: captures larger than the primary monitor.
+          # Round 10: why a capture larger than the primary monitor crashes, and tiles as a way round.
           foreach ($place in @("right", "above")) {
             & $probe layout $place
-            foreach ($c in @(@("1", "1800x1000"), @("0", "1000x700"))) {
-              $env:MON = $c[0]; $env:MAG_ZERO = "1"; $env:SIZE = $c[1]
+            foreach ($c in @(@("1", "1024x768", ""), @("1", "1025x700", ""), @("1", "1000x769", ""), @("1", "1800x1000", "1024x768"), @("1", "1800x1000", "900x500"), @("0", "1000x700", "500x350"))) {
+              $env:MON = $c[0]; $env:MAG_ZERO = "1"; $env:SIZE = $c[1]; $env:TILE = $c[2]
               $line = & $probe flicker mag 8 | Select-Object -Last 1
-              Write-Host "layout=$place monitor=$($c[0]) size=$($c[1]) exit=$LASTEXITCODE"
+              Write-Host "layout=$place monitor=$($c[0]) size=$($c[1]) tile=$($c[2]) exit=$LASTEXITCODE"
               Write-Host $line
-              if ($line) { Add-Content $out ("{""layout"":""$place""," + $line.Substring(1)) }
+              if ($line) { Add-Content $out ("{""layout"":""$place"",""tile"":""$($c[2])""," + $line.Substring(1)) }
             }
           }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: freeze-probe-results
-          path: ${{ runner.temp }}/results.jsonl
+          path: |
+            ${{ runner.temp }}/results.jsonl
+            ${{ runner.temp }}/diag

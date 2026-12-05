@@ -386,6 +386,56 @@ fn app_probe(title: &str, secs: u64) {
             known.push(got.len() as f64);
             std::thread::sleep(Duration::from_millis(250));
         }
+        // Diagnosis: the same capture read by the copy (structure rule)
+        // and filtered line by line by the app's `known_lines`.
+        let _ = BitBlt(mem, 0, 0, w, h, Some(screen), area.x, area.y, SRCCOPY);
+        let mut info = BITMAPINFO::default();
+        info.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
+        info.bmiHeader.biWidth = w;
+        info.bmiHeader.biHeight = -h;
+        info.bmiHeader.biPlanes = 1;
+        info.bmiHeader.biBitCount = 32;
+        let mut buf = vec![0u8; (w * h * 4) as usize];
+        GetDIBits(mem, bmp, 0, h as u32, Some(buf.as_mut_ptr().cast()), &mut info, DIB_RGB_COLORS);
+        for px in buf.chunks_exact_mut(4) {
+            px.swap(0, 2);
+            px[3] = 255;
+        }
+        let img = image::RgbaImage::from_raw(w as u32, h as u32, buf).unwrap();
+        if let Ok(dir) = std::env::var("DIAG_DIR") {
+            let _ = img.save(format!("{dir}\\{title}.png"));
+        }
+        let mut idle = windows::Win32::UI::Input::KeyboardAndMouse::LASTINPUTINFO {
+            cbSize: 8,
+            dwTime: 0,
+        };
+        let got_idle = windows::Win32::UI::Input::KeyboardAndMouse::GetLastInputInfo(&mut idle).as_bool();
+        eprintln!(
+            "diag area={area:?} idle_ok={got_idle} idle_ms={}",
+            windows::Win32::System::SystemInformation::GetTickCount().wrapping_sub(idle.dwTime)
+        );
+        let real_now = handle.0.read_now(area, &[], &img);
+        eprintln!("diag app read_now: {} known lines", real_now.len());
+        uia::WALK.store(4, std::sync::atomic::Ordering::Relaxed);
+        let raw = <uia::Automation as ScreenText>::read(&uia::Automation, area, &[]);
+        eprintln!("diag copy raw: {:?} lines", raw.as_ref().map(Vec::len));
+        for l in raw.unwrap_or_default().iter().take(40) {
+            let one = screen_text::ScreenLine {
+                text: l.text.clone(),
+                rect: l.rect,
+                kind: match l.kind {
+                    LineKind::Line => screen_text::LineKind::Line,
+                    LineKind::Label => screen_text::LineKind::Label,
+                },
+            };
+            let kept = screen_text::known_lines(&img, (area.x, area.y), &[one]).len();
+            eprintln!(
+                "diag  kept={kept} {:?} {:?} {:?}",
+                l.kind,
+                l.rect,
+                l.text.chars().take(60).collect::<String>()
+            );
+        }
         let _ = DeleteObject(bmp.into());
         let _ = DeleteDC(mem);
         ReleaseDC(None, screen);

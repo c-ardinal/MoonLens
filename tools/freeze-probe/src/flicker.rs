@@ -227,29 +227,48 @@ pub fn run(mode: &str, secs: u64) {
                     }
                 }
                 "mag" => {
-                    MAG_PIXEL.set(None);
-                    let (mx, my) = if zero { (0, 0) } else { (x, y) };
-                    let _ = SetWindowPos(mag, None, mx, my, w, h, SWP_NOZORDER);
-                    let ok = MagSetWindowSource(
-                        mag,
-                        RECT {
-                            left: x,
-                            top: y,
-                            right: x + w,
-                            bottom: y + h,
-                        },
-                    )
-                    .as_bool();
-                    match MAG_PIXEL.get() {
-                        Some(p) if ok => {
-                            last_mag = Some(p);
-                            // BGRA: red is p[2].
-                            let red_px = p[2] > 200 && p[1] < 60 && p[0] < 60;
-                            if !red_px {
-                                excluded_ok += 1;
+                    // Tiles of at most TILE (default: the whole capture).
+                    let (tw, th) = std::env::var("TILE")
+                        .ok()
+                        .and_then(|v| v.split_once('x').map(|(a, b)| (a.parse().unwrap_or(w), b.parse().unwrap_or(h))))
+                        .unwrap_or((w, h));
+                    let (mut all_ok, mut any_fail) = (true, false);
+                    let mut ty = 0;
+                    while ty < h {
+                        let mut tx = 0;
+                        while tx < w {
+                            let (cw, ch) = (tw.min(w - tx), th.min(h - ty));
+                            MAG_PIXEL.set(None);
+                            let (mx, my) = if zero { (0, 0) } else { (x + tx, y + ty) };
+                            let _ = SetWindowPos(mag, None, mx, my, cw, ch, SWP_NOZORDER);
+                            let ok = MagSetWindowSource(
+                                mag,
+                                RECT {
+                                    left: x + tx,
+                                    top: y + ty,
+                                    right: x + tx + cw,
+                                    bottom: y + ty + ch,
+                                },
+                            )
+                            .as_bool();
+                            match MAG_PIXEL.get() {
+                                Some(p) if ok => {
+                                    last_mag = Some(p);
+                                    // BGRA: red is p[2].
+                                    if p[2] > 200 && p[1] < 60 && p[0] < 60 {
+                                        all_ok = false;
+                                    }
+                                }
+                                _ => any_fail = true,
                             }
+                            tx += tw;
                         }
-                        _ => failed += 1,
+                        ty += th;
+                    }
+                    if any_fail {
+                        failed += 1;
+                    } else if all_ok {
+                        excluded_ok += 1;
                     }
                 }
                 _ => {}
