@@ -1,0 +1,78 @@
+name: "bench: freeze-probe"
+
+# Measurement for the thread "連続翻訳時の他アプリのフリーズを調べる":
+# Edge UI-thread latency under MoonLens's UI Automation reads, and the
+# flicker a recorder sees with WDA toggling vs the Magnification API.
+# Runs only on the measurement branch.
+
+on:
+  push:
+    branches: [claude/project-thread-n17stl]
+    paths:
+      - tools/freeze-probe/**
+      - .github/workflows/bench-freeze-probe.yml
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build
+        working-directory: tools/freeze-probe
+        run: cargo build --release
+      - name: Test page
+        run: |
+          $sb = [System.Text.StringBuilder]::new()
+          [void]$sb.Append('<!doctype html><html><head><meta charset="utf-8"><title>freeze-probe</title></head><body style="font:16px sans-serif">')
+          [void]$sb.Append('<p id="live">0</p>')
+          for ($i = 0; $i -lt 3000; $i++) {
+            [void]$sb.Append("<p>Paragraph $i. The quick brown fox jumps over the lazy dog while the translation window keeps reading the text under it, line after line, again and again.</p>")
+          }
+          # A live page: text changes twice a second (as chat, feeds, players).
+          [void]$sb.Append('<script>let n=0;setInterval(()=>{n++;document.getElementById("live").textContent="tick "+n;const p=document.createElement("p");p.textContent="added "+n;document.body.insertBefore(p,document.body.children[1]);},500);</script></body></html>')
+          Set-Content -Path "$env:RUNNER_TEMP\page.html" -Value $sb.ToString() -Encoding utf8
+      - name: Measure
+        run: |
+          $edge = "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe"
+          $probe = "tools\freeze-probe\target\release\freeze-probe.exe"
+          $page = "file:///" + ("$env:RUNNER_TEMP\page.html" -replace '\\','/')
+          $out = "$env:RUNNER_TEMP\results.jsonl"
+          function Run-Edge($name, [scriptblock]$body) {
+            Get-Process msedge -ErrorAction SilentlyContinue | Stop-Process -Force
+            Start-Sleep 2
+            $argv = @("--user-data-dir=$env:RUNNER_TEMP\edge-$name", "--no-first-run", "--no-default-browser-check",
+                      "--disable-sync", "--window-position=0,0", "--window-size=1600,1000", $page)
+            Start-Process $edge -ArgumentList $argv
+            Start-Sleep 15
+            & $body
+          }
+          function Probe($scenario, $mode, $secs, $extra) {
+            $line = & $probe uia freeze-probe $mode $secs $extra | Select-Object -Last 1
+            $json = "{""scenario"":""$scenario""," + $line.Substring(1)
+            Write-Host $json
+            Add-Content $out $json
+          }
+          Run-Edge "none" { Probe "baseline" "none" 60 "" }
+          Run-Edge "cont" { Probe "current-continuous" "continuous" 60 ""; Probe "after-continuous" "none" 30 "" }
+          Run-Edge "lean" { Probe "B-lean-continuous" "continuous" 60 "lean" }
+          Run-Edge "every5" { Probe "A-proxy-every-5s" "every:5000" 60 "" }
+          Run-Edge "once" { Probe "single-read-then-idle" "every:100000" 30 ""; Probe "after-single-read" "none" 30 "" }
+          Get-Process msedge -ErrorAction SilentlyContinue | Stop-Process -Force
+          foreach ($m in @("wda", "mag")) {
+            $line = & $probe flicker $m 20 | Select-Object -Last 1
+            Write-Host $line
+            Add-Content $out $line
+          }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: freeze-probe-results
+          path: ${{ runner.temp }}/results.jsonl
