@@ -67,20 +67,75 @@ jobs:
             Write-Host $json
             Add-Content $out $json
           }
-          # Round 7: structure rule (content children -> leaf ranges, control-only children -> own visible ranges).
-          Run-Edge "v1" "static.html" { Probe "big-static-structure-rule" 5 "continuous" 60 "" }
-          Run-Edge "v2" "page.html" { Probe "big-dynamic-structure-rule" 5 "continuous" 60 "" }
-          Run-Edge "v3" "small.html" { Probe "small-static-structure-rule" 5 "continuous" 20 "" }
-          Get-Process msedge -ErrorAction SilentlyContinue | Stop-Process -Force
-          Start-Process notepad.exe -ArgumentList "$env:RUNNER_TEMP\freeze-probe.txt"
-          Start-Sleep 5
-          Probe "notepad-structure-rule" 5 "continuous" 20 ""
-          Get-Process notepad -ErrorAction SilentlyContinue | Stop-Process -Force
+          # Round 8: monitors only (see the next steps).
           Get-Process msedge -ErrorAction SilentlyContinue | Stop-Process -Force
           foreach ($m in @()) {
             $line = & $probe flicker $m 20 | Select-Object -Last 1
             Write-Host $line
             Add-Content $out $line
+          }
+      - name: Virtual display
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $h = @{ Authorization = "Bearer $env:GH_TOKEN"; "User-Agent" = "freeze-probe" }
+          $rel = Invoke-RestMethod https://api.github.com/repos/VirtualDrivers/Virtual-Display-Driver/releases/latest -Headers $h
+          Write-Host "release $($rel.tag_name)"; $rel.assets | ForEach-Object { Write-Host "  asset $($_.name)" }
+          $asset = $rel.assets | Where-Object { $_.name -match 'Driver' -and $_.name -match 'x64|AMD64' -and $_.name -match '\.zip$' } | Select-Object -First 1
+          if (-not $asset) { $asset = $rel.assets | Where-Object { $_.name -match '\.zip$' -and $_.name -notmatch 'ARM' } | Select-Object -First 1 }
+          Write-Host "using $($asset.name)"
+          Invoke-WebRequest $asset.browser_download_url -OutFile D:\vdd.zip
+          Expand-Archive D:\vdd.zip D:\vdd -Force
+          Get-ChildItem D:\vdd -Recurse | ForEach-Object { Write-Host "  $($_.FullName)" }
+          Get-ChildItem D:\vdd -Recurse -Include *.cer | ForEach-Object {
+            Import-Certificate -FilePath $_.FullName -CertStoreLocation Cert:\LocalMachine\TrustedPublisher | Out-Null
+            Import-Certificate -FilePath $_.FullName -CertStoreLocation Cert:\LocalMachine\Root | Out-Null
+          }
+          Get-ChildItem D:\vdd -Recurse -Include *.cat | ForEach-Object {
+            $sig = Get-AuthenticodeSignature $_.FullName
+            Write-Host "catalog $($_.Name): $($sig.Status) $($sig.SignerCertificate.Subject)"
+            if ($sig.SignerCertificate) {
+              $c = "D:\signer.cer"; [IO.File]::WriteAllBytes($c, $sig.SignerCertificate.Export('Cert'))
+              Import-Certificate -FilePath $c -CertStoreLocation Cert:\LocalMachine\TrustedPublisher | Out-Null
+            }
+          }
+          New-Item -ItemType Directory -Force C:\VirtualDisplayDriver | Out-Null
+          $xml = Get-ChildItem D:\vdd -Recurse -Filter vdd_settings.xml | Select-Object -First 1
+          if ($xml) {
+            $t = Get-Content $xml.FullName -Raw
+            $t = $t -replace '<count>\d+</count>', '<count>1</count>'
+            Set-Content C:\VirtualDisplayDriver\vdd_settings.xml $t
+          }
+          $nef = Invoke-RestMethod https://api.github.com/repos/nefarius/nefcon/releases/latest -Headers $h
+          $na = $nef.assets | Where-Object { $_.name -match '\.zip$' } | Select-Object -First 1
+          Invoke-WebRequest $na.browser_download_url -OutFile D:\nefcon.zip
+          Expand-Archive D:\nefcon.zip D:\nefcon -Force
+          $nefconw = Get-ChildItem D:\nefcon -Recurse -Filter nefconw.exe | Where-Object { $_.FullName -match 'x64' } | Select-Object -First 1
+          $inf = Get-ChildItem D:\vdd -Recurse -Filter *.inf | Select-Object -First 1
+          Write-Host "inf $($inf.FullName), nefcon $($nefconw.FullName)"
+          $hwid = (Select-String -Path $inf.FullName -Pattern 'Root\\\w+' | Select-Object -First 1).Matches[0].Value
+          Write-Host "hardware id $hwid"
+          & $nefconw.FullName --create-device-node --hardware-id $hwid --class-name Display --class-guid 4D36E968-E325-11CE-BFC1-08002BE10318 | Out-Host
+          & $nefconw.FullName --install-driver --inf-path $inf.FullName | Out-Host
+          Start-Sleep 10
+          Get-PnpDevice -Class Display | Format-Table -AutoSize | Out-Host
+      - name: Multi-monitor
+        continue-on-error: true
+        run: |
+          $probe = "tools\freeze-probe\target\release\freeze-probe.exe"
+          $out = "$env:RUNNER_TEMP\results.jsonl"
+          foreach ($place in @("right", "above", "left")) {
+            & $probe layout $place
+            foreach ($mon in @(0, 1)) {
+              foreach ($case in @(@("mag", "0"), @("mag", "1"), @("wda", "0"))) {
+                $env:MON = "$mon"; $env:MAG_ZERO = $case[1]
+                $line = & $probe flicker $case[0] 8 | Select-Object -Last 1
+                Write-Host "layout=$place monitor=$mon mode=$($case[0]) zero=$($case[1]) exit=$LASTEXITCODE"
+                Write-Host $line
+                if ($line) { Add-Content $out ("{""layout"":""$place""," + $line.Substring(1)) }
+              }
+            }
           }
       - uses: actions/upload-artifact@v4
         if: always()

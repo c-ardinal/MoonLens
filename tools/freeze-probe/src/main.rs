@@ -80,6 +80,7 @@ fn main() {
             args.get(5).is_some_and(|a| a == "lean"),
         ),
         Some("flicker") => flicker::run(&args[2], args[3].parse().unwrap()),
+        Some("layout") => flicker::layout(&args[2]),
         _ => eprintln!("usage: see source"),
     }
 }

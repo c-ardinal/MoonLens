@@ -17,8 +17,6 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Magnification::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-const X: i32 = 200;
-const Y: i32 = 200;
 const W: i32 = 400;
 const H: i32 = 300;
 
@@ -88,6 +86,13 @@ unsafe extern "system" fn on_mag(
 }
 
 pub fn run(mode: &str, secs: u64) {
+    let mons = monitors();
+    eprintln!("monitors: {mons:?}");
+    let idx: usize = std::env::var("MON").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
+    let m = mons.get(idx).copied().unwrap_or(RECT { left: 0, top: 0, right: 1024, bottom: 768 });
+    let (x, y) = (m.left + 100, m.top + 100);
+    let zero = std::env::var("MAG_ZERO").is_ok_and(|v| v == "1");
+    eprintln!("monitor {idx}: {m:?}, red at ({x},{y}), mag at zero: {zero}");
     // SAFETY: plain window creation and GDI on this thread.
     unsafe {
         let inst = GetModuleHandleW(None).unwrap();
@@ -104,8 +109,8 @@ pub fn run(mode: &str, secs: u64) {
             w!("FreezeProbeRed"),
             w!("red"),
             WS_POPUP | WS_VISIBLE,
-            X,
-            Y,
+            x,
+            y,
             W,
             H,
             None,
@@ -177,7 +182,7 @@ pub fn run(mode: &str, secs: u64) {
         let mem = CreateCompatibleDC(Some(screen));
         let bmp = CreateCompatibleBitmap(screen, 1, 1);
         SelectObject(mem, bmp.into());
-        let before = sample(screen, mem, X + W / 2, Y + H / 2);
+        let before = sample(screen, mem, x + W / 2, y + H / 2);
         eprintln!("red visible before: {} ({:06x})", is_red(before), before.0);
 
         // Recorder thread.
@@ -192,7 +197,7 @@ pub fn run(mode: &str, secs: u64) {
                 let (mut frames, mut missing) = (0u32, 0u32);
                 while !stop.load(Ordering::Relaxed) {
                     frames += 1;
-                    if !is_red(sample(screen, mem, X + W / 2, Y + H / 2)) {
+                    if !is_red(sample(screen, mem, x + W / 2, y + H / 2)) {
                         missing += 1;
                     }
                     std::thread::sleep(Duration::from_millis(16));
@@ -213,7 +218,7 @@ pub fn run(mode: &str, secs: u64) {
                 "wda" => {
                     SetWindowDisplayAffinity(red, WDA_EXCLUDEFROMCAPTURE);
                     let _ = DwmFlush();
-                    let c = sample(screen, mem, X + W / 2, Y + H / 2);
+                    let c = sample(screen, mem, x + W / 2, y + H / 2);
                     SetWindowDisplayAffinity(red, WDA_NONE);
                     if !is_red(c) {
                         excluded_ok += 1;
@@ -221,14 +226,15 @@ pub fn run(mode: &str, secs: u64) {
                 }
                 "mag" => {
                     MAG_PIXEL.set(None);
-                    let _ = SetWindowPos(mag, None, X, Y, W, H, SWP_NOZORDER);
+                    let (mx, my) = if zero { (0, 0) } else { (x, y) };
+                    let _ = SetWindowPos(mag, None, mx, my, W, H, SWP_NOZORDER);
                     let ok = MagSetWindowSource(
                         mag,
                         RECT {
-                            left: X,
-                            top: Y,
-                            right: X + W,
-                            bottom: Y + H,
+                            left: x,
+                            top: y,
+                            right: x + W,
+                            bottom: y + H,
                         },
                     )
                     .as_bool();
@@ -259,10 +265,86 @@ pub fn run(mode: &str, secs: u64) {
         }
         let _ = DestroyWindow(red);
         println!(
-            "{{\"flicker_mode\":\"{mode}\",\"secs\":{secs},\"captures\":{captures},\"excluded_ok\":{excluded_ok},\"capture_failed\":{failed},\"last_mag_pixel_bgra\":\"{:?}\",\"mag_size\":\"{:?}\",\"recorder_frames\":{frames},\"recorder_missing\":{missing},{}}}",
+            "{{\"flicker_mode\":\"{mode}\",\"monitor\":{idx},\"monitor_rect\":\"{m:?}\",\"mag_zero\":{zero},\"secs\":{secs},\"captures\":{captures},\"excluded_ok\":{excluded_ok},\"capture_failed\":{failed},\"last_mag_pixel_bgra\":\"{:?}\",\"mag_size\":\"{:?}\",\"recorder_frames\":{frames},\"recorder_missing\":{missing},{}}}",
             last_mag,
             MAG_SIZE.get(),
             crate::stats("capture_ms", &mut times)
         );
+    }
+}
+
+/// Monitor rects (physical pixels), primary first.
+pub fn monitors() -> Vec<RECT> {
+    use windows::Win32::Graphics::Gdi::{EnumDisplayMonitors, HMONITOR};
+    unsafe extern "system" fn each(_m: HMONITOR, _dc: HDC, r: *mut RECT, data: LPARAM) -> windows::core::BOOL {
+        let v = unsafe { &mut *(data.0 as *mut Vec<RECT>) };
+        v.push(unsafe { *r });
+        true.into()
+    }
+    let mut v: Vec<RECT> = Vec::new();
+    unsafe {
+        let _ = EnumDisplayMonitors(None, None, Some(each), LPARAM(&raw mut v as isize));
+    }
+    v.sort_by_key(|r| (r.left != 0 || r.top != 0) as u8);
+    v
+}
+
+/// Put display 2 `where` (right|left|above|below) of the primary one.
+pub fn layout(place: &str) {
+    use windows::Win32::Graphics::Gdi::*;
+    unsafe {
+        let mut names = Vec::new();
+        let mut i = 0;
+        loop {
+            let mut dd = DISPLAY_DEVICEW { cb: std::mem::size_of::<DISPLAY_DEVICEW>() as u32, ..Default::default() };
+            if !EnumDisplayDevicesW(None, i, &mut dd, 0).as_bool() {
+                break;
+            }
+            let name = String::from_utf16_lossy(&dd.DeviceName).trim_end_matches('\0').to_string();
+            let attached = (dd.StateFlags.0 & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP.0) != 0;
+            let primary = (dd.StateFlags.0 & DISPLAY_DEVICE_PRIMARY_DEVICE.0) != 0;
+            eprintln!("device {i}: {name} attached={attached} primary={primary} flags={:x}", dd.StateFlags.0);
+            names.push((dd.DeviceName, attached, primary));
+            i += 1;
+        }
+        let primary = names.iter().find(|n| n.2).map(|n| n.0);
+        let mut pm = DEVMODEW { dmSize: std::mem::size_of::<DEVMODEW>() as u16, ..Default::default() };
+        if let Some(p) = primary {
+            let _ = EnumDisplaySettingsW(windows::core::PCWSTR(p.as_ptr()), ENUM_CURRENT_SETTINGS, &mut pm);
+        }
+        for (name, _attached, is_primary) in names.iter().filter(|n| !n.2) {
+            let mut dm = DEVMODEW { dmSize: std::mem::size_of::<DEVMODEW>() as u16, ..Default::default() };
+            if !EnumDisplaySettingsW(windows::core::PCWSTR(name.as_ptr()), ENUM_REGISTRY_SETTINGS, &mut dm).as_bool() {
+                let _ = EnumDisplaySettingsW(windows::core::PCWSTR(name.as_ptr()), ENUM_CURRENT_SETTINGS, &mut dm);
+            }
+            let _ = is_primary;
+            if dm.dmPelsWidth == 0 {
+                dm.dmPelsWidth = 1920;
+                dm.dmPelsHeight = 1080;
+            }
+            let (w, h) = (dm.dmPelsWidth as i32, dm.dmPelsHeight as i32);
+            let (pw, ph) = (pm.dmPelsWidth as i32, pm.dmPelsHeight as i32);
+            let (px, py) = match place {
+                "left" => (-w, 0),
+                "above" => (0, -h),
+                "below" => (0, ph),
+                _ => (pw, 0),
+            };
+            dm.Anonymous1.Anonymous2.dmPosition.x = px;
+            dm.Anonymous1.Anonymous2.dmPosition.y = py;
+            dm.dmFields |= DM_POSITION | DM_PELSWIDTH | DM_PELSHEIGHT;
+            let r = ChangeDisplaySettingsExW(
+                windows::core::PCWSTR(name.as_ptr()),
+                Some(&dm),
+                None,
+                CDS_UPDATEREGISTRY | CDS_NORESET,
+                None,
+            );
+            eprintln!("place {} {w}x{h} at ({px},{py}): {r:?}", String::from_utf16_lossy(name).trim_end_matches('\0'));
+        }
+        let r = ChangeDisplaySettingsExW(None, None, None, CDS_TYPE(0), None);
+        eprintln!("apply: {r:?}");
+        std::thread::sleep(Duration::from_secs(3));
+        eprintln!("monitors now: {:?}", monitors());
     }
 }
