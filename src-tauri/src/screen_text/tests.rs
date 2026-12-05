@@ -514,3 +514,35 @@ fn the_slow_pause_doubles_up_to_a_minute() {
     let pauses: Vec<u64> = (1..=7).map(|n| SlowApps::pause(n).as_secs()).collect();
     assert_eq!(pauses, vec![2, 4, 8, 16, 32, 60, 60]);
 }
+
+#[test]
+fn pieces_of_a_row_join_into_one_line() {
+    let mut lines = vec![
+        line("Read ", [10, 10, 40, 16], LineKind::Line),
+        line("more", [50, 10, 30, 16], LineKind::Line),
+        line("here", [84, 11, 30, 16], LineKind::Line),
+        line("Next row", [10, 30, 60, 16], LineKind::Line),
+    ];
+    join_row_pieces(&mut lines, 0);
+    assert_eq!(lines.len(), 2);
+    assert_eq!(
+        lines[0].text, "Read more here",
+        "a space where the gap shows one"
+    );
+    assert_eq!(lines[0].rect, [10, 10, 104, 17]);
+    assert_eq!(lines[1].text, "Next row");
+}
+
+#[test]
+fn cells_far_apart_and_lines_before_from_stay_apart() {
+    let mut lines = vec![
+        line("Earlier", [0, 10, 9, 16], LineKind::Line),
+        line("Name", [10, 10, 40, 16], LineKind::Line),
+        line("Value", [80, 10, 40, 16], LineKind::Line),
+        line("日本", [130, 10, 32, 16], LineKind::Line),
+        line("語", [163, 10, 16, 16], LineKind::Line),
+    ];
+    join_row_pieces(&mut lines, 1);
+    let texts: Vec<&str> = lines.iter().map(|l| l.text.as_str()).collect();
+    assert_eq!(texts, vec!["Earlier", "Name", "Value", "日本語"]);
+}

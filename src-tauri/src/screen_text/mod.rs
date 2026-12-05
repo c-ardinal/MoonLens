@@ -244,6 +244,68 @@ impl Ahead {
     }
 }
 
+/// Joins the lines of `lines[from..]` that are pieces of one row of
+/// text, in reading order: a paragraph with a link or emphasis inside
+/// is reported piece by piece (one per element), and the pieces of a
+/// row would otherwise be read, and translated, as separate texts.
+/// Pieces join when they share the row (mostly the same rows of pixels)
+/// and follow each other closely, as words do; table cells or columns
+/// lie further apart.
+pub fn join_row_pieces(lines: &mut Vec<ScreenLine>, from: usize) {
+    if from >= lines.len() {
+        return;
+    }
+    let rest = lines.split_off(from);
+    for line in rest {
+        let joinable = lines.len() > from;
+        if let Some(last) = lines.last_mut().filter(|_| joinable) {
+            if let Some(gap) = next_on_row(last.rect, line.rect) {
+                if last.kind == LineKind::Line && line.kind == LineKind::Line {
+                    let spaced = last.text.ends_with(char::is_whitespace)
+                        || line.text.starts_with(char::is_whitespace);
+                    let narrow = |c: Option<char>| c.is_some_and(|c| !wide(c));
+                    let h = last.rect[3].max(line.rect[3]) as f32;
+                    if !spaced
+                        && gap as f32 > WORD_GAP * h
+                        && narrow(last.text.chars().last())
+                        && narrow(line.text.chars().next())
+                    {
+                        last.text.push(' ');
+                    }
+                    last.text.push_str(&line.text);
+                    let [x, y, w, h] = last.rect;
+                    let [lx, ly, lw, lh] = line.rect;
+                    let (x0, y0) = (x.min(lx), y.min(ly));
+                    let (x1, y1) = ((x + w).max(lx + lw), (y + h).max(ly + lh));
+                    last.rect = [x0, y0, x1 - x0, y1 - y0];
+                    continue;
+                }
+            }
+        }
+        lines.push(line);
+    }
+}
+
+/// Space between two pieces of a row, as a share of the row height,
+/// above which they were words apart (a space not in either text).
+const WORD_GAP: f32 = 0.2;
+/// The most space between two pieces of one row, as a share of the row
+/// height (a wide space between words; cells lie further apart).
+const PIECE_GAP: f32 = 0.6;
+
+/// The gap from `a` to `b` when `b` follows `a` on the same row.
+fn next_on_row(a: [i32; 4], b: [i32; 4]) -> Option<i32> {
+    let top = a[1].max(b[1]);
+    let bottom = (a[1] + a[3]).min(b[1] + b[3]);
+    let shared = bottom - top;
+    if shared <= 0 || (shared as f32) < 0.7 * a[3].min(b[3]) as f32 {
+        return None;
+    }
+    let gap = b[0] - (a[0] + a[2]);
+    let h = a[3].max(b[3]) as f32;
+    (gap >= -2 && gap as f32 <= PIECE_GAP * h).then_some(gap)
+}
+
 /// No accessibility source on this platform (yet): OCR reads everything.
 pub struct Nothing;
 

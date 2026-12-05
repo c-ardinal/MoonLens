@@ -590,6 +590,7 @@ fn collect(
         }
         return;
     }
+    let start = out.len();
     if let Some(children) = children {
         for i in 0..count {
             // Checked before every request: new input stops the whole walk,
@@ -614,6 +615,10 @@ fn collect(
                 collect(&child, cache, area, deadline, own_doc.as_ref().or(doc), out);
             }
         }
+    }
+    if own_doc.is_some() {
+        // Pieces of one row (a link inside a sentence) as one line.
+        super::join_row_pieces(out, start);
     }
 }
 
