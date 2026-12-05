@@ -305,7 +305,21 @@ fn read_area(
         }
         // Not asked: an application that is slow right now (OCR reads
         // its text), as a window that only covers.
-        let skip = cover_only || SLOW_APPS.lock().paused(pid, Instant::now()) || !answers(hwnd);
+        let skip = cover_only || {
+            let paused = SLOW_APPS.lock().paused(pid, Instant::now());
+            let silent = !paused && !answers(hwnd);
+            if paused || silent {
+                tracing::debug!(
+                    "screen text: process {pid} not asked ({})",
+                    if paused {
+                        "paused as slow"
+                    } else {
+                        "no answer"
+                    }
+                );
+            }
+            paused || silent
+        };
         if skip {
             // Covers what lies under it; OCR reads it.
             if frame.contains(&area) {
@@ -336,9 +350,16 @@ fn read_area(
                     && !above.iter().any(|a| a.intersects(&r.shrunk(EDGE_SLACK)))
             }));
         }
+        let slowest = SLOWEST.get();
+        if slowest >= SLOW_REQUEST {
+            tracing::debug!(
+                "screen text: process {pid} slow ({} ms for one request)",
+                slowest.as_millis()
+            );
+        }
         SLOW_APPS
             .lock()
-            .record(pid, SLOWEST.get() >= SLOW_REQUEST, Instant::now());
+            .record(pid, slowest >= SLOW_REQUEST, Instant::now());
         if frame.contains(&area) {
             break;
         }

@@ -364,6 +364,11 @@ fn app_probe(title: &str, secs: u64) {
             lat
         })
     };
+    let _ = tracing_subscriber::fmt()
+        .with_max_level(tracing::Level::DEBUG)
+        .with_writer(std::io::stderr)
+        .with_ansi(false)
+        .try_init();
     let handle = screen_text::Handle::system();
     let (w, h) = (area.w as i32, area.h as i32);
     let mut known = Vec::new();
