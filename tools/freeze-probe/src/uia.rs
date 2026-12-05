@@ -98,7 +98,7 @@ impl ScreenText for Automation {
             BUSY_SKIPS.fetch_add(1, Ordering::Relaxed);
             return None;
         }
-        let deadline = Instant::now() + BUDGET;
+        let deadline = Instant::now() + std::env::var("BUDGET_MS").ok().and_then(|v| v.parse().ok()).map_or(BUDGET, Duration::from_millis);
         let read = with_client(|client| read_area(client, area, see_through, deadline));
         Some(match read {
             Some(Ok(lines)) => lines,
@@ -131,8 +131,8 @@ fn with_client<R>(f: impl FnOnce(&IUIAutomation) -> R) -> Option<R> {
                 let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
                 CoCreateInstance::<_, IUIAutomation2>(&CUIAutomation8, None, CLSCTX_INPROC_SERVER)
                     .and_then(|c| {
-                        c.SetConnectionTimeout(CONNECTION_TIMEOUT_MS)?;
-                        c.SetTransactionTimeout(TRANSACTION_TIMEOUT_MS)?;
+                        c.SetConnectionTimeout(timeout_ms(CONNECTION_TIMEOUT_MS))?;
+                        c.SetTransactionTimeout(timeout_ms(TRANSACTION_TIMEOUT_MS))?;
                         c.cast::<IUIAutomation>()
                     })
             };
@@ -721,4 +721,9 @@ fn read_document(
         }
     }
     Ok(out)
+}
+
+/// `TIMEOUT_MS` overrides both UI Automation timeouts (measurement).
+fn timeout_ms(default: u32) -> u32 {
+    std::env::var("TIMEOUT_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(default)
 }

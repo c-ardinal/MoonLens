@@ -50,12 +50,12 @@ jobs:
           $edge = "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe"
           $probe = "tools\freeze-probe\target\release\freeze-probe.exe"
           $out = "$env:RUNNER_TEMP\results.jsonl"
-          function Run-Edge($name, $file, [scriptblock]$body) {
+          function Run-Edge($name, $file, [scriptblock]$body, $flags = @()) {
             Get-Process msedge -ErrorAction SilentlyContinue | Stop-Process -Force
             Start-Sleep 2
             $url = "file:///" + ("$env:RUNNER_TEMP\$file" -replace '\\','/')
             $argv = @("--user-data-dir=$env:RUNNER_TEMP\edge-$name", "--no-first-run", "--no-default-browser-check",
-                      "--disable-sync", "--window-position=0,0", "--window-size=1600,1000", $url)
+                      "--disable-sync", "--window-position=0,0", "--window-size=1600,1000") + $flags + @($url)
             Start-Process $edge -ArgumentList $argv
             Start-Sleep 15
             & $body
@@ -67,16 +67,13 @@ jobs:
             Write-Host $json
             Add-Content $out $json
           }
-          # Round 3: when the stall starts, page size, a native app as control.
-          Run-Edge "r1" "static.html" { Probe "big-static-single-read-120s" 0 "every:1000000" 120 "" }
-          Run-Edge "r2" "static.html" { Probe "big-static-every-30s" 0 "every:30000" 120 "" }
-          Run-Edge "r3" "small.html" { Probe "small-static-continuous" 0 "continuous" 60 ""; Probe "small-static-after" 0 "none" 30 "" }
-          Run-Edge "r4" "static.html" { Probe "big-static-continuous-timeline" 0 "continuous" 60 "" }
-          Get-Process msedge -ErrorAction SilentlyContinue | Stop-Process -Force
-          Start-Process notepad.exe -ArgumentList "$env:RUNNER_TEMP\freeze-probe.txt"
-          Start-Sleep 5
-          Probe "notepad-continuous" 0 "continuous" 60 ""
-          Get-Process notepad -ErrorAction SilentlyContinue | Stop-Process -Force
+          # Round 4: is the stall the client timeout, or accessibility being switched on again and again?
+          $env:TIMEOUT_MS = "60000"; $env:BUDGET_MS = "60000"
+          Run-Edge "t1" "static.html" { Probe "big-static-every-30s-long-timeout" 0 "every:30000" 120 "" }
+          Remove-Item Env:TIMEOUT_MS; Remove-Item Env:BUDGET_MS
+          Run-Edge "f0" "static.html" { Probe "big-static-forced-a11y-no-reads" 0 "none" 60 "" } @("--force-renderer-accessibility")
+          Run-Edge "f1" "static.html" { Probe "big-static-forced-a11y-continuous" 0 "continuous" 60 "" } @("--force-renderer-accessibility")
+          Run-Edge "f2" "static.html" { Probe "big-static-no-autodisable-continuous" 0 "continuous" 60 "" } @("--disable-features=AutoDisableAccessibility,AutoDisableAccessibilityV2")
           Get-Process msedge -ErrorAction SilentlyContinue | Stop-Process -Force
           foreach ($m in @()) {
             $line = & $probe flicker $m 20 | Select-Object -Last 1
