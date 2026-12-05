@@ -98,6 +98,7 @@ impl ScreenText for Automation {
             BUSY_SKIPS.fetch_add(1, Ordering::Relaxed);
             return None;
         }
+        DOC.with(|d| d.borrow_mut().clear());
         let deadline = Instant::now() + std::env::var("BUDGET_MS").ok().and_then(|v| v.parse().ok()).map_or(BUDGET, Duration::from_millis);
         let read = with_client(|client| read_area(client, area, see_through, deadline));
         Some(match read {
@@ -112,6 +113,8 @@ impl ScreenText for Automation {
 }
 
 thread_local! {
+    /// Variant 4: text patterns of the documents being walked.
+    static DOC: RefCell<Vec<IUIAutomationTextPattern>> = const { RefCell::new(Vec::new()) };
     static CLIENT: RefCell<Option<IUIAutomation>> = const { RefCell::new(None) };
 }
 
@@ -443,14 +446,7 @@ fn collect(
     if password {
         return;
     }
-    if text_pattern && !rect.empty() && WALK.load(Ordering::Relaxed) != 3 {
-        let before = out.len();
-        text_lines(el, area, deadline, out);
-        if out.len() > before {
-            // The text pattern covers what its descendants say.
-            return;
-        }
-    }
+    let walk = WALK.load(Ordering::Relaxed);
     // SAFETY: cached tree of a cached element.
     let children = unsafe { el.GetCachedChildren() }.ok();
     // SAFETY: plain reads of a live element array.
@@ -458,6 +454,37 @@ fn collect(
         .as_ref()
         .and_then(|c| unsafe { c.Length() }.ok())
         .unwrap_or(0);
+    if text_pattern && !rect.empty() && walk != 3 && !(walk == 4 && count > 0) {
+        let before = out.len();
+        text_lines(el, area, deadline, out);
+        if out.len() > before {
+            // The text pattern covers what its descendants say.
+            return;
+        }
+    }
+    // Variant 4: a container with the text pattern (a document) gives
+    // the ranges of its leaves (RangeFromChild), never its visible ranges.
+    if walk == 4 && text_pattern && count > 0 {
+        let pattern = timed("GetCurrentPattern", || unsafe {
+            el.GetCurrentPatternAs::<IUIAutomationTextPattern>(UIA_TextPatternId)
+        });
+        if let Ok(p) = pattern {
+            DOC.with(|d| d.borrow_mut().push(p));
+        }
+    }
+    if count == 0 && walk == 4 {
+        let doc = DOC.with(|d| d.borrow().last().cloned());
+        if let Some(doc) = doc {
+            if let Ok(range) = timed("RangeFromChild", || unsafe { doc.RangeFromChild(el) }) {
+                let before = out.len();
+                // SAFETY: a live range.
+                let _ = unsafe { range_lines(&range, area, deadline, out) };
+                if out.len() > before {
+                    return;
+                }
+            }
+        }
+    }
     if count == 0 {
         if let Ok(kind) = kind {
             if shows_its_name(kind) && !rect.empty() {

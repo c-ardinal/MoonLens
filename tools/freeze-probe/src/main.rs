@@ -222,8 +222,11 @@ fn uia_probe(title: &str, mode: &str, secs: u64, lean: bool) {
                 let t = Instant::now();
                 match source.read(area, &[]) {
                     Some(l) => {
-                        if lines.is_empty() {
-                            eprintln!("first read: {} lines, e.g. {:?}", l.len(), l.first());
+                        if !l.is_empty() && !lines.iter().any(|&n: &f64| n > 0.0) {
+                            eprintln!("first read with text: {} lines", l.len());
+                            for x in l.iter().take(6) {
+                                eprintln!("  {:?} {:?} {:?}", x.kind, x.rect, x.text.chars().take(90).collect::<String>());
+                            }
                         }
                         lines.push(l.len() as f64)
                     }

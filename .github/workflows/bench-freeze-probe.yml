@@ -67,13 +67,16 @@ jobs:
             Write-Host $json
             Add-Content $out $json
           }
-          # Round 5: which request is slow, and reading without the text pattern.
-          $env:TIMEOUT_MS = "60000"; $env:BUDGET_MS = "60000"
-          Run-Edge "p1" "static.html" { Probe "big-static-breakdown-long-timeout" 0 "every:20000" 75 "" }
-          Remove-Item Env:TIMEOUT_MS; Remove-Item Env:BUDGET_MS
-          Run-Edge "p2" "static.html" { Probe "big-static-names-only-continuous" 3 "continuous" 60 "" }
-          Run-Edge "p3" "page.html" { Probe "big-dynamic-names-only-continuous" 3 "continuous" 60 "" }
-          Run-Edge "p4" "small.html" { Probe "small-static-names-only-continuous" 3 "continuous" 30 "" }
+          # Round 6: leaves' ranges (RangeFromChild) instead of the document's visible ranges.
+          Run-Edge "q1" "static.html" { Probe "big-static-leaf-ranges-continuous" 4 "continuous" 60 "" }
+          Run-Edge "q2" "page.html" { Probe "big-dynamic-leaf-ranges-continuous" 4 "continuous" 60 "" }
+          Run-Edge "q3" "static.html" { Probe "big-static-names-only-sample" 3 "continuous" 20 "" }
+          Run-Edge "q4" "small.html" { Probe "small-static-current-sample" 0 "continuous" 20 ""; Probe "small-static-leaf-ranges" 4 "continuous" 20 "" }
+          Get-Process msedge -ErrorAction SilentlyContinue | Stop-Process -Force
+          Start-Process notepad.exe -ArgumentList "$env:RUNNER_TEMP\freeze-probe.txt"
+          Start-Sleep 5
+          Probe "notepad-leaf-ranges" 4 "continuous" 20 ""
+          Get-Process notepad -ErrorAction SilentlyContinue | Stop-Process -Force
           Get-Process msedge -ErrorAction SilentlyContinue | Stop-Process -Force
           foreach ($m in @()) {
             $line = & $probe flicker $m 20 | Select-Object -Last 1
