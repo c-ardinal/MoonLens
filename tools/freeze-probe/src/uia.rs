@@ -58,6 +58,19 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 pub static LEAN: AtomicBool = AtomicBool::new(false);
 /// Reads skipped because the user counted as busy.
 pub static BUSY_SKIPS: AtomicU64 = AtomicU64::new(0);
+/// 0: as MoonLens (tree walk, offscreen filter), 1: tree walk without
+/// the offscreen filter, 2: text pattern of the document under the
+/// area's center (ElementFromPoint), no tree walk.
+pub static WALK: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+/// Durations (ms) of single cross-process requests.
+pub static CALLS: std::sync::Mutex<Vec<f64>> = std::sync::Mutex::new(Vec::new());
+
+fn timed<T>(f: impl FnOnce() -> T) -> T {
+    let t = Instant::now();
+    let out = f();
+    CALLS.lock().unwrap().push(t.elapsed().as_secs_f64() * 1000.0);
+    out
+}
 
 /// The whole read, all windows together.
 const BUDGET: Duration = Duration::from_millis(400);
@@ -276,6 +289,9 @@ fn read_area(
     deadline: Instant,
 ) -> windows::core::Result<Vec<ScreenLine>> {
     let area = Rect::of_area(area);
+    if WALK.load(Ordering::Relaxed) == 2 {
+        return read_document(client, area, deadline);
+    }
     let cache = cache_request(client)?;
     let mut out: Vec<ScreenLine> = Vec::new();
     // Frames of the windows above the one being read.
@@ -299,9 +315,8 @@ fn read_area(
         }
         // SAFETY: COM calls on a live client; a stale handle fails.
         let root = unsafe {
-            client
-                .ElementFromHandle(hwnd)
-                .and_then(|e| e.BuildUpdatedCache(&cache))
+            timed(|| client.ElementFromHandle(hwnd))
+                .and_then(|e| timed(|| e.BuildUpdatedCache(&cache)))
         };
         if let Ok(root) = root {
             let mut lines = Vec::new();
@@ -346,7 +361,11 @@ fn cache_request(client: &IUIAutomation) -> windows::core::Result<IUIAutomationC
         cache.SetTreeScope(TreeScope(TreeScope_Element.0 | TreeScope_Children.0))?;
         let onscreen =
             client.CreatePropertyCondition(UIA_IsOffscreenPropertyId, &VARIANT::from(false))?;
-        let filter = client.CreateAndCondition(&client.ControlViewCondition()?, &onscreen)?;
+        let filter = if WALK.load(Ordering::Relaxed) == 1 {
+            client.ControlViewCondition()?
+        } else {
+            client.CreateAndCondition(&client.ControlViewCondition()?, &onscreen)?
+        };
         cache.SetTreeFilter(&filter)?;
         Ok(cache)
     }
@@ -477,7 +496,7 @@ fn collect(
                 }
             }
             // SAFETY: COM call on a live element; a stale one fails.
-            if let Ok(child) = unsafe { child.BuildUpdatedCache(cache) } {
+            if let Ok(child) = timed(|| unsafe { child.BuildUpdatedCache(cache) }) {
                 collect(&child, cache, area, deadline, out);
             }
         }
@@ -670,4 +689,36 @@ unsafe fn range_lines_lean(
         }
         Ok(())
     }
+}
+
+/// Variant 2: the element under the area's center, up to the nearest
+/// one with the text pattern (a document), and its visible lines.
+fn read_document(
+    client: &IUIAutomation,
+    area: Rect,
+    deadline: Instant,
+) -> windows::core::Result<Vec<ScreenLine>> {
+    use windows::Win32::Foundation::POINT;
+    let mut out = Vec::new();
+    unsafe {
+        let pt = POINT {
+            x: area.l + (area.r - area.l) / 2,
+            y: area.t + (area.b - area.t) / 2,
+        };
+        let mut el = timed(|| client.ElementFromPoint(pt))?;
+        let walker = client.ControlViewWalker()?;
+        for _ in 0..30 {
+            let has = timed(|| el.GetCurrentPropertyValue(UIA_IsTextPatternAvailablePropertyId))
+                .ok()
+                .and_then(|v| bool::try_from(&v).ok())
+                .unwrap_or(false);
+            let kind = timed(|| el.CurrentControlType()).unwrap_or_default();
+            if has && kind == UIA_DocumentControlTypeId {
+                timed(|| text_lines(&el, area, deadline, &mut out));
+                return Ok(out);
+            }
+            el = timed(|| walker.GetParentElement(&el))?;
+        }
+    }
+    Ok(out)
 }

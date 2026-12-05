@@ -39,34 +39,38 @@ jobs:
           # A live page: text changes twice a second (as chat, feeds, players).
           [void]$sb.Append('<script>let n=0;setInterval(()=>{n++;document.getElementById("live").textContent="tick "+n;const p=document.createElement("p");p.textContent="added "+n;document.body.insertBefore(p,document.body.children[1]);},500);</script></body></html>')
           Set-Content -Path "$env:RUNNER_TEMP\page.html" -Value $sb.ToString() -Encoding utf8
+          $static = $sb.ToString() -replace '<script>.*</script>', ''
+          Set-Content -Path "$env:RUNNER_TEMP\static.html" -Value $static -Encoding utf8
       - name: Measure
         run: |
           $edge = "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe"
           $probe = "tools\freeze-probe\target\release\freeze-probe.exe"
-          $page = "file:///" + ("$env:RUNNER_TEMP\page.html" -replace '\\','/')
           $out = "$env:RUNNER_TEMP\results.jsonl"
-          function Run-Edge($name, [scriptblock]$body) {
+          function Run-Edge($name, $file, [scriptblock]$body) {
             Get-Process msedge -ErrorAction SilentlyContinue | Stop-Process -Force
             Start-Sleep 2
+            $url = "file:///" + ("$env:RUNNER_TEMP\$file" -replace '\\','/')
             $argv = @("--user-data-dir=$env:RUNNER_TEMP\edge-$name", "--no-first-run", "--no-default-browser-check",
-                      "--disable-sync", "--window-position=0,0", "--window-size=1600,1000", $page)
+                      "--disable-sync", "--window-position=0,0", "--window-size=1600,1000", $url)
             Start-Process $edge -ArgumentList $argv
             Start-Sleep 15
             & $body
           }
-          function Probe($scenario, $mode, $secs, $extra) {
+          function Probe($scenario, $walk, $mode, $secs, $extra) {
+            $env:WALK = "$walk"
             $line = & $probe uia freeze-probe $mode $secs $extra | Select-Object -Last 1
             $json = "{""scenario"":""$scenario""," + $line.Substring(1)
             Write-Host $json
             Add-Content $out $json
           }
-          Run-Edge "none" { Probe "baseline" "none" 60 "" }
-          Run-Edge "cont" { Probe "current-continuous" "continuous" 60 ""; Probe "after-continuous" "none" 30 "" }
-          Run-Edge "lean" { Probe "B-lean-continuous" "continuous" 60 "lean" }
-          Run-Edge "every5" { Probe "A-proxy-every-5s" "every:5000" 60 "" }
-          Run-Edge "once" { Probe "single-read-then-idle" "every:100000" 30 ""; Probe "after-single-read" "none" 30 "" }
+          # Round 2: which part of a read blocks Edge, live vs static page.
+          Run-Edge "d0" "page.html" { Probe "dynamic-walk-current" 0 "continuous" 60 "" }
+          Run-Edge "d1" "page.html" { Probe "dynamic-walk-nofilter" 1 "continuous" 60 "" }
+          Run-Edge "d2" "page.html" { Probe "dynamic-document-pattern" 2 "continuous" 60 "" }
+          Run-Edge "s0" "static.html" { Probe "static-walk-current" 0 "continuous" 60 "" }
+          Run-Edge "s2" "static.html" { Probe "static-document-pattern" 2 "continuous" 60 "" }
           Get-Process msedge -ErrorAction SilentlyContinue | Stop-Process -Force
-          foreach ($m in @("wda", "mag")) {
+          foreach ($m in @()) {
             $line = & $probe flicker $m 20 | Select-Object -Last 1
             Write-Host $line
             Add-Content $out $line

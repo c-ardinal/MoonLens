@@ -154,6 +154,8 @@ fn uia_probe(title: &str, mode: &str, secs: u64, lean: bool) {
     use windows::Win32::UI::WindowsAndMessaging::{SendMessageTimeoutW, SMTO_NORMAL, WM_NULL};
 
     uia::LEAN.store(lean, Ordering::Relaxed);
+    let walk = std::env::var("WALK").ok().and_then(|w| w.parse().ok()).unwrap_or(0u8);
+    uia::WALK.store(walk, Ordering::Relaxed);
     let Some((hwnd, frame)) = find_window(title) else {
         println!("{{\"error\":\"window not found\"}}");
         std::process::exit(2);
@@ -214,7 +216,12 @@ fn uia_probe(title: &str, mode: &str, secs: u64, lean: bool) {
             while !stop.load(Ordering::Relaxed) {
                 let t = Instant::now();
                 match source.read(area, &[]) {
-                    Some(l) => lines.push(l.len() as f64),
+                    Some(l) => {
+                        if lines.is_empty() {
+                            eprintln!("first read: {} lines, e.g. {:?}", l.len(), l.first());
+                        }
+                        lines.push(l.len() as f64)
+                    }
                     None => none += 1,
                 }
                 reads.push(t.elapsed().as_secs_f64() * 1000.0);
@@ -235,7 +242,7 @@ fn uia_probe(title: &str, mode: &str, secs: u64, lean: bool) {
     let (mut reads, mut lines, none) = reader.join().unwrap();
     let mut lat = ping.join().unwrap();
     println!(
-        "{{\"mode\":\"{mode}\",\"lean\":{lean},\"secs\":{secs},\"area\":[{},{},{},{}],{},{},{},\"busy_skips\":{},\"none\":{none}}}",
+        "{{\"mode\":\"{mode}\",\"lean\":{lean},\"secs\":{secs},\"area\":[{},{},{},{}],{},{},{},\"busy_skips\":{},\"none\":{none},\"walk\":{walk},{}}}",
         area.x,
         area.y,
         area.w,
@@ -243,6 +250,7 @@ fn uia_probe(title: &str, mode: &str, secs: u64, lean: bool) {
         stats("wm_null_ms", &mut lat),
         stats("read_ms", &mut reads),
         stats("lines", &mut lines),
-        uia::BUSY_SKIPS.load(Ordering::Relaxed)
+        uia::BUSY_SKIPS.load(Ordering::Relaxed),
+        stats("call_ms", &mut uia::CALLS.lock().unwrap())
     );
 }
