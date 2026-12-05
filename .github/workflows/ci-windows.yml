@@ -89,7 +89,7 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           # The weekly run starts on `main`; build `develop` instead.
           ref: ${{ github.event_name == 'schedule' && 'develop' || '' }}
@@ -199,7 +199,7 @@ jobs:
       CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
       MOONLENS_E2E_OUT: ${{ github.workspace }}\e2e-out
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
 
       - name: Vulkan SDK
         uses: jakoch/install-vulkan-sdk-action@v1.8.1
@@ -232,7 +232,7 @@ jobs:
 
       # The real frontend, so the release app started below is the app
       # users get (minus the installer).
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
@@ -252,7 +252,7 @@ jobs:
           "OCR languages: " + (([Windows.Media.Ocr.OcrEngine]::AvailableRecognizerLanguages | ForEach-Object { $_.LanguageTag }) -join ', ')
 
       - name: Cache models
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~\AppData\Local\io.moonlens.app\models
           key: moonlens-models-v2
@@ -332,7 +332,7 @@ jobs:
 
       - name: Upload results
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: lens-e2e
           path: e2e-out
