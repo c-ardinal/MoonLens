@@ -454,6 +454,35 @@ fn collect(
         .as_ref()
         .and_then(|c| unsafe { c.Length() }.ok())
         .unwrap_or(0);
+    // Variant 5: a text-pattern element whose children show text
+    // (text, groups, links...) is walked like variant 4; one whose
+    // children are only controls (scroll bars, buttons) is an edit
+    // field: its own visible ranges.
+    let content_children = count > 0
+        && children.as_ref().is_some_and(|c| {
+            (0..count).any(|i| unsafe {
+                c.GetElement(i)
+                    .and_then(|e| e.CachedControlType())
+                    .is_ok_and(|t| {
+                        [
+                            UIA_TextControlTypeId,
+                            UIA_GroupControlTypeId,
+                            UIA_HyperlinkControlTypeId,
+                            UIA_ListControlTypeId,
+                            UIA_ListItemControlTypeId,
+                            UIA_TableControlTypeId,
+                            UIA_DocumentControlTypeId,
+                            UIA_CustomControlTypeId,
+                        ]
+                        .contains(&t)
+                    })
+            })
+        });
+    let walk = if walk == 5 {
+        if content_children { 4 } else { 0 }
+    } else {
+        walk
+    };
     if text_pattern && !rect.empty() && walk != 3 && !(walk == 4 && count > 0) {
         let before = out.len();
         text_lines(el, area, deadline, out);
@@ -472,7 +501,7 @@ fn collect(
             DOC.with(|d| d.borrow_mut().push(p));
         }
     }
-    if count == 0 && walk == 4 {
+    if count == 0 && (walk == 4 || WALK.load(Ordering::Relaxed) == 5) {
         let doc = DOC.with(|d| d.borrow().last().cloned());
         if let Some(doc) = doc {
             if let Ok(range) = timed("RangeFromChild", || unsafe { doc.RangeFromChild(el) }) {

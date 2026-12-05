@@ -67,15 +67,14 @@ jobs:
             Write-Host $json
             Add-Content $out $json
           }
-          # Round 6: leaves' ranges (RangeFromChild) instead of the document's visible ranges.
-          Run-Edge "q1" "static.html" { Probe "big-static-leaf-ranges-continuous" 4 "continuous" 60 "" }
-          Run-Edge "q2" "page.html" { Probe "big-dynamic-leaf-ranges-continuous" 4 "continuous" 60 "" }
-          Run-Edge "q3" "static.html" { Probe "big-static-names-only-sample" 3 "continuous" 20 "" }
-          Run-Edge "q4" "small.html" { Probe "small-static-current-sample" 0 "continuous" 20 ""; Probe "small-static-leaf-ranges" 4 "continuous" 20 "" }
+          # Round 7: structure rule (content children -> leaf ranges, control-only children -> own visible ranges).
+          Run-Edge "v1" "static.html" { Probe "big-static-structure-rule" 5 "continuous" 60 "" }
+          Run-Edge "v2" "page.html" { Probe "big-dynamic-structure-rule" 5 "continuous" 60 "" }
+          Run-Edge "v3" "small.html" { Probe "small-static-structure-rule" 5 "continuous" 20 "" }
           Get-Process msedge -ErrorAction SilentlyContinue | Stop-Process -Force
           Start-Process notepad.exe -ArgumentList "$env:RUNNER_TEMP\freeze-probe.txt"
           Start-Sleep 5
-          Probe "notepad-leaf-ranges" 4 "continuous" 20 ""
+          Probe "notepad-structure-rule" 5 "continuous" 20 ""
           Get-Process notepad -ErrorAction SilentlyContinue | Stop-Process -Force
           Get-Process msedge -ErrorAction SilentlyContinue | Stop-Process -Force
           foreach ($m in @()) {
