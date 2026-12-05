@@ -45,7 +45,7 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
 
       # llama.cpp's Vulkan backend builds against the Vulkan SDK. Only the
       # SDK, no runtime: with no vulkan-1.dll on the runner, the tests

@@ -42,7 +42,7 @@ jobs:
   guard:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
           # On workflow_dispatch github.ref is the branch the run was
@@ -99,7 +99,7 @@ jobs:
       # Build the tag itself, also when re-run via workflow_dispatch
       # (otherwise the dispatching branch, e.g. `main`, would be built
       # and uploaded under the tag's release).
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           ref: ${{ github.event.inputs.tag || github.ref }}
 
@@ -152,7 +152,7 @@ jobs:
       # Caches are scoped per ref: a re-run of the same tag (or PR) hits
       # it; a new tag reads the default branch's cache only. Measured
       # build times: docs/ci-and-release-policy.md ("Windows build speed").
-      - uses: mozilla-actions/sccache-action@v0.0.9
+      - uses: mozilla-actions/sccache-action@v0.0.11
       - name: Enable sccache
         shell: bash
         run: |
@@ -163,7 +163,7 @@ jobs:
             echo "CMAKE_CXX_COMPILER_LAUNCHER=sccache"
           } >> "$GITHUB_ENV"
 
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@v7
         with: { node-version: 22, cache: npm }
 
       - uses: dtolnay/rust-toolchain@stable
@@ -216,7 +216,7 @@ jobs:
           done
 
       - name: Build Tauri bundle
-        uses: tauri-apps/tauri-action@v0
+        uses: tauri-apps/tauri-action@v1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # Unsigned bundles without signing secrets: SmartScreen warning
@@ -265,7 +265,7 @@ jobs:
 
       - name: Keep the installers (dry run, windows)
         if: github.event_name == 'pull_request' && matrix.name == 'windows'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: moonlens-windows-installers
           path: |
@@ -276,7 +276,7 @@ jobs:
 
       - name: Keep the installers (dry run, macos)
         if: github.event_name == 'pull_request' && matrix.name == 'macos'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: moonlens-macos-installers
           path: src-tauri/target/release/bundle/dmg/*.dmg
