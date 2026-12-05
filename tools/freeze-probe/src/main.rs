@@ -168,6 +168,7 @@ fn uia_probe(title: &str, mode: &str, secs: u64, lean: bool) {
         h: frame.h.saturating_sub(240).min(800),
     };
     let stop = Arc::new(AtomicBool::new(false));
+    let t0 = Instant::now();
     let hwnd_raw = hwnd.0 as isize;
 
     let ping = {
@@ -189,7 +190,11 @@ fn uia_probe(title: &str, mode: &str, secs: u64, lean: bool) {
                         Some(&mut res),
                     );
                 }
-                lat.push(t.elapsed().as_secs_f64() * 1000.0);
+                let ms = t.elapsed().as_secs_f64() * 1000.0;
+                if ms > 500.0 {
+                    eprintln!("stall at {:.1}s: {:.0} ms", t.duration_since(t0).as_secs_f64(), ms);
+                }
+                lat.push(ms);
                 std::thread::sleep(Duration::from_millis(20));
             }
             lat
@@ -224,7 +229,11 @@ fn uia_probe(title: &str, mode: &str, secs: u64, lean: bool) {
                     }
                     None => none += 1,
                 }
-                reads.push(t.elapsed().as_secs_f64() * 1000.0);
+                let ms = t.elapsed().as_secs_f64() * 1000.0;
+                if reads.len() < 12 {
+                    eprintln!("read at {:.1}s: {:.0} ms", t.duration_since(t0).as_secs_f64(), ms);
+                }
+                reads.push(ms);
                 // Next tick after the read ended.
                 let since = start.elapsed().as_millis() as u64;
                 let next = (since / tick + 1) * tick;

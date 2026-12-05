@@ -41,6 +41,10 @@ jobs:
           Set-Content -Path "$env:RUNNER_TEMP\page.html" -Value $sb.ToString() -Encoding utf8
           $static = $sb.ToString() -replace '<script>.*</script>', ''
           Set-Content -Path "$env:RUNNER_TEMP\static.html" -Value $static -Encoding utf8
+          $small = '<!doctype html><html><head><meta charset="utf-8"><title>freeze-probe</title></head><body style="font:16px sans-serif">' + ((0..29 | ForEach-Object { "<p>Paragraph $_. The quick brown fox jumps over the lazy dog.</p>" }) -join '') + '</body></html>'
+          Set-Content -Path "$env:RUNNER_TEMP\small.html" -Value $small -Encoding utf8
+          $txt = (0..2999 | ForEach-Object { "Line $_. The quick brown fox jumps over the lazy dog, again and again." }) -join "`r`n"
+          Set-Content -Path "$env:RUNNER_TEMP\freeze-probe.txt" -Value $txt -Encoding utf8
       - name: Measure
         run: |
           $edge = "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe"
@@ -63,12 +67,16 @@ jobs:
             Write-Host $json
             Add-Content $out $json
           }
-          # Round 2: which part of a read blocks Edge, live vs static page.
-          Run-Edge "d0" "page.html" { Probe "dynamic-walk-current" 0 "continuous" 60 "" }
-          Run-Edge "d1" "page.html" { Probe "dynamic-walk-nofilter" 1 "continuous" 60 "" }
-          Run-Edge "d2" "page.html" { Probe "dynamic-document-pattern" 2 "continuous" 60 "" }
-          Run-Edge "s0" "static.html" { Probe "static-walk-current" 0 "continuous" 60 "" }
-          Run-Edge "s2" "static.html" { Probe "static-document-pattern" 2 "continuous" 60 "" }
+          # Round 3: when the stall starts, page size, a native app as control.
+          Run-Edge "r1" "static.html" { Probe "big-static-single-read-120s" 0 "every:1000000" 120 "" }
+          Run-Edge "r2" "static.html" { Probe "big-static-every-30s" 0 "every:30000" 120 "" }
+          Run-Edge "r3" "small.html" { Probe "small-static-continuous" 0 "continuous" 60 ""; Probe "small-static-after" 0 "none" 30 "" }
+          Run-Edge "r4" "static.html" { Probe "big-static-continuous-timeline" 0 "continuous" 60 "" }
+          Get-Process msedge -ErrorAction SilentlyContinue | Stop-Process -Force
+          Start-Process notepad.exe -ArgumentList "$env:RUNNER_TEMP\freeze-probe.txt"
+          Start-Sleep 5
+          Probe "notepad-continuous" 0 "continuous" 60 ""
+          Get-Process notepad -ErrorAction SilentlyContinue | Stop-Process -Force
           Get-Process msedge -ErrorAction SilentlyContinue | Stop-Process -Force
           foreach ($m in @()) {
             $line = & $probe flicker $m 20 | Select-Object -Last 1
