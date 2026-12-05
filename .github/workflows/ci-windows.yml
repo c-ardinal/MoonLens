@@ -49,20 +49,20 @@ on:
       - 'src-tauri/tests/subtitle_live.rs'
       - '.github/workflows/ci-windows.yml'
   # Cache writer. A PR run can read caches saved on its base branch
-  # only, so the `rust` job also runs on `develop` whenever the
-  # dependency graph or the native code changes and saves the compiled
-  # dependencies and the Vulkan SDK there. Without it every PR compiles
-  # llama.cpp and ~600 crates from scratch (30 min instead of ~12).
+  # and on the default branch only, so the `rust` job also runs on every
+  # push to `develop` and saves the compiled dependencies and the Vulkan
+  # SDK there. Without it every PR compiles llama.cpp and ~600 crates
+  # from scratch (30+ min instead of ~10). Every push, not only
+  # dependency changes: a new rustc stable or a changed build input
+  # otherwise leaves PRs cold until the next Cargo.lock change. An exact
+  # key hit skips the save, so an unchanged push costs no cache quota.
   push:
     branches: [develop]
-    paths:
-      - 'src-tauri/Cargo.toml'
-      - 'src-tauri/Cargo.lock'
-      - 'src-tauri/build.rs'
-      - 'src-tauri/.cargo/**'
-      - 'src-tauri/native/**'
-      - 'src-tauri/vendor/whisper.cpp/**'
-      - '.github/workflows/ci-windows.yml'
+  # Weekly warm-up on the default branch (caches there are readable by
+  # every PR): builds `develop` so a rustc update between pushes does not
+  # leave the first PRs of the week cold.
+  schedule:
+    - cron: '0 18 * * 0'
   workflow_dispatch:
 
 permissions:
@@ -70,7 +70,9 @@ permissions:
 
 concurrency:
   group: windows-${{ github.ref }}
-  cancel-in-progress: true
+  # A push to `develop` writes the cache: let it finish (the next one
+  # waits) instead of cancelling it, or a busy merge day saves nothing.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: always
@@ -88,6 +90,9 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
+        with:
+          # The weekly run starts on `main`; build `develop` instead.
+          ref: ${{ github.event_name == 'schedule' && 'develop' || '' }}
 
       # llama.cpp's Vulkan backend builds against the Vulkan SDK. Only the
       # SDK, no runtime: with no vulkan-1.dll on the runner, the tests
