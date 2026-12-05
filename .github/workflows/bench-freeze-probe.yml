@@ -10,6 +10,7 @@ on:
     branches: [claude/project-thread-n17stl]
     paths:
       - tools/freeze-probe/**
+      - src-tauri/src/screen_text/**
       - .github/workflows/bench-freeze-probe.yml
 
 permissions:
