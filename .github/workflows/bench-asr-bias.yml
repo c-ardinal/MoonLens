@@ -6,13 +6,14 @@ name: 'bench: asr-bias'
 # under several prompt conditions and reports error rates in the job
 # summary (bench/asr-bias/README.md). About two hours per job on a
 # hosted runner (no GPU), so it runs only when the bench itself changes.
+# Editing this file alone does not run it (dependabot's monthly action
+# updates touch every workflow); run it with workflow_dispatch instead.
 
 on:
   pull_request:
     paths:
       - 'bench/asr-bias/**'
       - 'src-tauri/examples/asr_bias_bench.rs'
-      - '.github/workflows/bench-asr-bias.yml'
   workflow_dispatch:
 
 permissions:

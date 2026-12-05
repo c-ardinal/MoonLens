@@ -62,15 +62,35 @@ check a branch that has no PR yet, run the workflow manually
 
 ### Jobs
 
-Two jobs run in parallel:
+All jobs run in parallel; the slowest one sets the wall-clock time:
 
-- `frontend` (~3 min): `npm ci`, `npm run check` (svelte-check),
-  `npm test` (vitest), `npm run build` (production vite build).
-  Gives fast feedback on UI changes without waiting for Rust.
-- `rust` (~15 min): `cargo fmt --check` on all four crates, `clippy
+- `changes` (~10 s): which parts a PR touches, from the diff between the
+  merge commit and its first parent (the base branch).
+- `frontend` (~2 min): copy / i18n / ESLint lints, `npm run check`
+  (svelte-check), `npm test` (vitest), `npm run build` (production vite
+  build). Always runs: it is cheap and the lints also read Rust sources.
+- `ui-audit` (~3-4 min per shard): the headless-Chromium UI audits
+  (`scripts/ui-audit/`), split into shards of similar recorded length.
+  Each shard builds the app itself instead of waiting for `frontend`.
+  The main-window overflow audit is split by text size. Rebalance the
+  shards when one grows past ~4 min.
+- `rust` (~8 min warm): `cargo fmt --check` on all four crates, `clippy
   --locked -D warnings` and `cargo test --locked` for `src-tauri`,
   the plugin SDK and both SDK examples. `--locked` fails the run if a
   `Cargo.toml` change was pushed without the matching `Cargo.lock`.
+
+### Skipping untouched parts (PRs only)
+
+- `ui-audit` runs when the PR touches `src/`, `static/`, `locales/`,
+  `scripts/ui-audit/`, the Vite plugin `scripts/locale-names-plugin.mjs`
+  or the Vite / Svelte / Tailwind / PostCSS / TypeScript configs.
+- `rust` runs when the PR touches `src-tauri/`, `plugin-sdk/`, `locales/`
+  or the Rust toolchain file.
+- `package.json`, `package-lock.json` and `ci-build.yml` run everything:
+  a dependency or workflow change can shift any result.
+- Pushes to `main` / `develop` / `release` and manual runs always run
+  everything. No status check is required by the branch rulesets, so a
+  skipped job does not block a merge.
 
 The Rust cache (`Swatinem/rust-cache`) is only **written** by runs on
 `develop` / `main` / `release`; PR runs restore from it. This keeps the
@@ -78,9 +98,10 @@ The Rust cache (`Swatinem/rust-cache`) is only **written** by runs on
 read caches of its base branch (and of the default branch) only, so
 the base of feature PRs, `develop`, must be one of the writers:
 `ci-build.yml` saves the Linux cache on every push to `develop`, and
-`ci-windows.yml` runs its `rust` job on pushes to `develop` that change
-the dependency graph or native code to save the Windows one (compiled
-dependencies and the Vulkan SDK).
+`ci-windows.yml` runs its `rust` job on every push to `develop` (and
+weekly on the default branch, building `develop`) to save the Windows
+one (compiled dependencies and the Vulkan SDK). Its develop pushes wait
+for each other instead of cancelling, so the cache writer finishes.
 
 ### On-demand matrix expansion
 
@@ -187,7 +208,7 @@ folder with a newer version keeps them.
 
 ### Windows build speed
 
-- **sccache** (Actions cache backend) wraps the C/C++ compiler for
+- **sccache** (Actions cache backend, PR runs only) wraps the C/C++ compiler for
   llama.cpp / whisper.cpp (CMake's `CMAKE_<LANG>_COMPILER_LAUNCHER`)
   and `rustc` (`RUSTC_WRAPPER`). Not cached: our own crate, the
   `lto = true` / `codegen-units = 1` link, Vulkan shader compilation
@@ -197,11 +218,13 @@ folder with a newer version keeps them.
   checkout with its llama.cpp submodule), not the target dir.
 - Ninja, an MSVC developer shell and a short `CARGO_TARGET_DIR`
   (`D:/t`, MAX_PATH) as in `ci-windows.yml`.
-- **Cache scope**: Actions caches are per ref. A re-run of the same
-  tag reuses its cache; a *new* tag can only read caches of the default
-  branch (`main`). Making `release` the default branch (or running
-  `release-app.yml` from `main` once it is there) lets every tag start
-  warm.
+- **Cache scope**: Actions caches are per ref. A new push to the same
+  PR reuses its cache (91-100 % hits); a tag can only read its own and
+  the default branch's (`main`) caches and never hit, so tag builds run
+  without sccache: its hundreds of entries only pushed the develop Rust
+  caches out of the 10 GB repository quota.
+- **PR caches** are deleted when the PR is closed
+  (`ci-cache-cleanup.yml`): no other ref can read them.
 
 Measured (windows-latest, 4 vCPU, PR dry run, 2026-11-18):
 

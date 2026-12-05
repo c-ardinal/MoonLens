@@ -13,12 +13,17 @@ name: 'ci: build'
 # with an open PR no longer runs the suite twice (push + PR).
 # Run manually via workflow_dispatch for a branch without a PR.
 #
-# Two jobs run in parallel so frontend breakage reports in ~3 min
-# instead of waiting behind the ~15 min Rust build:
+# Jobs run in parallel; the slowest one sets the wall-clock time:
 #
-#   * `frontend` — svelte-check, vitest, production `vite build`.
+#   * `changes`  — which parts a PR touches (see the job for the rules).
+#   * `frontend` — lints, svelte-check, vitest, production `vite build`.
+#   * `ui-audit` — the headless-Chromium UI audits, split into shards of
+#                  similar length (~3 min each). Only when the UI changes.
 #   * `rust`     — rustfmt + clippy (-D warnings) + tests for all
 #                  four crates (app, plugin SDK, two SDK examples).
+#                  Only when Rust code or its inputs change.
+#
+# Pushes to main / develop / release and manual runs always run everything.
 #
 # See docs/ci-and-release-policy.md for the budget rationale.
 
@@ -58,6 +63,45 @@ env:
   CARGO_PROFILE_DEV_DEBUG: line-tables-only
 
 jobs:
+  # Which parts the PR touches. A PR run compares the merge commit with
+  # its first parent (the base branch), so only the PR's own changes
+  # count. Dependency, toolchain and workflow changes run everything:
+  # they can shift any result without touching the code itself.
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      ui: ${{ steps.scope.outputs.ui }}
+      rust: ${{ steps.scope.outputs.rust }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 2
+      - name: Changed parts
+        id: scope
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" != 'pull_request' ]; then
+            echo 'ui=true' >> "$GITHUB_OUTPUT"
+            echo 'rust=true' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          files=$(git diff --name-only HEAD^1 HEAD)
+          echo "$files"
+          all='^(package\.json|package-lock\.json|\.github/workflows/ci-build\.yml)$'
+          ui='^(src/|static/|locales/|scripts/ui-audit/|scripts/locale-names-plugin\.mjs$|(vite|svelte|vitest)\.config\.|tailwind\.config\.|postcss\.config\.|tsconfig\.json$)'
+          rust='^(src-tauri/|plugin-sdk/|locales/|rust-toolchain)'
+          has() { grep -Eq "$1" <<< "$files" && echo true || echo false; }
+          if [ "$(has "$all")" = true ]; then
+            echo 'ui=true' >> "$GITHUB_OUTPUT"
+            echo 'rust=true' >> "$GITHUB_OUTPUT"
+          else
+            echo "ui=$(has "$ui")" >> "$GITHUB_OUTPUT"
+            echo "rust=$(has "$rust")" >> "$GITHUB_OUTPUT"
+          fi
+          cat "$GITHUB_OUTPUT"
+
   frontend:
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -115,55 +159,68 @@ jobs:
       - name: Production build (vite)
         run: npm run build
 
-      # 4px spacing grid: renders the build with a mocked IPC in headless
-      # Chromium and fails on off-grid padding / margin / gaps, icon-text
-      # gaps, glyph icons and off-centre rows (scripts/ui-audit/README.md).
+  # UI audits in headless Chromium against the production build with a
+  # mocked IPC (scripts/ui-audit/README.md). Each shard builds the app
+  # itself (~20 s), which is faster than waiting for `frontend`. Shards
+  # are cut by recorded duration so none runs much longer than ~3 min;
+  # the main-window overflow audit (~7 min in one piece) is split by
+  # text size. Rebalance when a shard grows past ~4 min.
+  ui-audit:
+    needs: changes
+    if: needs.changes.outputs.ui == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - shard: overflow-1
+            run: node scripts/ui-audit/overflow-audit.mjs build --sizes xsmall,small
+          - shard: overflow-2
+            run: node scripts/ui-audit/overflow-audit.mjs build --sizes medium,large
+          - shard: overflow-3
+            run: node scripts/ui-audit/overflow-audit.mjs build --sizes xlarge
+          # English text is longer: the largest and the default text size.
+          - shard: overflow-en
+            run: npm run audit:overflow:en
+          # 4px spacing grid: off-grid padding / margin / gaps, icon-text
+          # gaps, glyph icons and off-centre rows.
+          - shard: grid
+            run: npm run audit:grid
+          # English display (no Japanese source string left), then the
+          # file translation / subtitles checks and the <select> contrast.
+          - shard: i18n-files
+            run: |
+              npm run audit:i18n
+              npm run audit:player
+              npm run audit:split
+              npm run audit:pdf-view
+              npm run audit:file-control
+              npm run audit:select
+    name: ui audit (${{ matrix.shard }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install JS deps
+        run: npm ci
+
+      - name: Production build (vite)
+        run: npm run build
+
       - name: Install Chromium (Playwright)
         run: npx playwright install --with-deps chromium
 
-      - name: UI grid audit (4px)
-        run: npm run audit:grid
-
-      # Viewport overflow: every main-window state at 5 text sizes x 3 window
-      # sizes; fails on horizontal scroll, clipped content, elements outside
-      # the window and overlapping siblings.
-      - name: UI overflow audit
-        run: npm run audit:overflow
-
-      # English text is longer: the largest and the default text size.
-      - name: UI overflow audit (English)
-        run: npm run audit:overflow:en
-
-      # File subtitles player: subtitles in sync with the video, waiting
-      # for the generation, jumping from the list, unplayable formats.
-      - name: UI player check (file subtitles)
-        run: npm run audit:player
-
-      # File translation split: dragging, keys and double-click on the
-      # border, per-kind shares saved and restored at any window size.
-      - name: UI split check (file translation)
-        run: npm run audit:split
-
-      # File translation viewer: auto-turn of rotated PDF pages, manual
-      # rotation, arrow-key paging, zoom and drag panning.
-      - name: UI viewer check (file translation)
-        run: npm run audit:pdf-view
-
-      # File translation controls: per-file stop and resume (images, PDFs,
-      # audio and video), stop and resume of every file, removal of a file.
-      - name: UI control check (file translation)
-        run: npm run audit:file-control
-
-      # English display: no window may still show a Japanese source string.
-      - name: UI i18n audit (English)
-        run: npm run audit:i18n
-
-      # <select> option lists are drawn by the OS / WebView: every option
-      # needs a readable text / background pair in light and dark schemes.
-      - name: UI select contrast audit
-        run: npm run audit:select
+      - name: Audit
+        run: ${{ matrix.run }}
 
   rust:
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
     strategy:
       fail-fast: false
       # Matrix expands to all three platforms only when triggered via
