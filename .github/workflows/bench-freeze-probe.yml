@@ -67,7 +67,21 @@ jobs:
             Write-Host $json
             Add-Content $out $json
           }
-          # Round 8: monitors only (see the next steps).
+          # Round 9: the app's own module (structure rule, change detection, slow apps).
+          function App($scenario, $secs) {
+            $line = & $probe app freeze-probe $secs | Select-Object -Last 1
+            $json = "{""scenario"":""$scenario""," + $line.Substring(1)
+            Write-Host $json
+            Add-Content $out $json
+          }
+          Run-Edge "a1" "static.html" { App "app-big-static" 60 }
+          Run-Edge "a2" "page.html" { App "app-big-dynamic" 60 }
+          Run-Edge "a3" "small.html" { App "app-small-static" 30 }
+          Get-Process msedge -ErrorAction SilentlyContinue | Stop-Process -Force
+          Start-Process notepad.exe -ArgumentList "$env:RUNNER_TEMP\freeze-probe.txt"
+          Start-Sleep 5
+          App "app-notepad" 30
+          Get-Process notepad -ErrorAction SilentlyContinue | Stop-Process -Force
           Get-Process msedge -ErrorAction SilentlyContinue | Stop-Process -Force
           foreach ($m in @()) {
             $line = & $probe flicker $m 20 | Select-Object -Last 1
@@ -125,16 +139,15 @@ jobs:
         run: |
           $probe = "tools\freeze-probe\target\release\freeze-probe.exe"
           $out = "$env:RUNNER_TEMP\results.jsonl"
-          foreach ($place in @("right", "above", "left")) {
+          # Round 9: captures larger than the primary monitor.
+          foreach ($place in @("right", "above")) {
             & $probe layout $place
-            foreach ($mon in @(0, 1)) {
-              foreach ($case in @(@("mag", "0"), @("mag", "1"), @("wda", "0"))) {
-                $env:MON = "$mon"; $env:MAG_ZERO = $case[1]
-                $line = & $probe flicker $case[0] 8 | Select-Object -Last 1
-                Write-Host "layout=$place monitor=$mon mode=$($case[0]) zero=$($case[1]) exit=$LASTEXITCODE"
-                Write-Host $line
-                if ($line) { Add-Content $out ("{""layout"":""$place""," + $line.Substring(1)) }
-              }
+            foreach ($c in @(@("1", "1800x1000"), @("0", "1000x700"))) {
+              $env:MON = $c[0]; $env:MAG_ZERO = "1"; $env:SIZE = $c[1]
+              $line = & $probe flicker mag 8 | Select-Object -Last 1
+              Write-Host "layout=$place monitor=$($c[0]) size=$($c[1]) exit=$LASTEXITCODE"
+              Write-Host $line
+              if ($line) { Add-Content $out ("{""layout"":""$place""," + $line.Substring(1)) }
             }
           }
       - uses: actions/upload-artifact@v4

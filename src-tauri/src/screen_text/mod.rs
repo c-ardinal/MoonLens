@@ -76,11 +76,16 @@ impl Handle {
 /// A source read on a thread of its own, one capture ahead.
 ///
 /// Asking the applications takes up to half a second, and a capture
-/// that waited for the answer reached OCR that much later. Instead each
+/// that waited for the answer reached OCR that much later. Instead a
 /// capture starts a read and takes the answer to the one before
 /// ([`Ahead::take`]): with the picture that read was started for, so
 /// that only lines whose pixels stayed the same since are kept (see
 /// [`still`]), as when the picture was taken again after the read.
+///
+/// A capture the same as the one the last read was started for starts
+/// none: every request costs the application time on its UI thread,
+/// and nothing on the screen there has changed. The last answer stays
+/// in use meanwhile.
 pub struct Ahead {
     source: Arc<dyn ScreenText>,
     /// By area: whether a read is under way, and the last answer.
@@ -93,6 +98,9 @@ struct Slot {
     reading: bool,
     /// The picture the read was started for, and the lines reported.
     answer: Option<(Arc<RgbaImage>, Vec<ScreenLine>)>,
+    /// The picture the last read was started for; `None` when that read
+    /// did not ask the applications (the user was busy, a pause).
+    asked_for: Option<Arc<RgbaImage>>,
 }
 
 struct Request {
@@ -116,7 +124,8 @@ impl Ahead {
     /// The text of `area` the last finished read reported, as lines of
     /// `picture` (a capture of `area`) that are drawn the same in it as
     /// in the capture that read was started for. Starts a read for
-    /// `picture` unless one for `area` is under way.
+    /// `picture` unless one for `area` is under way or the last one was
+    /// started for the same picture.
     pub fn take(
         &self,
         area: GlobalRect,
@@ -130,16 +139,25 @@ impl Ahead {
                 areas.retain(|_, slot| slot.reading);
             }
             let slot = areas.entry(key).or_default();
-            let answer = slot.answer.take();
-            let start = !slot.reading;
-            slot.reading |= start;
-            drop(areas);
-            if start {
-                self.request(Request {
+            let answer = slot.answer.clone();
+            let start = !slot.reading
+                && slot
+                    .asked_for
+                    .as_deref()
+                    .is_none_or(|asked| asked != picture);
+            let request = start.then(|| {
+                let picture = Arc::new(picture.clone());
+                slot.reading = true;
+                slot.asked_for = Some(Arc::clone(&picture));
+                Request {
                     area,
                     see_through: see_through.to_vec(),
-                    picture: Arc::new(picture.clone()),
-                });
+                    picture,
+                }
+            });
+            drop(areas);
+            if let Some(request) = request {
+                self.request(request);
             }
             answer
         };
@@ -185,7 +203,9 @@ impl Ahead {
                 for r in rx {
                     let key = (r.area.x, r.area.y, r.area.w, r.area.h);
                     let started = Instant::now();
-                    let lines = source.read(r.area, &r.see_through).unwrap_or_default();
+                    let asked = source.read(r.area, &r.see_through);
+                    let not_asked = asked.is_none();
+                    let lines = asked.unwrap_or_default();
                     if !lines.is_empty() {
                         tracing::debug!(
                             "window translation: {} lines reported, {} ms",
@@ -196,7 +216,12 @@ impl Ahead {
                     let mut areas = areas.lock();
                     let slot = areas.entry(key).or_default();
                     slot.reading = false;
-                    slot.answer = (!lines.is_empty()).then_some((r.picture, lines));
+                    if not_asked {
+                        // Ask again for the same picture next time.
+                        slot.asked_for = None;
+                    } else {
+                        slot.answer = (!lines.is_empty()).then_some((r.picture, lines));
+                    }
                 }
             });
         if let Err(e) = spawned {
@@ -271,6 +296,66 @@ impl<S: ScreenText> ScreenText for Backoff<S> {
             quiet.remove(&key);
         }
         Some(lines)
+    }
+}
+
+/// Applications that were slow to answer, by process: not asked until
+/// a pause has passed, longer each time they are slow again.
+pub struct SlowApps {
+    /// Process, slow reads in a row, and when to ask again.
+    apps: Vec<(u32, u32, Instant)>,
+}
+
+impl Default for SlowApps {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl SlowApps {
+    const FIRST: Duration = Duration::from_secs(2);
+    const LONGEST: Duration = Duration::from_secs(60);
+    /// Processes remembered at most.
+    const MAX: usize = 64;
+
+    pub const fn new() -> Self {
+        Self { apps: Vec::new() }
+    }
+
+    fn pause(slow_reads: u32) -> Duration {
+        Self::FIRST
+            .saturating_mul(1 << slow_reads.saturating_sub(1).min(8))
+            .min(Self::LONGEST)
+    }
+
+    /// Whether `pid` is not to be asked at `now`.
+    pub fn paused(&self, pid: u32, now: Instant) -> bool {
+        self.apps
+            .iter()
+            .any(|&(p, _, until)| p == pid && now < until)
+    }
+
+    /// The outcome of a read of `pid`: `slow` when one of its requests
+    /// took long.
+    pub fn record(&mut self, pid: u32, slow: bool, now: Instant) {
+        let earlier = self.apps.iter().position(|&(p, _, _)| p == pid);
+        if !slow {
+            if let Some(i) = earlier {
+                self.apps.swap_remove(i);
+            }
+            return;
+        }
+        let reads = earlier.map_or(0, |i| self.apps[i].1) + 1;
+        let entry = (pid, reads, now + Self::pause(reads));
+        match earlier {
+            Some(i) => self.apps[i] = entry,
+            None => {
+                if self.apps.len() >= Self::MAX {
+                    self.apps.retain(|&(_, _, until)| now < until);
+                }
+                self.apps.push(entry);
+            }
+        }
     }
 }
 

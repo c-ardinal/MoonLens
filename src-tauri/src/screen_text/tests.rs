@@ -394,3 +394,87 @@ fn a_capture_read_once_waits_for_the_text() {
     assert_eq!(got.len(), 1);
     assert_eq!(got[0].line.text, "Hello");
 }
+
+/// A [`Counting`] that an [`Ahead`] can own.
+struct Shared(Arc<Counting>);
+
+impl ScreenText for Shared {
+    fn read(&self, area: GlobalRect, see_through: &[isize]) -> Option<Vec<ScreenLine>> {
+        (&*self.0).read(area, see_through)
+    }
+}
+
+fn counted_page(busy: bool) -> (Ahead, Arc<Counting>, RgbaImage) {
+    let mut img = RgbaImage::from_pixel(400, 300, BG);
+    draw(&mut img, [30, 22, 60, 12]);
+    let source = Arc::new(Counting::new(
+        vec![line("Hello", [26, 18, 70, 20], LineKind::Line)],
+        busy,
+    ));
+    let ahead = Ahead::new(Arc::new(Shared(Arc::clone(&source))));
+    (ahead, source, img)
+}
+
+#[test]
+fn a_still_picture_is_not_asked_again_and_keeps_its_text() {
+    let (ahead, source, img) = counted_page(false);
+    ahead.take(area(0), &[], &img);
+    settled(&ahead, area(0));
+    for _ in 0..3 {
+        let got = ahead.take(area(0), &[], &img);
+        settled(&ahead, area(0));
+        assert_eq!(got.len(), 1, "the last answer stays in use");
+        assert_eq!(got[0].text, "Hello");
+    }
+    assert_eq!(source.asked(), 1);
+}
+
+#[test]
+fn a_changed_picture_is_asked_again() {
+    let (ahead, source, img) = counted_page(false);
+    ahead.take(area(0), &[], &img);
+    settled(&ahead, area(0));
+    let mut changed = img.clone();
+    draw(&mut changed, [30, 200, 60, 12]);
+    ahead.take(area(0), &[], &changed);
+    settled(&ahead, area(0));
+    assert_eq!(source.asked(), 2);
+}
+
+#[test]
+fn a_picture_not_asked_about_is_asked_again() {
+    let (ahead, source, img) = counted_page(true);
+    ahead.take(area(0), &[], &img);
+    settled(&ahead, area(0));
+    ahead.take(area(0), &[], &img);
+    settled(&ahead, area(0));
+    assert_eq!(
+        source.asked(),
+        2,
+        "the user was busy: the same picture is asked again"
+    );
+}
+
+#[test]
+fn a_slow_application_is_paused_longer_each_time_and_freed_when_fast() {
+    let mut apps = SlowApps::new();
+    let t = Instant::now();
+    assert!(!apps.paused(7, t));
+    apps.record(7, true, t);
+    assert!(apps.paused(7, t + Duration::from_secs(1)));
+    assert!(!apps.paused(7, t + Duration::from_secs(2)));
+    assert!(!apps.paused(8, t), "other applications are asked");
+    apps.record(7, true, t);
+    assert!(
+        apps.paused(7, t + Duration::from_secs(3)),
+        "4 s the second time"
+    );
+    apps.record(7, false, t);
+    assert!(!apps.paused(7, t));
+}
+
+#[test]
+fn the_slow_pause_doubles_up_to_a_minute() {
+    let pauses: Vec<u64> = (1..=7).map(|n| SlowApps::pause(n).as_secs()).collect();
+    assert_eq!(pauses, vec![2, 4, 8, 16, 32, 60, 60]);
+}

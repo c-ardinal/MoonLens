@@ -14,10 +14,27 @@
 
 #[cfg(windows)]
 mod flicker;
+/// MoonLens's own module, as built into the app.
+#[path = "../../../src-tauri/src/screen_text/mod.rs"]
+#[allow(dead_code)]
+mod screen_text;
+mod capture {
+    pub mod rect {
+        pub use crate::GlobalRect;
+    }
+}
+mod providers {
+    #[derive(Debug, Clone)]
+    pub struct OcrLine {
+        pub text: String,
+        pub bbox: [f32; 4],
+        pub confidence: f32,
+    }
+}
 #[cfg(windows)]
 mod uia;
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct GlobalRect {
     pub x: i32,
     pub y: i32,
@@ -81,6 +98,7 @@ fn main() {
         ),
         Some("flicker") => flicker::run(&args[2], args[3].parse().unwrap()),
         Some("layout") => flicker::layout(&args[2]),
+        Some("app") => app_probe(&args[2], args[3].parse().unwrap()),
         _ => eprintln!("usage: see source"),
     }
 }
@@ -277,5 +295,106 @@ fn uia_probe(title: &str, mode: &str, secs: u64, lean: bool) {
             }
             format!("\"calls\":{{{}}}", parts.join(","))
         }
+    );
+}
+
+/// The app's own reading (`screen_text::Handle::system()`, change
+/// detection included) on a capture every 250 ms, as a translation
+/// window does, while timing the window's answers to `WM_NULL`.
+#[cfg(windows)]
+fn app_probe(title: &str, secs: u64) {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+    use std::time::{Duration, Instant};
+    use windows::Win32::Foundation::{LPARAM, WPARAM};
+    use windows::Win32::Graphics::Gdi::*;
+    use windows::Win32::UI::WindowsAndMessaging::{SendMessageTimeoutW, SMTO_NORMAL, WM_NULL};
+
+    let Some((hwnd, frame)) = find_window(title) else {
+        println!("{{\"error\":\"window not found\"}}");
+        std::process::exit(2);
+    };
+    let area = GlobalRect {
+        x: frame.x + 60,
+        y: frame.y + 180,
+        w: frame.w.saturating_sub(120).min(1200),
+        h: frame.h.saturating_sub(240).min(800),
+    };
+    let stop = Arc::new(AtomicBool::new(false));
+    let t0 = Instant::now();
+    let hwnd_raw = hwnd.0 as isize;
+    let ping = {
+        let stop = stop.clone();
+        std::thread::spawn(move || {
+            let mut lat = Vec::new();
+            while !stop.load(Ordering::Relaxed) {
+                let t = Instant::now();
+                let mut res = 0usize;
+                unsafe {
+                    SendMessageTimeoutW(
+                        windows::Win32::Foundation::HWND(hwnd_raw as _),
+                        WM_NULL,
+                        WPARAM(0),
+                        LPARAM(0),
+                        SMTO_NORMAL,
+                        20_000,
+                        Some(&mut res),
+                    );
+                }
+                let ms = t.elapsed().as_secs_f64() * 1000.0;
+                if ms > 500.0 {
+                    eprintln!("stall at {:.1}s: {:.0} ms", t.duration_since(t0).as_secs_f64(), ms);
+                }
+                lat.push(ms);
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            lat
+        })
+    };
+    let handle = screen_text::Handle::system();
+    let (w, h) = (area.w as i32, area.h as i32);
+    let mut known = Vec::new();
+    let mut shown = false;
+    unsafe {
+        let screen = GetDC(None);
+        let mem = CreateCompatibleDC(Some(screen));
+        let bmp = CreateCompatibleBitmap(screen, w, h);
+        SelectObject(mem, bmp.into());
+        while t0.elapsed() < Duration::from_secs(secs) {
+            let _ = BitBlt(mem, 0, 0, w, h, Some(screen), area.x, area.y, SRCCOPY);
+            let mut info = BITMAPINFO::default();
+            info.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
+            info.bmiHeader.biWidth = w;
+            info.bmiHeader.biHeight = -h;
+            info.bmiHeader.biPlanes = 1;
+            info.bmiHeader.biBitCount = 32;
+            let mut buf = vec![0u8; (w * h * 4) as usize];
+            GetDIBits(mem, bmp, 0, h as u32, Some(buf.as_mut_ptr().cast()), &mut info, DIB_RGB_COLORS);
+            for px in buf.chunks_exact_mut(4) {
+                px.swap(0, 2);
+                px[3] = 255;
+            }
+            let img = image::RgbaImage::from_raw(w as u32, h as u32, buf).unwrap();
+            let got = handle.0.take(area, &[], &img);
+            if !got.is_empty() && !shown {
+                shown = true;
+                eprintln!("first known lines: {} at {:.1}s", got.len(), t0.elapsed().as_secs_f64());
+                for l in got.iter().take(8) {
+                    eprintln!("  {:?} {:?}", l.bbox, l.text.chars().take(90).collect::<String>());
+                }
+            }
+            known.push(got.len() as f64);
+            std::thread::sleep(Duration::from_millis(250));
+        }
+        let _ = DeleteObject(bmp.into());
+        let _ = DeleteDC(mem);
+        ReleaseDC(None, screen);
+    }
+    stop.store(true, Ordering::Relaxed);
+    let mut lat = ping.join().unwrap();
+    println!(
+        "{{\"mode\":\"app\",\"secs\":{secs},{},{}}}",
+        stats("wm_null_ms", &mut lat),
+        stats("known_lines", &mut known)
     );
 }

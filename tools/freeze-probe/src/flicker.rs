@@ -17,8 +17,6 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Magnification::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-const W: i32 = 400;
-const H: i32 = 300;
 
 extern "system" {
     fn SetWindowDisplayAffinity(hwnd: HWND, affinity: u32) -> i32;
@@ -91,6 +89,10 @@ pub fn run(mode: &str, secs: u64) {
     let idx: usize = std::env::var("MON").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
     let m = mons.get(idx).copied().unwrap_or(RECT { left: 0, top: 0, right: 1024, bottom: 768 });
     let (x, y) = (m.left + 100, m.top + 100);
+    let (w, h): (i32, i32) = std::env::var("SIZE")
+        .ok()
+        .and_then(|v| v.split_once('x').map(|(a, b)| (a.parse().unwrap(), b.parse().unwrap())))
+        .unwrap_or((400, 300));
     let zero = std::env::var("MAG_ZERO").is_ok_and(|v| v == "1");
     eprintln!("monitor {idx}: {m:?}, red at ({x},{y}), mag at zero: {zero}");
     // SAFETY: plain window creation and GDI on this thread.
@@ -111,8 +113,8 @@ pub fn run(mode: &str, secs: u64) {
             WS_POPUP | WS_VISIBLE,
             x,
             y,
-            W,
-            H,
+            w,
+            h,
             None,
             None,
             Some(inst.into()),
@@ -182,7 +184,7 @@ pub fn run(mode: &str, secs: u64) {
         let mem = CreateCompatibleDC(Some(screen));
         let bmp = CreateCompatibleBitmap(screen, 1, 1);
         SelectObject(mem, bmp.into());
-        let before = sample(screen, mem, x + W / 2, y + H / 2);
+        let before = sample(screen, mem, x + w / 2, y + h / 2);
         eprintln!("red visible before: {} ({:06x})", is_red(before), before.0);
 
         // Recorder thread.
@@ -197,7 +199,7 @@ pub fn run(mode: &str, secs: u64) {
                 let (mut frames, mut missing) = (0u32, 0u32);
                 while !stop.load(Ordering::Relaxed) {
                     frames += 1;
-                    if !is_red(sample(screen, mem, x + W / 2, y + H / 2)) {
+                    if !is_red(sample(screen, mem, x + w / 2, y + h / 2)) {
                         missing += 1;
                     }
                     std::thread::sleep(Duration::from_millis(16));
@@ -218,7 +220,7 @@ pub fn run(mode: &str, secs: u64) {
                 "wda" => {
                     SetWindowDisplayAffinity(red, WDA_EXCLUDEFROMCAPTURE);
                     let _ = DwmFlush();
-                    let c = sample(screen, mem, x + W / 2, y + H / 2);
+                    let c = sample(screen, mem, x + w / 2, y + h / 2);
                     SetWindowDisplayAffinity(red, WDA_NONE);
                     if !is_red(c) {
                         excluded_ok += 1;
@@ -227,14 +229,14 @@ pub fn run(mode: &str, secs: u64) {
                 "mag" => {
                     MAG_PIXEL.set(None);
                     let (mx, my) = if zero { (0, 0) } else { (x, y) };
-                    let _ = SetWindowPos(mag, None, mx, my, W, H, SWP_NOZORDER);
+                    let _ = SetWindowPos(mag, None, mx, my, w, h, SWP_NOZORDER);
                     let ok = MagSetWindowSource(
                         mag,
                         RECT {
                             left: x,
                             top: y,
-                            right: x + W,
-                            bottom: y + H,
+                            right: x + w,
+                            bottom: y + h,
                         },
                     )
                     .as_bool();
@@ -265,7 +267,7 @@ pub fn run(mode: &str, secs: u64) {
         }
         let _ = DestroyWindow(red);
         println!(
-            "{{\"flicker_mode\":\"{mode}\",\"monitor\":{idx},\"monitor_rect\":\"{m:?}\",\"mag_zero\":{zero},\"secs\":{secs},\"captures\":{captures},\"excluded_ok\":{excluded_ok},\"capture_failed\":{failed},\"last_mag_pixel_bgra\":\"{:?}\",\"mag_size\":\"{:?}\",\"recorder_frames\":{frames},\"recorder_missing\":{missing},{}}}",
+            "{{\"flicker_mode\":\"{mode}\",\"monitor\":{idx},\"monitor_rect\":\"{m:?}\",\"mag_zero\":{zero},\"size\":\"{w}x{h}\",\"secs\":{secs},\"captures\":{captures},\"excluded_ok\":{excluded_ok},\"capture_failed\":{failed},\"last_mag_pixel_bgra\":\"{:?}\",\"mag_size\":\"{:?}\",\"recorder_frames\":{frames},\"recorder_missing\":{missing},{}}}",
             last_mag,
             MAG_SIZE.get(),
             crate::stats("capture_ms", &mut times)
