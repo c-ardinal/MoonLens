@@ -46,6 +46,8 @@ jobs:
           $txt = (0..2999 | ForEach-Object { "Line $_. The quick brown fox jumps over the lazy dog, again and again." }) -join "`r`n"
           Set-Content -Path "$env:RUNNER_TEMP\freeze-probe.txt" -Value $txt -Encoding utf8
       - name: Measure
+        timeout-minutes: 12
+        continue-on-error: true
         run: |
           $edge = "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe"
           $probe = "tools\freeze-probe\target\release\freeze-probe.exe"

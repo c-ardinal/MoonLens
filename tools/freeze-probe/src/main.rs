@@ -180,10 +180,12 @@ fn uia_probe(title: &str, mode: &str, secs: u64, lean: bool) {
         std::process::exit(2);
     };
     // The page body, away from the browser's own bars.
+    // The whole width of the client area: a line cut by the area's
+    // edge is left to OCR by design, so a narrower area reads none.
     let area = GlobalRect {
-        x: frame.x + 60,
+        x: frame.x + 8,
         y: frame.y + 180,
-        w: frame.w.saturating_sub(120).min(1200),
+        w: frame.w.saturating_sub(16).min(1400),
         h: frame.h.saturating_sub(240).min(800),
     };
     let stop = Arc::new(AtomicBool::new(false));
@@ -314,10 +316,12 @@ fn app_probe(title: &str, secs: u64) {
         println!("{{\"error\":\"window not found\"}}");
         std::process::exit(2);
     };
+    // The whole width of the client area: a line cut by the area's
+    // edge is left to OCR by design, so a narrower area reads none.
     let area = GlobalRect {
-        x: frame.x + 60,
+        x: frame.x + 8,
         y: frame.y + 180,
-        w: frame.w.saturating_sub(120).min(1200),
+        w: frame.w.saturating_sub(16).min(1400),
         h: frame.h.saturating_sub(240).min(800),
     };
     let stop = Arc::new(AtomicBool::new(false));
@@ -436,15 +440,19 @@ fn app_probe(title: &str, secs: u64) {
                 l.text.chars().take(60).collect::<String>()
             );
         }
+        eprintln!("diag done");
         let _ = DeleteObject(bmp.into());
         let _ = DeleteDC(mem);
         ReleaseDC(None, screen);
     }
     stop.store(true, Ordering::Relaxed);
     let mut lat = ping.join().unwrap();
+    eprintln!("ping joined");
     println!(
         "{{\"mode\":\"app\",\"secs\":{secs},{},{}}}",
         stats("wm_null_ms", &mut lat),
         stats("known_lines", &mut known)
     );
+    // Leave without waiting for the reading thread or COM teardown.
+    std::process::exit(0);
 }
