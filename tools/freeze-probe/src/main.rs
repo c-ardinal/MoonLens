@@ -33,6 +33,15 @@ mod providers {
 }
 #[cfg(windows)]
 mod uia;
+/// The app's own UI Automation reading, built a second time for raw
+/// output (the copy inside `screen_text` is private).
+#[cfg(windows)]
+#[allow(dead_code)]
+mod real {
+    pub use crate::screen_text::{LineKind, ScreenLine, ScreenText, SlowApps};
+    #[path = "../../../../src-tauri/src/screen_text/uia.rs"]
+    pub mod uia;
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct GlobalRect {
@@ -420,6 +429,21 @@ fn app_probe(title: &str, secs: u64) {
         );
         let real_now = handle.0.read_now(area, &[], &img);
         eprintln!("diag app read_now: {} known lines", real_now.len());
+        for round in 0..3 {
+            let t = Instant::now();
+            let raw = <real::uia::Automation as real::ScreenText>::read(&real::uia::Automation, area, &[]);
+            eprintln!(
+                "diag real raw #{round}: {:?} lines in {:.0} ms",
+                raw.as_ref().map(Vec::len),
+                t.elapsed().as_secs_f64() * 1000.0
+            );
+            if round == 0 {
+                for l in raw.unwrap_or_default().iter().take(40) {
+                    eprintln!("diag  real {:?} {:?} {:?}", l.kind, l.rect, l.text.chars().take(60).collect::<String>());
+                }
+            }
+            std::thread::sleep(Duration::from_millis(300));
+        }
         uia::WALK.store(4, std::sync::atomic::Ordering::Relaxed);
         let raw = <uia::Automation as ScreenText>::read(&uia::Automation, area, &[]);
         eprintln!("diag copy raw: {:?} lines", raw.as_ref().map(Vec::len));
@@ -453,6 +477,15 @@ fn app_probe(title: &str, secs: u64) {
         stats("wm_null_ms", &mut lat),
         stats("known_lines", &mut known)
     );
-    // Leave without waiting for the reading thread or COM teardown.
-    std::process::exit(0);
+    // Leave without waiting for the reading thread or COM teardown (an
+    // exit with a UI Automation client on the main thread hung).
+    use std::io::Write;
+    let _ = std::io::stdout().flush();
+    let _ = std::io::stderr().flush();
+    unsafe {
+        let _ = windows::Win32::System::Threading::TerminateProcess(
+            windows::Win32::System::Threading::GetCurrentProcess(),
+            0,
+        );
+    }
 }

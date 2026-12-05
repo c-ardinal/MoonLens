@@ -143,10 +143,10 @@ jobs:
         run: |
           $probe = "tools\freeze-probe\target\release\freeze-probe.exe"
           $out = "$env:RUNNER_TEMP\results.jsonl"
-          # Round 10: why a capture larger than the primary monitor crashes, and tiles as a way round.
+          # Round 12: size limit untiled, uniform tiles. Round 10: why a capture larger than the primary monitor crashes, and tiles as a way round.
           foreach ($place in @("right", "above")) {
             & $probe layout $place
-            foreach ($c in @(@("1", "1024x768", ""), @("1", "1025x700", ""), @("1", "1000x769", ""), @("1", "1800x1000", "1024x768"), @("1", "1800x1000", "900x500"), @("0", "1000x700", "500x350"))) {
+            foreach ($c in @(@("1", "1200x900", ""), @("1", "1400x1000", ""), @("1", "1800x1000", "1024x768"), @("1", "1800x1000", "1000x700"), @("1", "1900x1060", "960x540"))) {
               $env:MON = $c[0]; $env:MAG_ZERO = "1"; $env:SIZE = $c[1]; $env:TILE = $c[2]
               $line = & $probe flicker mag 8 | Select-Object -Last 1
               Write-Host "layout=$place monitor=$($c[0]) size=$($c[1]) tile=$($c[2]) exit=$LASTEXITCODE"

@@ -237,17 +237,20 @@ pub fn run(mode: &str, secs: u64) {
                     while ty < h {
                         let mut tx = 0;
                         while tx < w {
-                            let (cw, ch) = (tw.min(w - tx), th.min(h - ty));
+                            // Every tile the same size: the last one in a
+                            // row or column overlaps the one before.
+                            let (cw, ch) = (tw.min(w), th.min(h));
+                            let (sx, sy) = (tx.min(w - cw), ty.min(h - ch));
                             MAG_PIXEL.set(None);
-                            let (mx, my) = if zero { (0, 0) } else { (x + tx, y + ty) };
+                            let (mx, my) = if zero { (0, 0) } else { (x + sx, y + sy) };
                             let _ = SetWindowPos(mag, None, mx, my, cw, ch, SWP_NOZORDER);
                             let ok = MagSetWindowSource(
                                 mag,
                                 RECT {
-                                    left: x + tx,
-                                    top: y + ty,
-                                    right: x + tx + cw,
-                                    bottom: y + ty + ch,
+                                    left: x + sx,
+                                    top: y + sy,
+                                    right: x + sx + cw,
+                                    bottom: y + sy + ch,
                                 },
                             )
                             .as_bool();
