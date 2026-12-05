@@ -122,11 +122,11 @@ Glossaries apply to every feature; app-specific glossaries can be added too.
 
 Download the file for your OS from [Releases](https://github.com/c-ardinal/MoonLens/releases).
 
-| OS                                | File                                  | Notes                                                                                                                                                                                                             |
-| --------------------------------- | ------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Windows 10 / 11 (x64)             | `MoonLens_<version>_x64-portable.zip` | No installer. Extract anywhere and run `MoonLens.exe`. Unsigned, so SmartScreen appears ("More info → Run anyway"). Needs the WebView2 runtime (built into Windows 11; you are told at start-up if it is missing) |
-| macOS 14 or later (Apple silicon) | `MoonLens_<version>_aarch64.dmg`      | Unsigned. On first launch use "System Settings → Privacy & Security → Open Anyway". Needs screen recording, microphone and accessibility permissions                                                              |
-| Linux (x64)                       | `.AppImage` / `.deb` / `.rpm`         | Make the AppImage executable with `chmod +x`. On Wayland the screen is captured through the portal                                                                                                                |
+| OS                                | File                                                      | Notes                                                                                                                                                                                                             |
+| --------------------------------- | --------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Windows 10 / 11 (x64)             | `MoonLens_<version>_windows_x64.zip`                      | No installer. Extract anywhere and run `MoonLens.exe`. Unsigned, so SmartScreen appears ("More info → Run anyway"). Needs the WebView2 runtime (built into Windows 11; you are told at start-up if it is missing) |
+| macOS 14 or later (Apple silicon) | `MoonLens_<version>_apple-mac_arm64.dmg`                  | Unsigned. On first launch use "System Settings → Privacy & Security → Open Anyway". Needs screen recording, microphone and accessibility permissions                                                              |
+| Linux (x64)                       | `MoonLens_<version>_linux_x64.AppImage` / `.deb` / `.rpm` | Make the AppImage executable with `chmod +x`. On Wayland the screen is captured through the portal                                                                                                                |
 
 ### First launch
 

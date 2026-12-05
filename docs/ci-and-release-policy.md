@@ -179,7 +179,10 @@ out **the tag**, not the branch the run was started from.
 **What runs**: `guard` (tag-branch hygiene warning + version preflight)
 and a `build` matrix of Linux (`.deb` / `.AppImage` / `.rpm`, via
 `tauri-apps/tauri-action@v0`) and Windows (portable zip, see below).
-Both attach to the **draft** release the `guard` job created. No tests, no clippy — this
+Both attach to the **draft** release the `guard` job created, every
+file named `MoonLens_<version>_<platform>_<arch>.<ext>` (platform
+`windows` / `apple-mac` / `intel-mac` / `linux`, arch `x64` / `arm64`;
+`scripts/release-assets.mjs`). No tests, no clippy — this
 workflow exists to **bundle**, not to verify. Verification happens
 earlier in `ci-build.yml` / `ci-windows.yml` on the same commit.
 
@@ -192,7 +195,7 @@ package comes from a clean, reproducible environment.
 
 ### Windows: portable zip, no installer
 
-Windows ships as `MoonLens_<version>_x64-portable.zip` only: unpack
+Windows ships as `MoonLens_<version>_windows_x64.zip` only: unpack
 anywhere, start `MoonLens.exe`. There is no `.msi` / NSIS `setup.exe`.
 The executable needs no installed files or registry entries; settings,
 history and models stay in the per-user app folders

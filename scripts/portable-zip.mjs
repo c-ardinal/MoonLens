@@ -12,6 +12,7 @@ import { execFileSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { assetName } from './release-assets.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -20,7 +21,7 @@ export const FOLDER = 'MoonLens';
 export const EXE = 'MoonLens.exe';
 
 export function zipName(version) {
-  return `MoonLens_${version}_x64-portable.zip`;
+  return assetName({ version, platform: 'windows', arch: 'x64', ext: '.zip' });
 }
 
 /** `README.txt` of the package (CRLF, for Notepad). */

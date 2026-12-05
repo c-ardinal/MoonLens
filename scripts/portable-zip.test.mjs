@@ -39,5 +39,5 @@ test('a missing executable or licence file stops the packaging', () => {
 });
 
 test('zip name carries the version', () => {
-  assert.equal(zipName('0.1.0'), 'MoonLens_0.1.0_x64-portable.zip');
+  assert.equal(zipName('0.1.0'), 'MoonLens_0.1.0_windows_x64.zip');
 });
