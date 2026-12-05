@@ -192,9 +192,9 @@ fn uia_probe(title: &str, mode: &str, secs: u64, lean: bool) {
     // The whole width of the client area: a line cut by the area's
     // edge is left to OCR by design, so a narrower area reads none.
     let area = GlobalRect {
-        x: frame.x + 8,
+        x: frame.x + 2,
         y: frame.y + 180,
-        w: frame.w.saturating_sub(16).min(1400),
+        w: frame.w.saturating_sub(4).min(1400),
         h: frame.h.saturating_sub(240).min(800),
     };
     let stop = Arc::new(AtomicBool::new(false));
@@ -328,9 +328,9 @@ fn app_probe(title: &str, secs: u64) {
     // The whole width of the client area: a line cut by the area's
     // edge is left to OCR by design, so a narrower area reads none.
     let area = GlobalRect {
-        x: frame.x + 8,
+        x: frame.x + 2,
         y: frame.y + 180,
-        w: frame.w.saturating_sub(16).min(1400),
+        w: frame.w.saturating_sub(4).min(1400),
         h: frame.h.saturating_sub(240).min(800),
     };
     let stop = Arc::new(AtomicBool::new(false));

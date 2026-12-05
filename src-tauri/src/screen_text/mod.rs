@@ -83,9 +83,9 @@ impl Handle {
 /// [`still`]), as when the picture was taken again after the read.
 ///
 /// A capture the same as the one the last read was started for starts
-/// none: every request costs the application time on its UI thread,
-/// and nothing on the screen there has changed. The last answer stays
-/// in use meanwhile.
+/// none when that read reported text: every request costs the
+/// application time on its UI thread, and nothing on the screen there
+/// has changed. The last answer stays in use meanwhile.
 pub struct Ahead {
     source: Arc<dyn ScreenText>,
     /// By area: whether a read is under way, and the last answer.
@@ -216,10 +216,15 @@ impl Ahead {
                     let mut areas = areas.lock();
                     let slot = areas.entry(key).or_default();
                     slot.reading = false;
-                    if not_asked {
-                        // Ask again for the same picture next time.
+                    if not_asked || lines.is_empty() {
+                        // Ask again for the same picture next time: no
+                        // answer is no reason to stop asking (a browser
+                        // building its page tree on the first request,
+                        // an application paused as slow). `Backoff`
+                        // spaces out areas that keep reporting nothing.
                         slot.asked_for = None;
-                    } else {
+                    }
+                    if !not_asked {
                         slot.answer = (!lines.is_empty()).then_some((r.picture, lines));
                     }
                 }

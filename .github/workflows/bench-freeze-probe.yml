@@ -93,6 +93,7 @@ jobs:
             Add-Content $out $line
           }
       - name: Virtual display
+        if: false
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
@@ -139,11 +140,12 @@ jobs:
           Start-Sleep 10
           Get-PnpDevice -Class Display | Format-Table -AutoSize | Out-Host
       - name: Multi-monitor
+        if: false
         continue-on-error: true
         run: |
           $probe = "tools\freeze-probe\target\release\freeze-probe.exe"
           $out = "$env:RUNNER_TEMP\results.jsonl"
-          # Round 12: size limit untiled, uniform tiles. Round 10: why a capture larger than the primary monitor crashes, and tiles as a way round.
+          # Round 12: size limit untiled, uniform tiles (done). Round 10: why a capture larger than the primary monitor crashes, and tiles as a way round.
           foreach ($place in @("right", "above")) {
             & $probe layout $place
             foreach ($c in @(@("1", "1200x900", ""), @("1", "1400x1000", ""), @("1", "1800x1000", "1024x768"), @("1", "1800x1000", "1000x700"), @("1", "1900x1060", "960x540"))) {

@@ -456,6 +456,23 @@ fn a_picture_not_asked_about_is_asked_again() {
 }
 
 #[test]
+fn a_picture_that_got_no_text_is_asked_again() {
+    let mut img = RgbaImage::from_pixel(400, 300, BG);
+    draw(&mut img, [30, 22, 60, 12]);
+    let source = Arc::new(Counting::new(Vec::new(), false));
+    let ahead = Ahead::new(Arc::new(Shared(Arc::clone(&source))));
+    ahead.take(area(0), &[], &img);
+    settled(&ahead, area(0));
+    ahead.take(area(0), &[], &img);
+    settled(&ahead, area(0));
+    assert_eq!(
+        source.asked(),
+        2,
+        "a browser answers nothing while it builds its page tree"
+    );
+}
+
+#[test]
 fn a_slow_application_is_paused_longer_each_time_and_freed_when_fast() {
     let mut apps = SlowApps::new();
     let t = Instant::now();
