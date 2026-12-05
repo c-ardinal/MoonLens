@@ -348,6 +348,7 @@ fn gpu_probe() -> String {
         Outcome::Listed(g) => format!("ok ({} listed)", g.len()),
         Outcome::Crashed(detail) => format!("crashed: {detail}"),
         Outcome::Unavailable => "child not started (listed in process)".into(),
+        Outcome::InProcess => "no child on this platform (listed in process)".into(),
     }
 }
 

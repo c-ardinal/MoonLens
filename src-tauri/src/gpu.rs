@@ -16,7 +16,8 @@
 /// ggml) first initialises in this process. The GPUs are first listed
 /// in a child process ([`probe`]): a GPU driver that crashes while it is
 /// asked takes down that child only, and this process then leaves the
-/// GPU backends out and runs on the CPU. On Windows it also keeps the
+/// GPU backends out and runs on the CPU (not on macOS, see
+/// [`probe`]'s `CHILD_PROBE`). On Windows it also keeps the
 /// delay-load hook linked in (nothing else names it).
 pub fn prepare() {
     #[cfg(all(windows, target_env = "msvc", feature = "local-llm"))]
@@ -121,7 +122,7 @@ pub fn devices() -> Vec<GpuDevice> {
     match probe::result() {
         probe::Outcome::Listed(gpus) => gpus.clone(),
         probe::Outcome::Crashed(_) => Vec::new(),
-        probe::Outcome::Unavailable => list_in_process(),
+        probe::Outcome::Unavailable | probe::Outcome::InProcess => list_in_process(),
     }
 }
 
@@ -177,7 +178,19 @@ pub mod probe {
         Crashed(String),
         /// The child could not be started: listed in this process.
         Unavailable,
+        /// No child on this platform ([`CHILD_PROBE`]): listed in this
+        /// process.
+        InProcess,
     }
+
+    /// Whether the GPUs are listed in a child process. Not on macOS:
+    /// Metal has no switch to leave it out of the app, so a failed child
+    /// could not make the app safer, while the first listing on a Mac
+    /// compiles Metal's shaders (69 s measured on an Intel Mac) and a
+    /// child waiting for that would only double the work and time out.
+    /// A crash while listing in the app still reaches the crash dialog
+    /// ([`crate::crash_guard`]).
+    const CHILD_PROBE: bool = !cfg!(target_os = "macos");
 
     /// The child's side. Returns whether the arguments asked for it
     /// (then the caller exits).
@@ -186,11 +199,17 @@ pub mod probe {
             return false;
         }
         let gpus = super::list_in_process();
-        println!(
-            "{MARK}{}",
-            serde_json::to_string(&gpus).unwrap_or_else(|_| "[]".into())
-        );
+        write_answer(&mut std::io::stdout().lock(), &gpus);
         true
+    }
+
+    /// Write the answer line. A failed write is ignored: the parent may
+    /// have stopped reading (it timed out, or the app was closed while
+    /// the GPU driver was still busy), and `println!` would then panic,
+    /// which ends the child with an abort and a system crash report.
+    fn write_answer(out: &mut impl std::io::Write, gpus: &[GpuDevice]) {
+        let json = serde_json::to_string(gpus).unwrap_or_else(|_| "[]".into());
+        let _ = writeln!(out, "{MARK}{json}").and_then(|()| out.flush());
     }
 
     /// Run the probe once per process (later calls return the first
@@ -201,6 +220,9 @@ pub mod probe {
         RESULT.get_or_init(|| {
             if !crate::providers::translate_llama::cpu_supported() {
                 return Outcome::Listed(Vec::new());
+            }
+            if !CHILD_PROBE {
+                return Outcome::InProcess;
             }
             let outcome = match std::env::current_exe() {
                 Ok(exe) => {
@@ -222,6 +244,7 @@ pub mod probe {
                     );
                 }
                 Outcome::Unavailable => tracing::warn!("gpu probe could not start"),
+                Outcome::InProcess => {}
             }
             outcome
         })
@@ -336,6 +359,37 @@ pub mod probe {
                 matches!(out, Outcome::Crashed(ref d) if d.contains("no answer")),
                 "{out:?}"
             );
+        }
+
+        /// A writer whose reader is gone, like a pipe the parent closed.
+        struct ClosedPipe;
+        impl std::io::Write for ClosedPipe {
+            fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+                Err(std::io::ErrorKind::BrokenPipe.into())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Err(std::io::ErrorKind::BrokenPipe.into())
+            }
+        }
+
+        #[test]
+        fn an_answer_nobody_reads_does_not_end_the_child() {
+            write_answer(&mut ClosedPipe, &[]);
+        }
+
+        #[test]
+        fn the_written_answer_is_what_the_parent_reads() {
+            let gpus = vec![GpuDevice {
+                name: "GPU".into(),
+                backend: "Metal".into(),
+                memory_total: 1,
+                integrated: true,
+            }];
+            let mut out = Vec::new();
+            write_answer(&mut out, &gpus);
+            let line = String::from_utf8(out).unwrap();
+            let json = line.trim_end().strip_prefix(MARK).unwrap();
+            assert_eq!(serde_json::from_str::<Vec<GpuDevice>>(json).unwrap(), gpus);
         }
 
         #[test]
