@@ -1,0 +1,156 @@
+/* クラス名の走査対象は src/ 限定（既定：作業ディレクトリ全体のうち .gitignore 対象外の全ファイル）。
+   作業ディレクトリ内の未追跡の大容量ファイル（llama.cpp の複製、ビルド出力等）を開発起動時に
+   全て読込み、本体ウィンドウの初回表示が数分遅延した実例への対策（`src/lib/design/app-css.test.ts`）。 */
+@import 'tailwindcss' source('.');
+@import './lib/design/tokens.css';
+/* ドット絵外観（pixel.css・pixel-motion.css）はメインウィンドウ専用：`routes/(main)/+layout.svelte` が読込。 */
+
+/* Tailwind v4 ignores tailwind.config.ts unless it is named here; without
+   it every design-token class (bg-accent, text-ink-muted, rounded-ml…)
+   compiled to nothing. */
+@config '../tailwind.config.ts';
+
+/* 余白段階：各段を個別のトークンへ分離（既定値は Tailwind 標準と同値）。
+   ドット絵外観は pixel.css で 4px 格子へ整列した値へ差替え。 */
+@theme {
+  --spacing-0\.5: calc(var(--spacing) * 0.5);
+  --spacing-1: calc(var(--spacing) * 1);
+  --spacing-1\.5: calc(var(--spacing) * 1.5);
+  --spacing-2: calc(var(--spacing) * 2);
+  --spacing-2\.5: calc(var(--spacing) * 2.5);
+  --spacing-3: calc(var(--spacing) * 3);
+  --spacing-3\.5: calc(var(--spacing) * 3.5);
+  --spacing-4: calc(var(--spacing) * 4);
+  --spacing-5: calc(var(--spacing) * 5);
+  --spacing-6: calc(var(--spacing) * 6);
+  --spacing-7: calc(var(--spacing) * 7);
+  --spacing-8: calc(var(--spacing) * 8);
+  --spacing-9: calc(var(--spacing) * 9);
+  --spacing-10: calc(var(--spacing) * 10);
+  --spacing-11: calc(var(--spacing) * 11);
+  --spacing-12: calc(var(--spacing) * 12);
+}
+
+:root {
+  color-scheme: light dark;
+  font-family: var(--ml-font-ui);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+  font-feature-settings: 'cv11', 'ss01', 'ss03';
+}
+
+html,
+body,
+.app-root {
+  height: 100%;
+  margin: 0;
+  background: transparent;
+  color: var(--ml-ink);
+}
+
+body {
+  background: var(--ml-surface);
+  /* Japanese: wrap between phrases (文節) instead of mid-word where the
+     engine supports it (Chromium / WebView2), keep kinsoku rules, and
+     avoid single-character last lines. */
+  word-break: auto-phrase;
+  line-break: strict;
+  text-wrap: pretty;
+}
+
+/* 透過ウィンドウ（ウィンドウ翻訳・音声翻訳、$lib/transparent-window）：
+   上記の body 背景色より高詳細度で透明化し、スタイルの読込順に非依存 */
+html[data-window='transparent'],
+html[data-window='transparent'] body {
+  background: transparent;
+}
+
+::selection {
+  background: var(--ml-accent-soft);
+  color: var(--ml-ink);
+}
+
+/* Element resets go in the base layer: unlayered rules would override
+   Tailwind's layered utilities (padding, background…) on every button. */
+@layer base {
+  button {
+    font: inherit;
+    color: inherit;
+    background: transparent;
+    border: 0;
+    padding: 0;
+    cursor: pointer;
+  }
+
+  input,
+  textarea,
+  select {
+    font: inherit;
+    color: inherit;
+  }
+
+  /* リンク・画像のドラッグ（デスクトップへのショートカット作成等）を抑止。
+     文字列のドラッグは `ContextMenu.svelte` の dragstart 処理が担当。 */
+  a,
+  img,
+  svg {
+    -webkit-user-drag: none;
+  }
+}
+
+/* Keyboard focus ring only; mouse focus stays quiet. */
+:focus-visible {
+  outline: 2px solid var(--ml-accent);
+  outline-offset: 2px;
+  border-radius: var(--ml-radius-sm);
+}
+
+.scrollbar-minimal::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+.scrollbar-minimal::-webkit-scrollbar-thumb {
+  background: var(--ml-border);
+  border-radius: 999px;
+}
+
+/* Settings → 外観 → 動きを減らす (or the OS preference). */
+[data-reduced-motion='true'] *,
+[data-reduced-motion='true'] *::before,
+[data-reduced-motion='true'] *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+}
+
+/* ウィンドウ内描画のツールチップ（$lib/tooltip、title 属性の代替）。翻訳ウィンドウのタイトルバー・
+   縦メニューと同一の配色。幅の上限はウィンドウ幅内、本文は改行・折返し対応。 */
+.ml-tip {
+  position: fixed;
+  z-index: 2147483647;
+  box-sizing: border-box;
+  max-width: min(320px, calc(100vw - 8px));
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: rgb(24, 24, 28);
+  color: #f4f4f5;
+  /* 縦メニューと同色のため、境界線で区別 */
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
+  font-family: var(--ml-font-ui);
+  font-size: 12px;
+  line-height: 1.5;
+  pointer-events: none;
+  overflow-wrap: anywhere;
+}
+.ml-tip[hidden] {
+  display: none;
+}
+.ml-tip-head {
+  font-weight: 600;
+}
+.ml-tip-body {
+  margin-top: 2px;
+  white-space: pre-line;
+  opacity: 0.8;
+}

@@ -1,0 +1,262 @@
+# MoonLens default configuration. Every setting has a default so partial
+# user overrides are safe. Delete any section you do not want to override.
+
+config_version = 1
+active_profile = "default"
+
+[appearance]
+theme = "dark"
+accent = "#FFB547"
+density = "normal"
+text_size = "medium"
+ui_language = "auto"
+date_format = "ymd_slash"
+reduced_motion = false
+# Translation windows show their title bar and frame only while the
+# pointer is on the title bar; they hide this many seconds after it left.
+auto_hide_title_bar = false
+auto_hide_delay_s = 3.0
+
+# File translation: share of the content side (left), per file kind.
+# Dragging the border between the two sides updates it.
+[appearance.file_split]
+image = 0.6
+pdf = 0.6
+video = 0.66
+audio = 0.66
+
+[hotkeys]
+capture_region = "CommandOrControl+Shift+Space"
+toggle_pin_overlay = "CommandOrControl+Shift+P"
+toggle_window_operate = "CommandOrControl+Shift+E"
+toggle_window_pause = "CommandOrControl+Shift+X"
+hold_window_original = "CommandOrControl+Shift+O"
+toggle_subtitle = "CommandOrControl+Shift+S"
+toggle_subtitle_operate = "CommandOrControl+Shift+Y"
+toggle_auto_hide_title_bar = "CommandOrControl+Shift+F"
+open_command_palette = "CommandOrControl+K"
+open_history = "CommandOrControl+Shift+H"
+custom = {}
+
+[triggers]
+capture_region = ""
+toggle_pin_overlay = ""
+toggle_window_operate = ""
+toggle_window_pause = ""
+hold_window_original = ""
+toggle_subtitle = ""
+toggle_subtitle_operate = ""
+toggle_auto_hide_title_bar = ""
+open_command_palette = ""
+open_history = ""
+
+[overlay]
+opacity = 1.0
+font_family = ""
+font_weight = "source"
+font_size_px = 14
+line_height = 1.5
+position = "near_source"
+show_in_screenshots = true
+
+[subtitle]
+source_language = "auto"
+target_language = "ja"
+conversation_language = "en"
+# Recording device for the microphone source (OS name). Empty: the OS
+# default recording device.
+microphone = ""
+model = "large-v3-turbo"
+chunk_seconds = 3.0
+overlap_seconds = 0.5
+show_original = true
+font_size_px = 22
+realtime_correction = true
+batch_correction = true
+# Remove phrases speech recognition invents over silence and music
+# ("Thanks for watching", subtitle credits, "[Music]"). A removed line is
+# not translated either.
+block_stock_phrases = true
+# Phrases to remove in addition to the bundled list.
+blocked_phrases = []
+# ffmpeg executable for burning subtitles into a video (provided by the
+# user). Empty: the one on the PATH.
+ffmpeg_path = ""
+
+[clipboard]
+auto_copy_translation = true
+auto_copy_source = false
+auto_copy_qr = true
+auto_copy_transcript = false
+
+[translation]
+# Japanese output style: "auto" (model decides), "polite" (desu/masu),
+# "plain" (da/dearu). Ignored for other target languages.
+style = "auto"
+# Fixed term renderings, e.g.
+#   glossary = [{ source = "Dashboard", target = "管理画面", lang = "ja" }]
+# `lang` is the target language of the rendering ("" = any).
+glossary = []
+# Glossaries of single applications, used on top of `glossary` for text
+# translated from that application, e.g.
+#   app_glossaries = [{ app = "game", name = "Game", glossary = [{ source = "Ether", target = "エーテル", lang = "" }] }]
+# `app` is the name of its executable, lowercased, without ".exe".
+app_glossaries = []
+
+[storage]
+keep_history = true
+# Translations kept on disk: text seen before shows at once, after a
+# restart too. false = kept until the app exits.
+keep_translation_cache = true
+retention_days = 90
+max_entries = 10000
+# Folder of the downloaded models (absolute path). "" = the built-in
+# folder. Change it from Settings to move the models along.
+models_dir = ""
+
+[performance]
+region_watcher_poll_ms = 250
+scan_margin_px = 32
+# ウィンドウ翻訳：アプリの文字を OS 経由で直接取得（取得不可の範囲は文字認識）。
+read_app_text = true
+max_concurrent_tasks = 4
+use_gpu_if_available = true
+# 未使用モデルの自動解放までの時間（分）。0：無効（常駐）。
+model_idle_unload_minutes = 10
+
+[startup]
+launch_at_login = false
+
+# 開発者設定（設定画面の検索語の完全一致時のみ表示）。
+[developer]
+# 開発者機能の一括 ON/OFF（メインウィンドウ左下の使用率表示等）。
+enabled = false
+# ウィンドウ翻訳へ段落枠と文字認識の行枠、信頼度を重畳表示（開発者機能 ON 時のみ）。
+ocr_boxes = false
+# ログの出力水準（error / warn / info / debug / trace）。
+log_level = "info"
+
+# Read-aloud of translations with the voices installed in the OS (no
+# model, nothing sent anywhere). Each window has its own on/off switch.
+[speech]
+# Id of the preferred voice; "" = the first voice of the language.
+voice = ""
+rate = 1.0
+volume_percent = 100
+
+# ---------------------------------------------------------------------------
+# Providers
+# Each task declares an ordered chain and fallback policy. Provider ids of the
+# form "vendor.model" or "plugin.<id>" are resolved at runtime against the
+# registered providers (built-in or loaded from plugins).
+# ---------------------------------------------------------------------------
+
+# Translation, explanation and summaries run fully on-device with the
+# built-in engine.
+[providers.translate]
+chain = ["llamacpp"]
+fallback_on = ["timeout", "error", "offline"]
+# Local LLMs stream the translation; 3 s cut paragraph-sized OCR text
+# off mid-stream (a cold CPU request alone takes 3-5 s).
+timeout_ms = 15000
+sticky_session_ms = 30000
+
+[providers.ocr]
+# ppocr: PP-OCR (Japanese / Chinese / English, more scripts on request). Falls through to the
+# Latin-only ocrs engine until its models are installed.
+chain = ["ppocr", "ocrs"]
+fallback_on = ["low_confidence", "error"]
+timeout_ms = 5000
+sticky_session_ms = 0
+
+# Built-in whisper.cpp. A chunk can hold up to ~28 s of backlog, which a
+# CPU-only PC may need several seconds to decode.
+[providers.asr]
+chain = ["whisper"]
+fallback_on = ["error"]
+timeout_ms = 60000
+sticky_session_ms = 0
+
+[providers.explain]
+chain = ["llamacpp.assistant"]
+fallback_on = ["timeout", "error", "offline"]
+timeout_ms = 10000
+sticky_session_ms = 60000
+
+[providers.summarize]
+chain = ["llamacpp.assistant"]
+fallback_on = ["timeout", "error", "offline"]
+timeout_ms = 10000
+sticky_session_ms = 60000
+
+[providers.qr_handler]
+chain = ["rqrr"]
+fallback_on = ["error"]
+timeout_ms = 1000
+sticky_session_ms = 0
+
+[providers.intent_classifier]
+chain = ["builtin.heuristic"]
+fallback_on = ["error"]
+timeout_ms = 500
+sticky_session_ms = 0
+
+# ---------------------------------------------------------------------------
+# Per-provider configuration. Unknown keys are preserved verbatim so plugins
+# can declare their own settings without the core knowing the shape.
+# ---------------------------------------------------------------------------
+
+# Built-in llama.cpp engine: no external runtime needed. Models are
+# downloaded from the home screen. `model` is a catalog id:
+#   translation: "plamo-3-translate-2b" (default), "plamo-3-translate-0.8b"
+#   general:     "gemma-4-e4b" (default), "gemma-4-e2b"
+# Set `model_path` (+ `prompt_style = "pfml3"` for PLaMo) to run any
+# other GGUF file instead.
+[providers.configs.llamacpp]
+model = "plamo-3-translate-2b"
+n_ctx = 4096
+temperature = 0.0
+threads = 0
+
+# General model for explain / summarize (PLaMo only translates).
+[providers.configs."llamacpp.assistant"]
+model = "gemma-4-e4b"
+n_ctx = 4096
+temperature = 0.0
+top_p = 0.9
+threads = 0
+
+# Built-in speech recognition (whisper.cpp) for live subtitles. Models
+# are downloaded from the settings screen. `model` is a catalog id:
+# "whisper-large-v3-turbo" (default) or "whisper-small".
+# GPU use follows `performance.use_gpu_if_available`.
+[providers.configs.whisper]
+model = "whisper-large-v3-turbo"
+threads = 0
+beam_size = 1
+
+[providers.configs.ocrs]
+detection_threshold = 0.4
+recognition_threshold = 0.5
+
+[providers.configs.ppocr]
+# What runs the networks: "auto" (the fastest that loads on this PC,
+# measured at model load), "directml" (GPU, Windows), "onnx-cpu" or
+# "rten".
+backend = "auto"
+det_max_side = 1600
+det_threshold = 0.3
+box_threshold = 0.6
+unclip_ratio = 1.6
+min_confidence = 0.5
+
+# ---------------------------------------------------------------------------
+# Plugins. Enabled map is populated as users install plugins.
+# ---------------------------------------------------------------------------
+
+[plugins]
+auto_update_check = false
+require_signature = false
+trusted_publishers = []
+
+[plugins.enabled]

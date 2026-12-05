@@ -1,0 +1,668 @@
+/**
+ * ドット絵外観（メインウィンドウ専用、`data-skin='pixel'`）。
+ * 既存の設計トークンを差替え、全画面へ一括適用。
+ * 負荷対策：backdrop-filter なし。背景は起動時生成の網点タイルを 1 ドット単位で移動
+ * （合成処理のみ、再描画なし）。推論中・動き削減設定時は停止（data-motion='off'）。
+ */
+
+@font-face {
+  font-family: 'DotGothic16';
+  src: url('/fonts/DotGothic16-Regular.woff2') format('woff2');
+  font-display: block;
+}
+/* DOM 文字用の別名：字面（16 ドット枠）を行の上下中央へ配置。
+ * 元の字体は行ボックス内の字面が 2px（1 ドット）下寄り。上下の字体寸法を
+ * 字面の実寸（上 28.9px・下 3.1px／32px 時）へ補正し、行高との差を上下均等に配分。
+ * キャンバス描画（ホーム・見出し帯）は座標指定のため元の字体を使用。
+ * 補正記述子の非対応環境（WebKit）は従来の配置。 */
+@font-face {
+  font-family: 'DotGothic16 UI';
+  src: url('/fonts/DotGothic16-Regular.woff2') format('woff2');
+  font-display: block;
+  ascent-override: 90.3%;
+  descent-override: 9.7%;
+  line-gap-override: 0%;
+}
+
+:root[data-skin='pixel'] {
+  color-scheme: dark;
+  --ml-font-ui: 'DotGothic16 UI', 'DotGothic16', 'Yu Gothic UI', 'Hiragino Sans', monospace;
+  --ml-font-mono: 'DotGothic16 UI', 'DotGothic16', ui-monospace, monospace;
+
+  /* 配色の既定値（暗色・琥珀）。実行時は外観設定から算出した値を root の style で上書き
+   * （src/lib/pixel/palette.svelte.ts）。 */
+  --ml-px-black: #0b0805;
+  --ml-px-brown: #1c1207;
+  --ml-px-dim: #3a2810;
+  --ml-px-faint: #8a5f24;
+  --ml-px-mid: #c98a2e;
+  --ml-px-amber: #ffb547;
+  --ml-px-cream: #ffe0a6;
+  --ml-px-bone: #fbfbf8;
+  --ml-px-red: #ff6a4a;
+  --ml-px-green: #d6ef8a;
+
+  --ml-surface: var(--ml-px-black);
+  --ml-surface-elevated: color-mix(in oklab, var(--ml-px-black) 60%, var(--ml-px-brown));
+  --ml-surface-muted: var(--ml-px-brown);
+  --ml-border: var(--ml-px-dim);
+  --ml-ink: var(--ml-px-cream);
+  --ml-ink-muted: var(--ml-px-mid);
+  --ml-ink-faint: var(--ml-px-faint);
+  /* 主色は配色（--ml-px-amber）へ統一。root の style 指定（訳文表示のウィンドウ用）より優先 */
+  --ml-accent: var(--ml-px-amber) !important;
+  --ml-accent-soft: color-mix(in oklab, var(--ml-px-amber) 20%, transparent) !important;
+
+  --ml-radius: 0;
+  --ml-radius-sm: 0;
+  --ml-shadow: 4px 4px 0 var(--ml-px-dim);
+  --ml-shadow-lg: 6px 6px 0 var(--ml-px-dim);
+  /** ナビゲーションの高さ（ロゴ帯 32 ドット）。 */
+  --ml-nav-h: 64px;
+}
+
+:root[data-skin='pixel'][data-scheme='light'] {
+  color-scheme: light;
+}
+
+[data-skin='pixel'] body {
+  background: var(--ml-px-black);
+  image-rendering: pixelated;
+  font-family: var(--ml-font-ui);
+  /* 単一ウェイトの書体：疑似太字・疑似斜体の滲みを防止 */
+  font-synthesis: none;
+  -webkit-font-smoothing: none;
+}
+
+/* 背景の斜め縞：タイル 1 周期（112px）分を 2px 刻みで横移動し、継ぎ目なしで循環 */
+[data-skin='pixel'] body::before {
+  content: '';
+  position: fixed;
+  inset: 0 0 0 -112px;
+  z-index: -1;
+  pointer-events: none;
+  background: var(--ml-px-bg, none) 0 0 / 112px 560px repeat;
+  animation: px-drift 14s steps(56) infinite;
+  animation-play-state: paused;
+  will-change: transform;
+}
+:root[data-skin='pixel'][data-motion='on'] body::before {
+  animation-play-state: running;
+}
+@keyframes px-drift {
+  to {
+    transform: translateX(112px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-skin='pixel'] body::before {
+    animation: none;
+  }
+}
+
+/* 走査線：2px 周期（1 ドット行単位）の静止オーバーレイ。
+ * --ml-hole-*（scanline.ts が設定）の矩形は除外：画像翻訳の画像は原文準拠で表示。 */
+[data-skin='pixel'] body::after {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  pointer-events: none;
+  background: repeating-linear-gradient(0deg, rgba(0, 0, 0, 0.16) 0 1px, transparent 1px 2px);
+  mask:
+    linear-gradient(#000 0 0) var(--ml-hole-x, 0) var(--ml-hole-y, 0) / var(--ml-hole-w, 0) var(--ml-hole-h, 0) no-repeat,
+    linear-gradient(#000 0 0);
+  mask-composite: exclude;
+}
+/* 明色：走査線を減光（紙面の濁り防止） */
+[data-skin='pixel'][data-scheme='light'] body::after {
+  background: repeating-linear-gradient(0deg, rgba(0, 0, 0, 0.05) 0 1px, transparent 1px 2px);
+}
+
+/* 文字は 16 ドット格子の整数倍へ統一（中間寸法の滲み防止） */
+[data-skin='pixel'] :is(.font-sans, .font-mono, kbd, code, input, textarea, select, button) {
+  font-family: var(--ml-font-ui);
+}
+/* 2 倍ドット表示：16 ドット文字 = 32px。全文字を同一寸法へ統一（モック準拠） */
+[data-skin='pixel'] body,
+[data-skin='pixel'] :is(.text-sm, .text-base, .text-xs, .text-lg, .text-xl, .text-\[10px\], .text-\[11px\]) {
+  font-size: 32px;
+  line-height: var(--ml-sp-9);
+}
+[data-skin='pixel'] :is(.font-semibold, .font-medium, .font-bold) {
+  font-weight: 400;
+}
+[data-skin='pixel'] .tracking-tight {
+  letter-spacing: 0;
+}
+
+/* 角丸なし・硬い段影 */
+[data-skin='pixel'] :is(.rounded-ml, .rounded-ml-sm, .rounded-md, .rounded-lg, .rounded, .rounded-full) {
+  border-radius: 0;
+}
+[data-skin='pixel'] .shadow-ml {
+  box-shadow: var(--ml-shadow);
+}
+[data-skin='pixel'] .shadow-ml-lg {
+  box-shadow: var(--ml-shadow-lg);
+}
+[data-skin='pixel'] :is(.backdrop-blur, .backdrop-blur-sm, .backdrop-blur-md, .backdrop-blur-lg, .backdrop-blur-xl) {
+  backdrop-filter: none;
+}
+
+/* ゲーム調のウィンドウ：外枠・隙間・内枠の二重枠 */
+[data-skin='pixel'] .rounded-ml.border:not([class*='border-dashed']) {
+  border: 2px solid var(--ml-px-amber);
+  box-shadow:
+    inset 0 0 0 2px var(--ml-px-black),
+    inset 0 0 0 4px var(--ml-px-dim),
+    4px 4px 0 var(--ml-px-dim);
+}
+
+/* 琥珀地の上の文字は黒（白文字の低コントラスト防止） */
+[data-skin='pixel'] .bg-accent {
+  color: var(--ml-px-black);
+}
+
+/* ベクター図標：補間なしの階段描画 */
+[data-skin='pixel'] svg {
+  shape-rendering: crispEdges;
+}
+
+[data-skin='pixel'] ::selection {
+  background: var(--ml-px-amber);
+  color: var(--ml-px-black);
+}
+[data-skin='pixel'] :focus-visible {
+  outline: 2px solid var(--ml-px-bone);
+  outline-offset: 2px;
+}
+[data-skin='pixel'] .scrollbar-minimal::-webkit-scrollbar-thumb,
+[data-skin='pixel'] ::-webkit-scrollbar-thumb {
+  background: var(--ml-px-faint);
+  border-radius: 0;
+}
+[data-skin='pixel'] ::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+  background: var(--ml-px-black);
+}
+
+/* ── 余白トークン（4px 格子） ──
+ * 余白・行高・操作部の高さは --ml-sp-N（設計値 N×4px）で指定。
+ * 本文画面は zoom で拡縮するため、描画後の寸法（設計値 × 拡縮率）を 4px の倍数へ
+ * 丸め、拡縮率で除算した値を使用。文字サイズ全段階で描画寸法が 4px 格子へ整列。
+ * 0 以外の余白は最小 4px。枠線・ドット単位の段差（2px）は対象外。
+ * --ml-z：適用範囲の実効拡縮率（等倍領域 1、本文画面・保存バー・ダイアログは設定値）。 */
+:root[data-skin='pixel'] {
+  --ml-z: 1;
+  /* 表示密度（外観設定）：標準 0、コンパクト -1、ワイド +1。行・一覧の余白を 4px 段階で増減 */
+  --ml-ds: 0;
+}
+:root[data-skin='pixel'][data-density='compact'] {
+  --ml-ds: -1;
+}
+:root[data-skin='pixel'][data-density='comfortable'] {
+  --ml-ds: 1;
+}
+[data-skin='pixel'] :is(.px-body, .px-zoom, [role='dialog']:not(.px-body *)) {
+  --ml-z: var(--ml-body-zoom, 0.75);
+}
+[data-skin='pixel'] .px-body .page-title {
+  --ml-z: 1;
+}
+/* 計算式は --ml-z の確定する各範囲で再宣言（継承値は宣言元の拡縮率で確定済みのため） */
+:root[data-skin='pixel'],
+[data-skin='pixel'] :is(.px-body, .px-zoom, [role='dialog'], .page-title) {
+  --ml-sp-1: calc(max(4px, round(4px * var(--ml-z), 4px)) / var(--ml-z));
+  --ml-sp-2: calc(max(4px, round(8px * var(--ml-z), 4px)) / var(--ml-z));
+  --ml-sp-3: calc(max(4px, round(12px * var(--ml-z), 4px)) / var(--ml-z));
+  --ml-sp-4: calc(max(4px, round(16px * var(--ml-z), 4px)) / var(--ml-z));
+  --ml-sp-5: calc(max(4px, round(20px * var(--ml-z), 4px)) / var(--ml-z));
+  --ml-sp-6: calc(max(4px, round(24px * var(--ml-z), 4px)) / var(--ml-z));
+  --ml-sp-7: calc(max(4px, round(28px * var(--ml-z), 4px)) / var(--ml-z));
+  --ml-sp-8: calc(max(4px, round(32px * var(--ml-z), 4px)) / var(--ml-z));
+  --ml-sp-9: calc(max(4px, round(36px * var(--ml-z), 4px)) / var(--ml-z));
+  --ml-sp-10: calc(max(4px, round(40px * var(--ml-z), 4px)) / var(--ml-z));
+  --ml-sp-11: calc(max(4px, round(44px * var(--ml-z), 4px)) / var(--ml-z));
+  --ml-sp-12: calc(max(4px, round(48px * var(--ml-z), 4px)) / var(--ml-z));
+  --ml-sp-13: calc(max(4px, round(52px * var(--ml-z), 4px)) / var(--ml-z));
+  --ml-sp-14: calc(max(4px, round(56px * var(--ml-z), 4px)) / var(--ml-z));
+  --ml-sp-15: calc(max(4px, round(60px * var(--ml-z), 4px)) / var(--ml-z));
+  --ml-sp-16: calc(max(4px, round(64px * var(--ml-z), 4px)) / var(--ml-z));
+  /* 表示密度へ追従する余白（描画寸法：コンパクト／標準／ワイド）。
+   * 行の最小高 -8／0／+8px、行の上下余白 4／8／12px、区画の間隔 -4／0／+4px。
+   * 文字・操作部の寸法は対象外（文字サイズ設定の管轄）。 */
+  --ml-row-min: calc((round(60px * var(--ml-z), 4px) + var(--ml-ds) * 8px) / var(--ml-z));
+  --ml-row-pad: calc((8px + var(--ml-ds) * 4px) / var(--ml-z));
+  --ml-flow: calc((max(4px, round(16px * var(--ml-z), 4px)) + var(--ml-ds) * 4px) / var(--ml-z));
+  /* 画面外周の余白：文字サイズ設定に依存しない固定値（描画寸法 上 16px・左右 40px） */
+  --ml-page-y: calc(16px / var(--ml-z));
+  --ml-page-x: calc(40px / var(--ml-z));
+  /* 見出し帯（琥珀部）の高さ：描画寸法 80px 固定 */
+  --ml-title-h: calc(80px / var(--ml-z));
+  /* Tailwind の余白段階（p-4・gap-2 等）：同一格子へ整列 */
+  --spacing-0\.5: calc(max(4px, round(2px * var(--ml-z), 4px)) / var(--ml-z));
+  --spacing-1\.5: calc(max(4px, round(6px * var(--ml-z), 4px)) / var(--ml-z));
+  --spacing-2\.5: calc(max(4px, round(10px * var(--ml-z), 4px)) / var(--ml-z));
+  --spacing-3\.5: calc(max(4px, round(14px * var(--ml-z), 4px)) / var(--ml-z));
+  --spacing-1: var(--ml-sp-1);
+  --spacing-2: var(--ml-sp-2);
+  --spacing-3: var(--ml-sp-3);
+  --spacing-4: var(--ml-sp-4);
+  --spacing-5: var(--ml-sp-5);
+  --spacing-6: var(--ml-sp-6);
+  --spacing-7: var(--ml-sp-7);
+  --spacing-8: var(--ml-sp-8);
+  --spacing-9: var(--ml-sp-9);
+  --spacing-10: var(--ml-sp-10);
+  --spacing-11: var(--ml-sp-11);
+  --spacing-12: var(--ml-sp-12);
+}
+
+/* ── 共通部品 ── */
+
+/** 斜めの名札（use:slant と併用）。 */
+.px-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ml-sp-2);
+  padding: 0 var(--ml-sp-4) 0 var(--ml-sp-6);
+  font-size: 32px;
+  line-height: var(--ml-sp-9);
+  white-space: nowrap;
+  background: var(--ml-px-brown);
+  color: var(--ml-px-amber);
+}
+.px-chip[data-tone='bone'] {
+  background: var(--ml-px-bone);
+  color: var(--ml-px-black);
+}
+.px-chip[data-tone='amber'] {
+  background: var(--ml-px-amber);
+  color: var(--ml-px-black);
+}
+
+/**
+ * 遷移を示す右向きの三角：2px ドットの階段形（Canvas 側は Pix.tri）。
+ * 字形の「▶」は字面の中心が文字より下方へ偏るため不使用。親は flex ＋ align-items: center。
+ */
+.px-tri {
+  flex-shrink: 0;
+  width: 8px;
+  height: 16px;
+  background: currentColor;
+  clip-path: polygon(
+    0 0, 2px 0, 2px 2px, 4px 2px, 4px 4px, 6px 4px, 6px 6px, 8px 6px,
+    8px 10px, 6px 10px, 6px 12px, 4px 12px, 4px 14px, 2px 14px, 2px 16px, 0 16px
+  );
+}
+
+/** 二重枠のウィンドウ。 */
+.px-win {
+  position: relative;
+  background: var(--ml-px-black);
+  border: 2px solid var(--ml-px-amber);
+  box-shadow:
+    inset 0 0 0 2px var(--ml-px-black),
+    inset 0 0 0 4px var(--ml-px-dim),
+    4px 4px 0 var(--ml-px-dim);
+  padding: var(--ml-sp-5) var(--ml-sp-7);
+}
+.px-win > .px-win-title {
+  position: absolute;
+  top: calc(var(--ml-sp-5) * -1);
+  left: var(--ml-sp-6);
+}
+
+/** 各画面の見出し帯の幅。 */
+.page-title {
+  width: max-content;
+  margin: 0 0 var(--ml-sp-2) calc(var(--ml-sp-1) * -1);
+}
+
+/* 見出し行：右側の操作部は全画面で見出し帯（琥珀部）の上下中央へ配置 */
+[data-skin='pixel'] :is(.px-body, .setup) > header {
+  align-items: flex-start;
+}
+[data-skin='pixel'] :is(.px-body, .setup) > header > :not(:first-child) {
+  display: flex;
+  align-items: center;
+  align-self: flex-start;
+  min-height: var(--ml-title-h);
+}
+
+/* ── 本文画面の拡縮（外観設定「文字サイズ」） ──
+ * 部品寸法は 32px 文字前提で設計。本文画面（履歴・設定・翻訳・拡張機能）と
+ * ダイアログは zoom で一括縮小し、文字・余白・操作部の比率を維持。
+ * ホームは配置を固定し、Canvas の文字のみ同率で拡縮（Pix.textScale）。
+ * ナビゲーション・各画面の見出し帯は対象外（等倍）。
+ * zoom 内の vh は拡縮対象のため、画面高は vh でなく縦 flex で確定。 */
+[data-skin='pixel'] .app-root {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+}
+[data-skin='pixel'] .app-root > nav {
+  flex-shrink: 0;
+}
+[data-skin='pixel'] .px-body {
+  zoom: var(--ml-body-zoom, 0.75);
+  flex: 1 1 0;
+  width: 100%;
+  min-height: 0;
+  overflow-y: auto;
+}
+[data-skin='pixel'] .px-body .page-title {
+  zoom: calc(1 / var(--ml-body-zoom, 0.75));
+}
+/* 本文領域外の付属部品（設定の保存バー・ダイアログ）：本文と同率で拡縮 */
+[data-skin='pixel'] .px-zoom,
+[data-skin='pixel'] [role='dialog']:not(.px-body *) {
+  zoom: var(--ml-body-zoom, 0.75);
+}
+
+/* ── 各画面の共通寸法（32px 文字前提） ── */
+
+/* 本文幅：画面間で統一（旧 UI の最大幅指定は 14px 文字前提のため解除） */
+[data-skin='pixel'] main:is(.max-w-4xl, .max-w-5xl, .max-w-6xl) {
+  max-width: none;
+  padding: var(--ml-page-y) var(--ml-page-x) calc(var(--ml-page-y) * 2);
+}
+
+/* 本文画面の区画間隔：表示密度へ追従 */
+[data-skin='pixel'] main.px-body.flex-col {
+  gap: var(--ml-flow);
+}
+
+/* 図標：32px 文字に対し 16px は過小。24px（12 ドット）へ統一 */
+[data-skin='pixel'] svg:is(.h-5, .h-4, .h-3\.5, .h-3) {
+  width: 24px;
+  height: 24px;
+  flex-shrink: 0;
+}
+[data-skin='pixel'] input.pl-7 {
+  padding-left: var(--ml-sp-10);
+}
+
+/* 切替スイッチ：角型の ON/OFF 枠（旧 UI の丸型を置換） */
+[data-skin='pixel'] input.peer.sr-only + .w-9 {
+  width: 64px;
+  height: 32px;
+  border-radius: 0;
+  background: var(--ml-px-brown);
+  box-shadow: inset 0 0 0 2px var(--ml-px-faint);
+}
+[data-skin='pixel'] input.peer.sr-only:checked + .w-9 {
+  background: var(--ml-px-amber);
+  box-shadow: none;
+}
+[data-skin='pixel'] input.peer.sr-only ~ .absolute.w-4 {
+  left: 4px;
+  top: 4px;
+  width: 24px;
+  height: 24px;
+  border-radius: 0;
+  background: var(--ml-px-faint);
+  box-shadow: none;
+  translate: 0 0;
+}
+[data-skin='pixel'] input.peer.sr-only:checked ~ .absolute.w-4 {
+  background: var(--ml-px-black);
+  translate: 32px 0;
+}
+[data-skin='pixel'] input.peer.sr-only:focus-visible + .w-9 {
+  outline: 2px solid var(--ml-px-bone);
+  outline-offset: 2px;
+}
+
+/* 選択欄：高さを入力欄・ボタン（48px）へ統一、文字と矢印の重複を回避 */
+[data-skin='pixel'] select {
+  height: var(--ml-sp-12);
+  padding-top: 0;
+  padding-bottom: 0;
+  padding-right: var(--ml-sp-8);
+  line-height: var(--ml-sp-11);
+  text-overflow: ellipsis;
+}
+
+/* 1 行省略の文字：行高 36px では字形の下端が欠けるため余白を確保 */
+[data-skin='pixel'] .truncate {
+  line-height: var(--ml-sp-11);
+}
+
+[data-skin='pixel'] input.sm\:w-72 {
+  width: 380px;
+}
+
+/* スライダー：角型のつまみと 1 本線の溝（既定の丸型は 32px 文字に対し過小） */
+[data-skin='pixel'] input[type='range'] {
+  appearance: none;
+  height: 28px;
+  background: transparent;
+  cursor: pointer;
+}
+[data-skin='pixel'] input[type='range']::-webkit-slider-runnable-track {
+  height: 8px;
+  background: var(--ml-px-dim);
+}
+[data-skin='pixel'] input[type='range']::-webkit-slider-thumb {
+  appearance: none;
+  width: 16px;
+  height: 28px;
+  /* 溝（8px）の上下中央へつまみ（28px）を配置 */
+  margin-top: calc((8px - 28px) / 2);
+  background: var(--ml-px-amber);
+  box-shadow: inset 0 0 0 2px var(--ml-px-black);
+}
+[data-skin='pixel'] input[type='range']::-moz-range-track {
+  height: 8px;
+  background: var(--ml-px-dim);
+}
+[data-skin='pixel'] input[type='range']::-moz-range-thumb {
+  width: 16px;
+  height: 28px;
+  border: 0;
+  border-radius: 0;
+  background: var(--ml-px-amber);
+}
+
+/* コマンドパレット：32px 文字で名称とショートカットが接触しない幅 */
+[data-skin='pixel'] .max-w-lg {
+  max-width: 760px;
+}
+[data-skin='pixel'] .max-h-80 {
+  max-height: min(60vh, 480px);
+}
+[data-skin='pixel'] .max-w-lg kbd {
+  margin-left: var(--ml-sp-6);
+}
+
+/* ── 設定画面の行（モデル・データ）：項目名＋右寄せの値・操作 ── */
+.srow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ml-sp-4);
+  min-height: var(--ml-row-min);
+  padding: var(--ml-sp-1) 0;
+}
+.srow .row-label {
+  flex: 1;
+  min-width: 0;
+  color: var(--ml-px-cream);
+  line-height: var(--ml-sp-10);
+  overflow-wrap: anywhere;
+}
+.srow .row-ctl {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--ml-sp-2);
+}
+.srow .row-value {
+  color: var(--ml-px-mid);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.srow.error .row-label {
+  color: var(--ml-px-red);
+}
+/** 行内の操作ボタン（矩形）。 */
+.sbtn {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: var(--ml-sp-2);
+  height: var(--ml-sp-11);
+  padding: 0 var(--ml-sp-4);
+  border: 2px solid var(--ml-px-dim);
+  background: var(--ml-px-black);
+  color: var(--ml-px-mid);
+  white-space: nowrap;
+}
+.sbtn:hover {
+  border-color: var(--ml-px-faint);
+  color: var(--ml-px-cream);
+}
+.sbtn.icon {
+  width: 44px;
+  justify-content: center;
+  padding: 0;
+}
+.sbtn.danger,
+.sbtn.icon:hover {
+  border-color: var(--ml-px-red);
+  color: var(--ml-px-red);
+}
+/* 図標のみのボタン（削除以外：コピー等）：通常の強調色 */
+.sbtn.icon.neutral:hover {
+  border-color: var(--ml-px-faint);
+  color: var(--ml-px-cream);
+}
+.sbtn:disabled {
+  opacity: 0.4;
+}
+/** ON／OFF の矩形札（設定項目・拡張機能の有効化）。 */
+.toggle-chips {
+  display: inline-flex;
+  gap: var(--ml-sp-1);
+  cursor: pointer;
+}
+.tc {
+  padding: 0 var(--ml-sp-3);
+  color: var(--ml-px-faint);
+}
+.tc.on {
+  background: var(--ml-px-black);
+  color: var(--ml-px-amber);
+}
+.toggle-chips:focus-within .tc.on {
+  outline: 2px solid var(--ml-px-bone);
+  outline-offset: -2px;
+}
+/** 状態札（使用中・導入済み等）：矩形。 */
+.stag {
+  padding: 0 var(--ml-sp-3);
+  background: var(--ml-px-bone);
+  color: var(--ml-px-black);
+  line-height: var(--ml-sp-10);
+  white-space: nowrap;
+}
+.stag.off {
+  background: var(--ml-px-dim);
+  color: var(--ml-px-cream);
+}
+/** 推奨札：琥珀地。 */
+.stag.rec {
+  background: var(--ml-px-amber);
+  color: var(--ml-px-black);
+}
+/** モデル選択：ラジオ（四角）＋名称の行全体が選択操作。 */
+.spick {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  align-items: center;
+  gap: var(--ml-sp-3);
+  padding: 0;
+  background: none;
+  border: 0;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.sradio {
+  flex-shrink: 0;
+  width: 24px;
+  height: 24px;
+  border: 2px solid var(--ml-px-faint);
+  background: var(--ml-px-black);
+  box-shadow: inset 0 0 0 4px var(--ml-px-black);
+}
+.spick[aria-checked='true'] .sradio {
+  border-color: var(--ml-px-cream);
+  background: var(--ml-px-cream);
+}
+/* 推奨札は名称の直後（右端の容量・操作と分離） */
+.spick .row-label {
+  flex: 0 1 auto;
+}
+.spick:focus-visible {
+  outline: 2px solid var(--ml-px-amber);
+  outline-offset: 2px;
+}
+/** 行内の確認・案内（未取得モデルの取得、削除前の代替選択）。 */
+.sprompt {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ml-sp-2) var(--ml-sp-3);
+  padding: 0 0 var(--ml-sp-3) var(--ml-sp-9);
+  color: var(--ml-px-cream);
+}
+.sprompt > p {
+  flex: 1;
+  min-width: 12em;
+  margin: 0;
+}
+.sprompt.warn > p {
+  color: var(--ml-px-amber);
+}
+.sprompt.col {
+  flex-direction: column;
+  align-items: stretch;
+}
+.salts {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ml-sp-1);
+}
+.spick.alt {
+  gap: var(--ml-sp-3);
+  min-height: var(--ml-sp-10);
+}
+.spick.alt .row-value {
+  margin-left: auto;
+  color: var(--ml-px-mid);
+}
+.sacts {
+  display: flex;
+  gap: var(--ml-sp-2);
+}
+.sbtn.on {
+  border-color: var(--ml-px-amber);
+  color: var(--ml-px-amber);
+}
+/* 行内の進捗棒：区切り線（行の下端の点線）と重ねず、行の内側の最下段へ配置 */
+.sprogress {
+  height: 4px;
+  margin-bottom: var(--ml-sp-2);
+  background: var(--ml-px-dim);
+}
+.sprogress > span {
+  display: block;
+  height: 100%;
+  background: var(--ml-px-cream);
+}
