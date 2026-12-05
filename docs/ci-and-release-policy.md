@@ -208,7 +208,7 @@ folder with a newer version keeps them.
 
 ### Windows build speed
 
-- **sccache** (Actions cache backend) wraps the C/C++ compiler for
+- **sccache** (Actions cache backend, PR runs only) wraps the C/C++ compiler for
   llama.cpp / whisper.cpp (CMake's `CMAKE_<LANG>_COMPILER_LAUNCHER`)
   and `rustc` (`RUSTC_WRAPPER`). Not cached: our own crate, the
   `lto = true` / `codegen-units = 1` link, Vulkan shader compilation
@@ -218,11 +218,13 @@ folder with a newer version keeps them.
   checkout with its llama.cpp submodule), not the target dir.
 - Ninja, an MSVC developer shell and a short `CARGO_TARGET_DIR`
   (`D:/t`, MAX_PATH) as in `ci-windows.yml`.
-- **Cache scope**: Actions caches are per ref. A re-run of the same
-  tag reuses its cache; a *new* tag can only read caches of the default
-  branch (`main`). Making `release` the default branch (or running
-  `release-app.yml` from `main` once it is there) lets every tag start
-  warm.
+- **Cache scope**: Actions caches are per ref. A new push to the same
+  PR reuses its cache (91-100 % hits); a tag can only read its own and
+  the default branch's (`main`) caches and never hit, so tag builds run
+  without sccache: its hundreds of entries only pushed the develop Rust
+  caches out of the 10 GB repository quota.
+- **PR caches** are deleted when the PR is closed
+  (`ci-cache-cleanup.yml`): no other ref can read them.
 
 Measured (windows-latest, 4 vCPU, PR dry run, 2026-11-18):
 

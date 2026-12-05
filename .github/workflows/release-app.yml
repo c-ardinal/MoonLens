@@ -234,11 +234,16 @@ jobs:
       # Compiler cache in the Actions cache: llama.cpp / whisper.cpp
       # (C/C++, through CMake's compiler launcher) and the Rust crates.
       # Only our own crate, the LTO link and the bundler run every time.
-      # Caches are scoped per ref: a re-run of the same tag (or PR) hits
-      # it; a new tag reads the default branch's cache only. Measured
-      # build times: docs/ci-and-release-policy.md ("Windows build speed").
+      # Caches are scoped per ref, so only PRs use it: a new push to an
+      # `installer:*` PR hits 91-100 %. A tag reads its own and the
+      # default branch's caches only and never hit (0 % on every tag run);
+      # its hundreds of entries only pushed the develop Rust caches out of
+      # the 10 GB repository quota. Measured build times:
+      # docs/ci-and-release-policy.md ("Windows build speed").
       - uses: mozilla-actions/sccache-action@v0.0.9
+        if: github.event_name == 'pull_request'
       - name: Enable sccache
+        if: github.event_name == 'pull_request'
         shell: bash
         run: |
           {
@@ -391,7 +396,7 @@ jobs:
           retention-days: 7
 
       - name: Compiler cache stats
-        if: always()
+        if: always() && github.event_name == 'pull_request'
         shell: bash
         run: sccache --show-stats || true
 

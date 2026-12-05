@@ -1,0 +1,42 @@
+name: 'ci: cache-cleanup'
+
+# Deletes a pull request's own Actions caches when it is closed or merged.
+#
+# Caches saved by a PR run are scoped to `refs/pull/<n>/merge`: no other
+# PR or branch can read them, yet they count against the repository's
+# 10 GB cache quota until they expire after 7 days unused. When the
+# quota is full GitHub evicts the least recently used caches first, which
+# pushed the develop Rust caches (the ones every PR restores) out within
+# hours and left PR builds cold (~30 min instead of ~6-9 min).
+#
+# `pull_request_target` runs in the base repository with a token that
+# may delete caches, also for dependabot and fork PRs. No code from the
+# PR is checked out or run.
+
+on:
+  pull_request_target:
+    types: [closed]
+
+permissions:
+  actions: write
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Delete the PR's caches
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          REF: refs/pull/${{ github.event.pull_request.number }}/merge
+        run: |
+          set -euo pipefail
+          ids=$(gh api -X GET "repos/$REPO/actions/caches" -f ref="$REF" -F per_page=100 \
+            --paginate --jq '.actions_caches[].id')
+          n=0
+          for id in $ids; do
+            gh api -X DELETE "repos/$REPO/actions/caches/$id" --silent
+            n=$((n + 1))
+          done
+          echo "Deleted $n cache(s) of $REF" | tee -a "$GITHUB_STEP_SUMMARY"
