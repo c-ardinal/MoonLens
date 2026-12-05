@@ -122,7 +122,7 @@ jobs:
       - name: Release preflight
         run: |
           node scripts/check-release.mjs
-          node --test scripts/portable-zip.test.mjs
+          node --test scripts/portable-zip.test.mjs scripts/release-assets.test.mjs
 
       # `npm run tauri*` launcher (scripts/tauri.mjs): on Windows it selects
       # Ninja for llama.cpp's CMake build, as ci-windows.yml does.

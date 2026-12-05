@@ -4,9 +4,9 @@ MoonLens は画面上の文字を端末内で OCR・翻訳する常駐ツール�
 ## 導入
 | OS | ファイル |
 | --- | --- |
-| Windows | `MoonLens_*_x64-portable.zip`（任意の場所へ展開し `MoonLens.exe` を実行。インストール不要） |
-| macOS（Apple シリコン） | `MoonLens_*_aarch64.dmg` |
-| Linux | `*.AppImage`（実行権限の付与後に起動）、`*.deb`、`*.rpm` |
+| Windows | `MoonLens_*_windows_x64.zip`（任意の場所へ展開し `MoonLens.exe` を実行。インストール不要） |
+| macOS（Apple シリコン） | `MoonLens_*_apple-mac_arm64.dmg` |
+| Linux | `MoonLens_*_linux_x64.AppImage`（実行権限の付与後に起動）、`.deb`、`.rpm` |
 
 初回起動時の初期設定で、翻訳モデル・OCR モデル等を取得してください
 （既定の翻訳モデル PLaMo 3 Translate 2B は約 1.8 GB）。通信の発生は取得時のみです。

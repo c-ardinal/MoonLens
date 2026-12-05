@@ -68,14 +68,15 @@ jobs:
           ACTION: ${{ github.event.action }}
           ADDED: ${{ github.event.label.name }}
         run: |
-          linux='{"name":"linux","os":"ubuntu-latest","bundle":"deb,appimage,rpm"}'
+          # platform/arch: the release file names (scripts/release-assets.mjs).
+          linux='{"name":"linux","os":"ubuntu-latest","bundle":"deb,appimage,rpm","platform":"linux","arch":"x64"}'
           # Windows ships no installer: a portable zip only (see the
           # "Portable zip" step), so there is nothing for the bundler.
-          windows='{"name":"windows","os":"windows-latest","bundle":""}'
-          macos='{"name":"macos","os":"macos-latest","bundle":"app,dmg"}'
+          windows='{"name":"windows","os":"windows-latest","bundle":"","platform":"windows","arch":"x64"}'
+          macos='{"name":"macos","os":"macos-latest","bundle":"app,dmg","platform":"apple-mac","arch":"arm64"}'
           # Intel Macs: a test build for PRs only (`installer:macos-intel`),
           # never part of a release.
-          macos_intel='{"name":"macos-intel","os":"macos-15-intel","bundle":"app,dmg"}'
+          macos_intel='{"name":"macos-intel","os":"macos-15-intel","bundle":"app,dmg","platform":"intel-mac","arch":"x64"}'
           if [ "$EVENT" != pull_request ]; then
             list="$linux,$windows,$macos"
           elif [ "$ACTION" = labeled ] && [ "${ADDED#installer:}" = "$ADDED" ]; then
@@ -323,9 +324,9 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
           projectPath: .
-          # The draft the guard job made. Empty on a PR dry run: build
-          # only, no upload.
-          releaseId: ${{ needs.guard.outputs.release_id }}
+          # Build only: the packages are renamed and uploaded by the
+          # "Release files" steps below, so every platform follows one
+          # naming rule.
           # No auto-updater: MoonLens makes no network calls except model
           # downloads the user starts. Users update from the release page.
           includeUpdaterJson: false
@@ -365,13 +366,19 @@ jobs:
         if: matrix.name == 'windows'
         shell: bash
         run: node scripts/portable-zip.mjs "$CARGO_TARGET_DIR/release" dist
-      - name: Attach the portable zip to the release (windows)
-        if: matrix.name == 'windows' && github.event_name != 'pull_request'
+      # Packages under their release names:
+      # MoonLens_<version>_<platform>_<arch>.<ext> (scripts/release-assets.mjs).
+      - name: Release files (linux, macos)
+        if: matrix.name != 'windows'
+        shell: bash
+        run: node scripts/release-assets.mjs src-tauri/target/release/bundle ${{ matrix.platform }} ${{ matrix.arch }} dist
+      - name: Attach the packages to the release
+        if: github.event_name != 'pull_request'
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ github.event.inputs.tag || github.ref_name }}
-        run: gh release upload "$TAG" dist/*.zip --clobber
+        run: gh release upload "$TAG" dist/MoonLens_* --clobber
 
       # The unpacked folder, so the artifact (itself a zip) is not a zip
       # in a zip.
@@ -391,7 +398,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: moonlens-${{ matrix.name }}-installers
-          path: src-tauri/target/release/bundle/dmg/*.dmg
+          path: dist/*.dmg
           if-no-files-found: error
           retention-days: 7
 
