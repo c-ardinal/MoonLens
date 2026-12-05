@@ -430,6 +430,25 @@ fn a_still_picture_is_not_asked_again_and_keeps_its_text() {
 }
 
 #[test]
+fn a_still_picture_is_asked_again_after_a_while() {
+    let (mut ahead, source, img) = counted_page(false);
+    ahead.same_picture = Duration::from_millis(30);
+    ahead.take(area(0), &[], &img);
+    settled(&ahead, area(0));
+    ahead.take(area(0), &[], &img);
+    settled(&ahead, area(0));
+    assert_eq!(source.asked(), 1, "not at once");
+    std::thread::sleep(Duration::from_millis(40));
+    ahead.take(area(0), &[], &img);
+    settled(&ahead, area(0));
+    assert_eq!(
+        source.asked(),
+        2,
+        "an answer may be short of the picture (cut by the time budget)"
+    );
+}
+
+#[test]
 fn a_changed_picture_is_asked_again() {
     let (ahead, source, img) = counted_page(false);
     ahead.take(area(0), &[], &img);

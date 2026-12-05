@@ -83,14 +83,19 @@ impl Handle {
 /// [`still`]), as when the picture was taken again after the read.
 ///
 /// A capture the same as the one the last read was started for starts
-/// none when that read reported text: every request costs the
-/// application time on its UI thread, and nothing on the screen there
-/// has changed. The last answer stays in use meanwhile.
+/// none when that read reported text, until [`Ahead::SAME_PICTURE`] has
+/// passed: every request costs the application time on its UI thread,
+/// and nothing on the screen there has changed. The last answer stays
+/// in use meanwhile. It is asked again after that time all the same: an
+/// answer can be short of the picture (a read cut by its time budget,
+/// a browser still laying out the page on the first request).
 pub struct Ahead {
     source: Arc<dyn ScreenText>,
     /// By area: whether a read is under way, and the last answer.
     areas: Arc<Mutex<HashMap<AreaKey, Slot>>>,
     requests: Mutex<Option<std::sync::mpsc::Sender<Request>>>,
+    /// See [`Ahead::SAME_PICTURE`].
+    same_picture: Duration,
 }
 
 #[derive(Default)]
@@ -98,9 +103,10 @@ struct Slot {
     reading: bool,
     /// The picture the read was started for, and the lines reported.
     answer: Option<(Arc<RgbaImage>, Vec<ScreenLine>)>,
-    /// The picture the last read was started for; `None` when that read
-    /// did not ask the applications (the user was busy, a pause).
-    asked_for: Option<Arc<RgbaImage>>,
+    /// The picture the last read was started for, and when; `None` when
+    /// that read did not ask the applications (the user was busy, a
+    /// pause) or got no text.
+    asked_for: Option<(Arc<RgbaImage>, Instant)>,
 }
 
 struct Request {
@@ -112,12 +118,15 @@ struct Request {
 impl Ahead {
     /// Areas remembered at most; windows that moved leave theirs behind.
     const AREAS: usize = 32;
+    /// How long the same picture goes without a new read.
+    const SAME_PICTURE: Duration = Duration::from_secs(3);
 
     pub fn new(source: Arc<dyn ScreenText>) -> Self {
         Self {
             source,
             areas: Arc::default(),
             requests: Mutex::new(None),
+            same_picture: Self::SAME_PICTURE,
         }
     }
 
@@ -141,14 +150,13 @@ impl Ahead {
             let slot = areas.entry(key).or_default();
             let answer = slot.answer.clone();
             let start = !slot.reading
-                && slot
-                    .asked_for
-                    .as_deref()
-                    .is_none_or(|asked| asked != picture);
+                && slot.asked_for.as_ref().is_none_or(|(asked, at)| {
+                    asked.as_ref() != picture || at.elapsed() >= self.same_picture
+                });
             let request = start.then(|| {
                 let picture = Arc::new(picture.clone());
                 slot.reading = true;
-                slot.asked_for = Some(Arc::clone(&picture));
+                slot.asked_for = Some((Arc::clone(&picture), Instant::now()));
                 Request {
                     area,
                     see_through: see_through.to_vec(),
