@@ -23,12 +23,22 @@
 //! asked while the user works the mouse or keyboard: a read starts only
 //! after [`QUIET`] without input (and without a button held) and stops
 //! at the next input, the rest then left to OCR.
+//!
+//! The visible ranges of a document whose text lies in child elements
+//! (a web page) are never asked for: Chromium works one such request
+//! out over the whole page on its UI thread, a minute on a long page,
+//! and the client's timeout does not stop it. Such a document gives the
+//! range of each child under the area instead ([`collect`]); an element
+//! whose children are only controls (an edit field and its scroll bars)
+//! still gives its visible ranges. An application whose window does not
+//! answer at once, or that took long over one request, is not asked for
+//! a while ([`SlowApps`]); OCR reads its text meanwhile.
 
 use std::cell::RefCell;
 use std::time::{Duration, Instant};
 
 use windows::core::{Interface, BOOL};
-use windows::Win32::Foundation::{HWND, LPARAM, RECT};
+use windows::Win32::Foundation::{HWND, LPARAM, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{
     DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS,
 };
@@ -47,11 +57,12 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     VK_XBUTTON1, VK_XBUTTON2,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GetWindowLongW, GetWindowThreadProcessId, IsIconic, IsWindowVisible, GWL_EXSTYLE,
-    WS_EX_LAYERED, WS_EX_TRANSPARENT,
+    EnumWindows, GetWindowLongW, GetWindowThreadProcessId, IsIconic, IsWindowVisible,
+    SendMessageTimeoutW, GWL_EXSTYLE, SMTO_ABORTIFHUNG, SMTO_BLOCK, WM_NULL, WS_EX_LAYERED,
+    WS_EX_TRANSPARENT,
 };
 
-use super::{LineKind, ScreenLine, ScreenText};
+use super::{LineKind, ScreenLine, ScreenText, SlowApps};
 use crate::capture::rect::GlobalRect;
 
 /// The whole read, all windows together.
@@ -71,6 +82,11 @@ const EDGE_SLACK: i32 = 2;
 const QUIET: Duration = Duration::from_millis(1000);
 /// Characters of one line at most.
 const MAX_LINE_CHARS: i32 = 2000;
+/// One request that took this long marks its application slow.
+const SLOW_REQUEST: Duration = Duration::from_millis(250);
+/// How long a window may take to answer a plain message before its
+/// application is left alone this time.
+const PING_TIMEOUT_MS: u32 = 100;
 
 pub struct Automation;
 
@@ -187,6 +203,8 @@ struct Over {
     /// leaves it out) or a click-through overlay: covers what lies under
     /// it, never read.
     cover_only: bool,
+    /// Process of the window.
+    pid: u32,
 }
 
 /// Visible top-level windows over `area`, topmost first, with their
@@ -244,6 +262,7 @@ fn windows_over(area: Rect, see_through: &[isize]) -> Vec<Over> {
                     hwnd,
                     frame: r,
                     cover_only: pid == walk.own || overlay,
+                    pid,
                 });
             }
         }
@@ -278,12 +297,30 @@ fn read_area(
         hwnd,
         frame,
         cover_only,
+        pid,
     } in windows_over(area, see_through)
     {
         if Instant::now() >= deadline || user_busy() {
             break;
         }
-        if cover_only {
+        // Not asked: an application that is slow right now (OCR reads
+        // its text), as a window that only covers.
+        let skip = cover_only || {
+            let paused = SLOW_APPS.lock().paused(pid, Instant::now());
+            let silent = !paused && !answers(hwnd);
+            if paused || silent {
+                tracing::debug!(
+                    "screen text: process {pid} not asked ({})",
+                    if paused {
+                        "paused as slow"
+                    } else {
+                        "no answer"
+                    }
+                );
+            }
+            paused || silent
+        };
+        if skip {
             // Covers what lies under it; OCR reads it.
             if frame.contains(&area) {
                 break;
@@ -291,15 +328,14 @@ fn read_area(
             above.push(frame);
             continue;
         }
+        SLOWEST.set(Duration::ZERO);
         // SAFETY: COM calls on a live client; a stale handle fails.
         let root = unsafe {
-            client
-                .ElementFromHandle(hwnd)
-                .and_then(|e| e.BuildUpdatedCache(&cache))
+            ask(|| client.ElementFromHandle(hwnd)).and_then(|e| ask(|| e.BuildUpdatedCache(&cache)))
         };
         if let Ok(root) = root {
             let mut lines = Vec::new();
-            collect(&root, &cache, area, deadline, &mut lines);
+            collect(&root, &cache, area, deadline, None, &mut lines);
             out.extend(lines.into_iter().filter(|l| {
                 let r = Rect {
                     l: l.rect[0],
@@ -314,12 +350,58 @@ fn read_area(
                     && !above.iter().any(|a| a.intersects(&r.shrunk(EDGE_SLACK)))
             }));
         }
+        let slowest = SLOWEST.get();
+        if slowest >= SLOW_REQUEST {
+            tracing::debug!(
+                "screen text: process {pid} slow ({} ms for one request)",
+                slowest.as_millis()
+            );
+        }
+        SLOW_APPS
+            .lock()
+            .record(pid, slowest >= SLOW_REQUEST, Instant::now());
         if frame.contains(&area) {
             break;
         }
         above.push(frame);
     }
     Ok(out)
+}
+
+thread_local! {
+    /// The longest single request of the window being read.
+    static SLOWEST: std::cell::Cell<Duration> = const { std::cell::Cell::new(Duration::ZERO) };
+}
+
+/// One request into another application, timed for [`SlowApps`].
+fn ask<T>(f: impl FnOnce() -> T) -> T {
+    let started = Instant::now();
+    let out = f();
+    let took = started.elapsed();
+    SLOWEST.set(SLOWEST.get().max(took));
+    out
+}
+
+static SLOW_APPS: parking_lot::Mutex<SlowApps> = parking_lot::Mutex::new(SlowApps::new());
+
+/// Whether the thread of `hwnd` handles a plain message within
+/// [`PING_TIMEOUT_MS`]: one busy with something else would also hold
+/// a UI Automation request, and a request would hold it longer.
+fn answers(hwnd: HWND) -> bool {
+    let mut result = 0usize;
+    // SAFETY: a message without pointers; a stale handle only fails.
+    unsafe {
+        SendMessageTimeoutW(
+            hwnd,
+            WM_NULL,
+            WPARAM(0),
+            LPARAM(0),
+            SMTO_ABORTIFHUNG | SMTO_BLOCK,
+            PING_TIMEOUT_MS,
+            Some(&mut result),
+        )
+        .0 != 0
+    }
 }
 
 fn cache_request(client: &IUIAutomation) -> windows::core::Result<IUIAutomationCacheRequest> {
@@ -361,6 +443,44 @@ fn shows_its_name(t: UIA_CONTROLTYPE_ID) -> bool {
     .contains(&t)
 }
 
+/// Whether child `i` of `children` shows text of its own (as opposed to
+/// a control of its parent, such as a scroll bar).
+fn shows_content(children: &IUIAutomationElementArray, i: i32) -> bool {
+    // SAFETY: index inside the array's length; cached property read.
+    unsafe { children.GetElement(i).and_then(|e| e.CachedControlType()) }.is_ok_and(|t| {
+        [
+            UIA_TextControlTypeId,
+            UIA_GroupControlTypeId,
+            UIA_HyperlinkControlTypeId,
+            UIA_ListControlTypeId,
+            UIA_ListItemControlTypeId,
+            UIA_TableControlTypeId,
+            UIA_DocumentControlTypeId,
+            UIA_CustomControlTypeId,
+        ]
+        .contains(&t)
+    })
+}
+
+/// The lines of `el`, a leaf of the document `doc`, through the range
+/// the document gives for it. Whether any were found.
+fn child_lines(
+    doc: &IUIAutomationTextPattern,
+    el: &IUIAutomationElement,
+    area: Rect,
+    deadline: Instant,
+    out: &mut Vec<ScreenLine>,
+) -> bool {
+    // SAFETY: COM call on a live pattern and element.
+    let Ok(range) = ask(|| unsafe { doc.RangeFromChild(el) }) else {
+        return false;
+    };
+    let before = out.len();
+    // SAFETY: a live range.
+    let _ = unsafe { range_lines(&range, area, deadline, out) };
+    out.len() > before
+}
+
 /// The user works the mouse or keyboard: input within [`QUIET`], or a
 /// mouse button held (a drag or a click in progress, maybe on the
 /// window being read). Unknown counts as busy.
@@ -387,12 +507,15 @@ fn user_busy() -> bool {
 }
 
 /// Text of `el` (itself and its children cached with `cache`) and of
-/// its descendants inside `area`, fetched level by level.
+/// its descendants inside `area`, fetched level by level. `doc`: the
+/// text pattern of the nearest document above `el` whose text lies in
+/// its children (see the module comment).
 fn collect(
     el: &IUIAutomationElement,
     cache: &IUIAutomationCacheRequest,
     area: Rect,
     deadline: Instant,
+    doc: Option<&IUIAutomationTextPattern>,
     out: &mut Vec<ScreenLine>,
 ) {
     if Instant::now() >= deadline || user_busy() {
@@ -418,14 +541,6 @@ fn collect(
     if password {
         return;
     }
-    if text_pattern && !rect.empty() {
-        let before = out.len();
-        text_lines(el, area, deadline, out);
-        if out.len() > before {
-            // The text pattern covers what its descendants say.
-            return;
-        }
-    }
     // SAFETY: cached tree of a cached element.
     let children = unsafe { el.GetCachedChildren() }.ok();
     // SAFETY: plain reads of a live element array.
@@ -433,7 +548,31 @@ fn collect(
         .as_ref()
         .and_then(|c| unsafe { c.Length() }.ok())
         .unwrap_or(0);
+    let text_in_children = children
+        .as_ref()
+        .is_some_and(|c| (0..count).any(|i| shows_content(c, i)));
+    // A document whose text lies in its children: their ranges, below.
+    let own_doc = (text_pattern && text_in_children)
+        .then(|| {
+            // SAFETY: COM call on a live element.
+            ask(|| unsafe { el.GetCurrentPatternAs::<IUIAutomationTextPattern>(UIA_TextPatternId) })
+                .ok()
+        })
+        .flatten();
+    if text_pattern && !text_in_children && !rect.empty() {
+        let before = out.len();
+        text_lines(el, area, deadline, out);
+        if out.len() > before {
+            // The text pattern covers what its descendants say.
+            return;
+        }
+    }
     if count == 0 {
+        if let Some(doc) = doc {
+            if child_lines(doc, el, area, deadline, out) {
+                return;
+            }
+        }
         if let Ok(kind) = kind {
             if shows_its_name(kind) && !rect.empty() {
                 // SAFETY: cached property read.
@@ -451,6 +590,7 @@ fn collect(
         }
         return;
     }
+    let start = out.len();
     if let Some(children) = children {
         for i in 0..count {
             // Checked before every request: new input stops the whole walk,
@@ -471,10 +611,14 @@ fn collect(
                 }
             }
             // SAFETY: COM call on a live element; a stale one fails.
-            if let Ok(child) = unsafe { child.BuildUpdatedCache(cache) } {
-                collect(&child, cache, area, deadline, out);
+            if let Ok(child) = ask(|| unsafe { child.BuildUpdatedCache(cache) }) {
+                collect(&child, cache, area, deadline, own_doc.as_ref().or(doc), out);
             }
         }
+    }
+    if own_doc.is_some() {
+        // Pieces of one row (a link inside a sentence) as one line.
+        super::join_row_pieces(out, start);
     }
 }
 
@@ -482,11 +626,12 @@ fn collect(
 fn text_lines(el: &IUIAutomationElement, area: Rect, deadline: Instant, out: &mut Vec<ScreenLine>) {
     // SAFETY: COM calls on a live element and the ranges it returns.
     unsafe {
-        let Ok(pattern) = el.GetCurrentPatternAs::<IUIAutomationTextPattern>(UIA_TextPatternId)
+        let Ok(pattern) =
+            ask(|| el.GetCurrentPatternAs::<IUIAutomationTextPattern>(UIA_TextPatternId))
         else {
             return;
         };
-        let Ok(ranges) = pattern.GetVisibleRanges() else {
+        let Ok(ranges) = ask(|| pattern.GetVisibleRanges()) else {
             return;
         };
         let count = ranges.Length().unwrap_or(0);
@@ -519,7 +664,7 @@ unsafe fn range_lines(
             if Instant::now() >= deadline || user_busy() {
                 break;
             }
-            line.ExpandToEnclosingUnit(TextUnit_Line)?;
+            ask(|| line.ExpandToEnclosingUnit(TextUnit_Line))?;
             // Past the end of the visible range.
             if line.CompareEndpoints(
                 TextPatternRangeEndpoint_Start,
@@ -557,9 +702,9 @@ unsafe fn range_lines(
                     TextPatternRangeEndpoint_End,
                 )?;
             }
-            let text = piece.GetText(MAX_LINE_CHARS)?.to_string();
+            let text = ask(|| piece.GetText(MAX_LINE_CHARS))?.to_string();
             if !text.trim().is_empty() {
-                if let Some(r) = union(piece.GetBoundingRectangles()?) {
+                if let Some(r) = union(ask(|| piece.GetBoundingRectangles())?) {
                     if !r.empty() && r.intersects(&area) {
                         out.push(ScreenLine {
                             text: text.trim_end_matches(['\r', '\n']).to_string(),
@@ -569,7 +714,7 @@ unsafe fn range_lines(
                     }
                 }
             }
-            if line.Move(TextUnit_Line, 1)? == 0 {
+            if ask(|| line.Move(TextUnit_Line, 1))? == 0 {
                 break;
             }
         }
