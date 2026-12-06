@@ -193,6 +193,13 @@ jobs:
         working-directory: src-tauri
         run: cargo test --release --locked --test lens_screen_unix_live -- --ignored --nocapture
 
+      # macOS: the translation windows are left out of MoonLens' own
+      # capture only, never out of a plain capture (recordings).
+      - name: Translation windows stay in recordings (macos)
+        if: always() && steps.on.outputs.run == 'true' && matrix.name == 'macos'
+        working-directory: src-tauri
+        run: cargo test --release --locked --test lens_capture_macos -- --ignored --nocapture
+
       # Recorded speech fed to the subtitle loop (recognition and
       # translation). Loopback capture of what the computer plays is
       # covered on Windows only.
