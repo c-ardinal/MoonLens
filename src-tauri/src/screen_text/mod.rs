@@ -76,16 +76,26 @@ impl Handle {
 /// A source read on a thread of its own, one capture ahead.
 ///
 /// Asking the applications takes up to half a second, and a capture
-/// that waited for the answer reached OCR that much later. Instead each
+/// that waited for the answer reached OCR that much later. Instead a
 /// capture starts a read and takes the answer to the one before
 /// ([`Ahead::take`]): with the picture that read was started for, so
 /// that only lines whose pixels stayed the same since are kept (see
 /// [`still`]), as when the picture was taken again after the read.
+///
+/// A capture the same as the one the last read was started for starts
+/// none when that read reported text, until [`Ahead::SAME_PICTURE`] has
+/// passed: every request costs the application time on its UI thread,
+/// and nothing on the screen there has changed. The last answer stays
+/// in use meanwhile. It is asked again after that time all the same: an
+/// answer can be short of the picture (a read cut by its time budget,
+/// a browser still laying out the page on the first request).
 pub struct Ahead {
     source: Arc<dyn ScreenText>,
     /// By area: whether a read is under way, and the last answer.
     areas: Arc<Mutex<HashMap<AreaKey, Slot>>>,
     requests: Mutex<Option<std::sync::mpsc::Sender<Request>>>,
+    /// See [`Ahead::SAME_PICTURE`].
+    same_picture: Duration,
 }
 
 #[derive(Default)]
@@ -93,6 +103,10 @@ struct Slot {
     reading: bool,
     /// The picture the read was started for, and the lines reported.
     answer: Option<(Arc<RgbaImage>, Vec<ScreenLine>)>,
+    /// The picture the last read was started for, and when; `None` when
+    /// that read did not ask the applications (the user was busy, a
+    /// pause) or got no text.
+    asked_for: Option<(Arc<RgbaImage>, Instant)>,
 }
 
 struct Request {
@@ -104,19 +118,23 @@ struct Request {
 impl Ahead {
     /// Areas remembered at most; windows that moved leave theirs behind.
     const AREAS: usize = 32;
+    /// How long the same picture goes without a new read.
+    const SAME_PICTURE: Duration = Duration::from_secs(3);
 
     pub fn new(source: Arc<dyn ScreenText>) -> Self {
         Self {
             source,
             areas: Arc::default(),
             requests: Mutex::new(None),
+            same_picture: Self::SAME_PICTURE,
         }
     }
 
     /// The text of `area` the last finished read reported, as lines of
     /// `picture` (a capture of `area`) that are drawn the same in it as
     /// in the capture that read was started for. Starts a read for
-    /// `picture` unless one for `area` is under way.
+    /// `picture` unless one for `area` is under way or the last one was
+    /// started for the same picture.
     pub fn take(
         &self,
         area: GlobalRect,
@@ -130,16 +148,24 @@ impl Ahead {
                 areas.retain(|_, slot| slot.reading);
             }
             let slot = areas.entry(key).or_default();
-            let answer = slot.answer.take();
-            let start = !slot.reading;
-            slot.reading |= start;
-            drop(areas);
-            if start {
-                self.request(Request {
+            let answer = slot.answer.clone();
+            let start = !slot.reading
+                && slot.asked_for.as_ref().is_none_or(|(asked, at)| {
+                    asked.as_ref() != picture || at.elapsed() >= self.same_picture
+                });
+            let request = start.then(|| {
+                let picture = Arc::new(picture.clone());
+                slot.reading = true;
+                slot.asked_for = Some((Arc::clone(&picture), Instant::now()));
+                Request {
                     area,
                     see_through: see_through.to_vec(),
-                    picture: Arc::new(picture.clone()),
-                });
+                    picture,
+                }
+            });
+            drop(areas);
+            if let Some(request) = request {
+                self.request(request);
             }
             answer
         };
@@ -185,7 +211,9 @@ impl Ahead {
                 for r in rx {
                     let key = (r.area.x, r.area.y, r.area.w, r.area.h);
                     let started = Instant::now();
-                    let lines = source.read(r.area, &r.see_through).unwrap_or_default();
+                    let asked = source.read(r.area, &r.see_through);
+                    let not_asked = asked.is_none();
+                    let lines = asked.unwrap_or_default();
                     if !lines.is_empty() {
                         tracing::debug!(
                             "window translation: {} lines reported, {} ms",
@@ -196,7 +224,17 @@ impl Ahead {
                     let mut areas = areas.lock();
                     let slot = areas.entry(key).or_default();
                     slot.reading = false;
-                    slot.answer = (!lines.is_empty()).then_some((r.picture, lines));
+                    if not_asked || lines.is_empty() {
+                        // Ask again for the same picture next time: no
+                        // answer is no reason to stop asking (a browser
+                        // building its page tree on the first request,
+                        // an application paused as slow). `Backoff`
+                        // spaces out areas that keep reporting nothing.
+                        slot.asked_for = None;
+                    }
+                    if !not_asked {
+                        slot.answer = (!lines.is_empty()).then_some((r.picture, lines));
+                    }
                 }
             });
         if let Err(e) = spawned {
@@ -204,6 +242,68 @@ impl Ahead {
         }
         tx
     }
+}
+
+/// Joins the lines of `lines[from..]` that are pieces of one row of
+/// text, in reading order: a paragraph with a link or emphasis inside
+/// is reported piece by piece (one per element), and the pieces of a
+/// row would otherwise be read, and translated, as separate texts.
+/// Pieces join when they share the row (mostly the same rows of pixels)
+/// and follow each other closely, as words do; table cells or columns
+/// lie further apart.
+pub fn join_row_pieces(lines: &mut Vec<ScreenLine>, from: usize) {
+    if from >= lines.len() {
+        return;
+    }
+    let rest = lines.split_off(from);
+    for line in rest {
+        let joinable = lines.len() > from;
+        if let Some(last) = lines.last_mut().filter(|_| joinable) {
+            if let Some(gap) = next_on_row(last.rect, line.rect) {
+                if last.kind == LineKind::Line && line.kind == LineKind::Line {
+                    let spaced = last.text.ends_with(char::is_whitespace)
+                        || line.text.starts_with(char::is_whitespace);
+                    let narrow = |c: Option<char>| c.is_some_and(|c| !wide(c));
+                    let h = last.rect[3].max(line.rect[3]) as f32;
+                    if !spaced
+                        && gap as f32 > WORD_GAP * h
+                        && narrow(last.text.chars().last())
+                        && narrow(line.text.chars().next())
+                    {
+                        last.text.push(' ');
+                    }
+                    last.text.push_str(&line.text);
+                    let [x, y, w, h] = last.rect;
+                    let [lx, ly, lw, lh] = line.rect;
+                    let (x0, y0) = (x.min(lx), y.min(ly));
+                    let (x1, y1) = ((x + w).max(lx + lw), (y + h).max(ly + lh));
+                    last.rect = [x0, y0, x1 - x0, y1 - y0];
+                    continue;
+                }
+            }
+        }
+        lines.push(line);
+    }
+}
+
+/// Space between two pieces of a row, as a share of the row height,
+/// above which they were words apart (a space not in either text).
+const WORD_GAP: f32 = 0.2;
+/// The most space between two pieces of one row, as a share of the row
+/// height (a wide space between words; cells lie further apart).
+const PIECE_GAP: f32 = 0.6;
+
+/// The gap from `a` to `b` when `b` follows `a` on the same row.
+fn next_on_row(a: [i32; 4], b: [i32; 4]) -> Option<i32> {
+    let top = a[1].max(b[1]);
+    let bottom = (a[1] + a[3]).min(b[1] + b[3]);
+    let shared = bottom - top;
+    if shared <= 0 || (shared as f32) < 0.7 * a[3].min(b[3]) as f32 {
+        return None;
+    }
+    let gap = b[0] - (a[0] + a[2]);
+    let h = a[3].max(b[3]) as f32;
+    (gap >= -2 && gap as f32 <= PIECE_GAP * h).then_some(gap)
 }
 
 /// No accessibility source on this platform (yet): OCR reads everything.
@@ -271,6 +371,66 @@ impl<S: ScreenText> ScreenText for Backoff<S> {
             quiet.remove(&key);
         }
         Some(lines)
+    }
+}
+
+/// Applications that were slow to answer, by process: not asked until
+/// a pause has passed, longer each time they are slow again.
+pub struct SlowApps {
+    /// Process, slow reads in a row, and when to ask again.
+    apps: Vec<(u32, u32, Instant)>,
+}
+
+impl Default for SlowApps {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl SlowApps {
+    const FIRST: Duration = Duration::from_secs(2);
+    const LONGEST: Duration = Duration::from_secs(60);
+    /// Processes remembered at most.
+    const MAX: usize = 64;
+
+    pub const fn new() -> Self {
+        Self { apps: Vec::new() }
+    }
+
+    fn pause(slow_reads: u32) -> Duration {
+        Self::FIRST
+            .saturating_mul(1 << slow_reads.saturating_sub(1).min(8))
+            .min(Self::LONGEST)
+    }
+
+    /// Whether `pid` is not to be asked at `now`.
+    pub fn paused(&self, pid: u32, now: Instant) -> bool {
+        self.apps
+            .iter()
+            .any(|&(p, _, until)| p == pid && now < until)
+    }
+
+    /// The outcome of a read of `pid`: `slow` when one of its requests
+    /// took long.
+    pub fn record(&mut self, pid: u32, slow: bool, now: Instant) {
+        let earlier = self.apps.iter().position(|&(p, _, _)| p == pid);
+        if !slow {
+            if let Some(i) = earlier {
+                self.apps.swap_remove(i);
+            }
+            return;
+        }
+        let reads = earlier.map_or(0, |i| self.apps[i].1) + 1;
+        let entry = (pid, reads, now + Self::pause(reads));
+        match earlier {
+            Some(i) => self.apps[i] = entry,
+            None => {
+                if self.apps.len() >= Self::MAX {
+                    self.apps.retain(|&(_, _, until)| now < until);
+                }
+                self.apps.push(entry);
+            }
+        }
     }
 }
 
