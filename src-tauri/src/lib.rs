@@ -87,6 +87,7 @@ pub mod vc_runtime;
 #[cfg(windows)]
 mod webview2;
 pub mod window_ready;
+pub mod x11_capture;
 
 use std::sync::OnceLock;
 

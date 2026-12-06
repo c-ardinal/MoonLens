@@ -1,20 +1,23 @@
-//! macOS: the translation windows must be missing from MoonLens' own
-//! capture, and nowhere else.
+//! macOS and Linux (X11): the translation windows must be missing from
+//! MoonLens' own capture, and nowhere else.
 //!
-//! Content protection (`NSWindowSharingNone`) kept the windows out of
-//! MoonLens' capture, but also out of the user's screenshots and (up to
-//! macOS 14) out of every recording. `lens_shield::grab` now puts the
-//! picture together from the windows on screen minus the translation
-//! windows (`macos_capture`).
+//! macOS: content protection (`NSWindowSharingNone`) kept the windows
+//! out of MoonLens' capture, but also out of the user's screenshots and
+//! (up to macOS 14) out of every recording; the picture is now put
+//! together from the windows on screen minus the translation windows
+//! (`macos_capture`). Linux: the window was hidden for every capture
+//! (flicker on screen); the picture is now put together from the
+//! windows' own pictures (`x11_capture`, Composite).
 //!
 //! A magenta window (standing in for a translation window) lies over a
 //! red one. Read with `lens_shield::grab`, the region must show the red
 //! window under it; read with the plain capture (what any other program
 //! gets), the magenta window must be there, capture after capture.
 //!
-//! Needs a desktop session, screen recording permission and Python with
-//! Tk (`MOONLENS_E2E_PYTHON`, default `python3`); run with `--ignored`.
-#![cfg(target_os = "macos")]
+//! Needs a desktop session (X11 on Linux), screen recording permission
+//! (macOS) and Python with Tk (`MOONLENS_E2E_PYTHON`, default
+//! `python3`); run with `--ignored`.
+#![cfg(any(target_os = "macos", target_os = "linux"))]
 
 use std::io::{BufRead, BufReader};
 use std::process::{Child, Command, Stdio};
@@ -30,8 +33,9 @@ const Y: i32 = 180;
 const W: u32 = 320;
 const H: u32 = 200;
 
-/// A solid-colour window of another process, closed when dropped.
-struct Shown(Child);
+/// A solid-colour window of another process (with the X window id it
+/// reported), closed when dropped.
+struct Shown(Child, u32);
 
 impl Drop for Shown {
     fn drop(&mut self) {
@@ -55,12 +59,19 @@ fn show(colour: &str, x: i32, y: i32, w: u32, h: u32) -> Shown {
     BufReader::new(child.stdout.take().unwrap())
         .read_line(&mut line)
         .expect("colour window output");
-    assert_eq!(line.trim(), "ready", "colour window did not come up");
-    Shown(child)
+    let mut words = line.split_whitespace();
+    assert_eq!(words.next(), Some("ready"), "colour window did not come up");
+    let id = words.next().and_then(|w| w.parse().ok()).unwrap_or(0);
+    Shown(child, id)
 }
 
-/// The window number of the window that process `pid` shows.
-fn window_of(pid: u32) -> u32 {
+/// The id of the shown window: its window number on macOS (looked up by
+/// process), the X window id it reported on Linux.
+fn window_of(shown: &Shown) -> u32 {
+    if cfg!(target_os = "linux") {
+        return shown.1;
+    }
+    let pid = shown.0.id();
     let end = Instant::now() + Duration::from_secs(10);
     loop {
         let found = xcap::Window::all()
@@ -95,7 +106,7 @@ fn translation_windows_stay_in_recordings_while_read() {
     // Red under and around the region, magenta over the region.
     let _red = show("#ff0000", X - 60, Y - 60, W + 120, H + 120);
     let magenta_window = show("#ff00ff", X, Y, W, H);
-    let id = window_of(magenta_window.0.id()) as lens_shield::Handle;
+    let id = window_of(&magenta_window) as lens_shield::Handle;
     std::thread::sleep(Duration::from_millis(500));
 
     let region = GlobalRect {

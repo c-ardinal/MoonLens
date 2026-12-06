@@ -1458,17 +1458,20 @@ pub fn inner_rect(win: &WebviewWindow) -> Result<geometry::LensOuterRect> {
     })
 }
 
-/// Platforms where MoonLens' capture can leave the translation windows
-/// out while they stay on screen (see [`lens_shield::grab`]). Elsewhere
-/// the window is hidden for the grab.
-pub const EXCLUDED_FROM_CAPTURE: bool = cfg!(any(target_os = "windows", target_os = "macos"));
+/// Whether MoonLens' capture can leave the translation windows out while
+/// they stay on screen (see [`lens_shield::grab`]): Windows, macOS, and
+/// Linux on X11 ([`crate::x11_capture`]). Elsewhere (Wayland) the window
+/// is hidden for the grab.
+pub fn left_out_of_capture() -> bool {
+    cfg!(any(target_os = "windows", target_os = "macos")) || crate::x11_capture::available()
+}
 
 /// Whether the translation windows stay out of *every* screen capture,
 /// the user's screenshots and recordings included: with
 /// `overlay.show_in_screenshots` off (Windows, macOS). Otherwise [`grab`]
 /// leaves them out of its own capture alone.
 pub fn hidden_from_captures(app: &AppHandle) -> bool {
-    if !EXCLUDED_FROM_CAPTURE {
+    if !cfg!(any(target_os = "windows", target_os = "macos")) {
         return false;
     }
     app.try_state::<crate::app::AppState>()
@@ -1491,7 +1494,18 @@ fn handle(win: &WebviewWindow) -> Option<lens_shield::Handle> {
     (number > 0).then_some(number)
 }
 
-#[cfg(not(any(windows, target_os = "macos")))]
+/// The X window id (X11 only; `None` on Wayland).
+#[cfg(target_os = "linux")]
+fn handle(win: &WebviewWindow) -> Option<lens_shield::Handle> {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    match win.window_handle().ok()?.as_raw() {
+        RawWindowHandle::Xlib(h) if h.window != 0 => Some(h.window as lens_shield::Handle),
+        RawWindowHandle::Xcb(h) => Some(h.window.get() as lens_shield::Handle),
+        _ => None,
+    }
+}
+
+#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
 fn handle(_win: &WebviewWindow) -> Option<lens_shield::Handle> {
     None
 }
@@ -1650,7 +1664,8 @@ pub fn grab(
         h: observed.h,
     };
     let wanted = scan_margin::widened(region, margin);
-    let captured = if EXCLUDED_FROM_CAPTURE {
+    // Linux: only where the lens window has an X window id to leave out.
+    let captured = if left_out_of_capture() && handle(&win).is_some() {
         // Every translation window the wider capture would show.
         let covered = geometry::LensOuterRect {
             x: wanted.x,
@@ -1688,7 +1703,7 @@ pub fn grab(
             // line that changed in between (typed, scrolled) belongs to
             // another picture. Taken again, the lines whose pixels moved
             // are left to OCR.
-            let again = match (reported.is_empty(), EXCLUDED_FROM_CAPTURE) {
+            let again = match (reported.is_empty(), left_out_of_capture()) {
                 (false, true) => {
                     lens_shield::grab(&left_out, hidden_from_captures(app), covered).ok()
                 }
@@ -1800,13 +1815,14 @@ async fn run_watch(
             first = true;
         }
         let mut manual = std::mem::take(&mut first);
-        let confirming = std::mem::take(&mut confirm_now) && EXCLUDED_FROM_CAPTURE;
+        let left_out = left_out_of_capture();
+        let confirming = std::mem::take(&mut confirm_now) && left_out;
         let mut interval = settings
             .snapshot()
             .performance
             .region_watcher_poll_ms
             .max(50) as u64;
-        if !EXCLUDED_FROM_CAPTURE {
+        if !left_out {
             interval = interval.max(HIDDEN_CAPTURE_MIN_MS);
         }
         if !manual {
@@ -1815,7 +1831,7 @@ async fn run_watch(
                 lens_drag::MOVING_POLL_MS
             } else if confirming {
                 0
-            } else if tracker.scrolling() && EXCLUDED_FROM_CAPTURE {
+            } else if tracker.scrolling() && left_out {
                 interval.min(crate::region_watcher::SCROLL_POLL_MS)
             } else {
                 interval

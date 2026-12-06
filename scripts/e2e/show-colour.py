@@ -2,8 +2,9 @@
 
 Usage: python3 show-colour.py <#rrggbb> <x> <y> <w> <h>
 
-Prints "ready" once the window is drawn, then stays until killed or
-until stdin closes.
+Prints "ready <id>" once the window is drawn (id: the X window id of
+the top-level window on X11, the Tk frame id elsewhere), then stays
+until killed or until stdin closes.
 """
 
 import sys
@@ -23,7 +24,11 @@ def main() -> None:
 
     def ready() -> None:
         root.update_idletasks()
-        print("ready", flush=True)
+        try:
+            frame = int(root.wm_frame(), 16)
+        except (tk.TclError, ValueError):
+            frame = 0
+        print("ready", frame, flush=True)
 
     root.after(300, ready)
     threading.Thread(
