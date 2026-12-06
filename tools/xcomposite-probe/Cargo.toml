@@ -1,0 +1,15 @@
+[package]
+name = "xcomposite-probe"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# Temporary measurement tool (removed before any PR): can MoonLens put a
+# capture together without its own windows on X11 (Composite + Render),
+# while the screen and every recorder keep showing them?
+
+[dependencies]
+x11rb = { version = "0.13", features = ["composite", "render"] }
+anyhow = "1"
+
+[workspace]

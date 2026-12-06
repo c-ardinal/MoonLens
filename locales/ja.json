@@ -835,7 +835,7 @@
   "settings:short_lower_delay_long_more_context_and": "短：低遅延。長：文脈保持・訳質安定。",
   "settings:shortcuts": "ショートカット",
   "settings:show_in_captures": "撮影への表示",
-  "settings:show_translation_windows_in_screenshots_and": "スクリーンショット・録画へ翻訳ウィンドウを表示。OFF：常時除外。Windows 専用。",
+  "settings:show_translation_windows_in_screenshots_and": "スクリーンショット・録画へ翻訳ウィンドウを表示。OFF：常時除外。Linux 非対応。",
   "settings:shows_the_saved_translation_at_once_when": "同一原文の再出現時、保存済の訳文を即時表示（再起動後も有効、保存先は端末内のみ）。翻訳モデル・文体・用語集の変更分は自動で再翻訳。無効時：アプリ終了時に破棄。",
   "settings:shows_the_source_above_the_translation": "訳文の上に原文を併記。",
   "settings:small_20px": "小（20px）",
