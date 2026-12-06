@@ -308,7 +308,7 @@ mod sys {
             for row in 0..t.size.1 {
                 let start = (t.from.1 + row) as usize * frame.stride + t.from.0 as usize * 4;
                 let line = &frame.pixels[start..start + t.size.0 as usize * 4];
-                for (col, p) in line.chunks_exact(4).enumerate() {
+                for (col, p) in line.as_chunks::<4>().0.iter().enumerate() {
                     // The rendered pixels are BGRA.
                     out.put_pixel(
                         t.to.0 + col as u32,
