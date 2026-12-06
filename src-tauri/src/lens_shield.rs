@@ -7,8 +7,11 @@
 //! included. Leaving it on for good made the windows impossible to
 //! screenshot.
 //!
-//! [`excluded`] therefore switches the exclusion on only around one
-//! capture and off again right after it. The windows stay excluded for
+//! [`grab`] leaves the windows out of MoonLens' capture alone where the
+//! platform allows it (Windows magnifier, [`crate::magnifier`]). Failing
+//! that, [`excluded`] switches the exclusion on only around one capture
+//! and off again right after it; recordings then miss the windows for
+//! that moment. The windows stay excluded for
 //! good only where the user asked for that ([`persist`]) or where the
 //! platform gives no cheap switch (macOS, set at window creation).
 //!
@@ -35,6 +38,33 @@ pub fn excluded<T>(windows: &[Handle], keep: bool, capture: impl FnOnce() -> T) 
         sys::set(windows, false);
     }
     out
+}
+
+/// Capture `wanted` (clipped to one monitor, see
+/// [`crate::capture::capture_global_rect_clipped`]) with `windows`
+/// missing from the frame. Returns the picture and the rect it shows.
+///
+/// Where the platform can leave windows out of one capture of its own
+/// ([`crate::magnifier`]), the windows stay in every other capture
+/// throughout: a screen recording shows them without a gap. Otherwise
+/// the exclusion is switched around the capture ([`excluded`]). With
+/// `keep` (the windows stay out of every capture) the switch is used.
+pub fn grab(
+    windows: &[Handle],
+    keep: bool,
+    wanted: crate::capture::rect::GlobalRect,
+) -> anyhow::Result<(image::DynamicImage, crate::capture::rect::GlobalRect)> {
+    if !keep && !windows.is_empty() {
+        let own = crate::capture::clip_global_rect(wanted)
+            .ok()
+            .and_then(|at| Some((crate::magnifier::capture(at, windows)?, at)));
+        if let Some((picture, at)) = own {
+            return Ok((image::DynamicImage::ImageRgba8(picture), at));
+        }
+    }
+    excluded(windows, keep, || {
+        crate::capture::capture_global_rect_clipped(wanted)
+    })
 }
 
 /// Leave `windows` out of every screen capture (`excluded`), or let

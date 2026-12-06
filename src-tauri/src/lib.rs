@@ -42,6 +42,7 @@ pub mod lens_shield;
 pub mod lens_text;
 pub mod loaded_models;
 pub mod macos_permissions;
+pub mod magnifier;
 pub mod media_audio;
 pub mod model_idle;
 pub mod models_dir;

@@ -157,13 +157,18 @@ fn excluded_window_is_not_in_the_capture() {
 /// A probe window of its own class and place, so both tests can run
 /// side by side.
 unsafe fn probe(class: &str, x: i32) -> HWND {
+    probe_in(class, x, Y, 0x00FF00FF)
+}
+
+/// A probe window of its own class, place and colour (`0x00BBGGRR`).
+unsafe fn probe_in(class: &str, x: i32, y: i32, colour: u32) -> HWND {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     let class = wide(class);
     let wc = WNDCLASSW {
         lpfnWndProc: Some(wnd_proc),
         hInstance: GetModuleHandleW(std::ptr::null()),
         lpszClassName: class.as_ptr(),
-        hbrBackground: CreateSolidBrush(0x00FF00FF),
+        hbrBackground: CreateSolidBrush(colour),
         ..std::mem::zeroed()
     };
     assert_ne!(RegisterClassW(&wc), 0, "RegisterClassW");
@@ -173,7 +178,7 @@ unsafe fn probe(class: &str, x: i32) -> HWND {
         wide("probe").as_ptr(),
         WS_POPUP | WS_VISIBLE,
         x,
-        Y,
+        y,
         W,
         H,
         std::ptr::null_mut(),
@@ -265,5 +270,118 @@ fn window_is_excluded_for_one_capture_only() {
         restored > 0.9,
         "exclusion not lifted ({:.1}%)",
         restored * 100.0
+    );
+}
+
+/// Share of pixels of `img` close to `rgb`.
+fn share(img: &image::RgbaImage, rgb: [u8; 3]) -> f64 {
+    let n = img.pixels().count().max(1);
+    let hits = img
+        .pixels()
+        .filter(|p| (0..3).all(|c| (p[c] as i32 - rgb[c] as i32).abs() < 50))
+        .count();
+    hits as f64 / n as f64
+}
+
+/// Reading with `lens_shield::grab` leaves the translation window out of
+/// MoonLens' picture while a screen recorder (plain captures from
+/// another thread, all the time) never loses it: no flicker in a
+/// recording. Another window in the picture keeps its colours.
+#[test]
+fn translation_windows_stay_in_recordings_while_read() {
+    use moonlens_lib::capture::rect::GlobalRect;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+
+    const Y3: i32 = Y + H + 60;
+    const ROUNDS: usize = 40;
+    // The translation window (magenta, left out) and an application
+    // window beside it (red, read).
+    let lens = unsafe { probe_in("MoonLensRecordProbe", X, Y3, 0x00FF00FF) };
+    let other = unsafe { probe_in("MoonLensRecordOther", X + W, Y3, 0x000000FF) };
+    pump(500);
+    let lens_at = |x: i32| capture_global_rect(x, Y3, W as u32, H as u32).expect("screen capture");
+    assert!(
+        share(&lens_at(X).to_rgba8(), [255, 0, 255]) > 0.9,
+        "the probe window should be captured; no interactive desktop?"
+    );
+
+    let handle = lens as lens_shield::Handle;
+    let wanted = GlobalRect {
+        x: X,
+        y: Y3,
+        w: (2 * W) as u32,
+        h: H as u32,
+    };
+    let stop = Arc::new(AtomicBool::new(false));
+    let recorder = {
+        let stop = Arc::clone(&stop);
+        std::thread::spawn(move || {
+            let mut frames = Vec::new();
+            while !stop.load(Ordering::Relaxed) {
+                let img = capture_global_rect(X, Y3, W as u32, H as u32)
+                    .expect("screen capture")
+                    .to_rgba8();
+                frames.push(share(&img, [255, 0, 255]));
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            frames
+        })
+    };
+    let reader = std::thread::spawn(move || {
+        let mut read = Vec::new();
+        let mut cost = Duration::ZERO;
+        for _ in 0..ROUNDS {
+            let started = Instant::now();
+            let (img, at) = lens_shield::grab(&[handle], false, wanted).expect("grab");
+            cost += started.elapsed();
+            let img = img.to_rgba8();
+            assert_eq!((at.w, at.h), (img.width(), img.height()));
+            let half =
+                |x0: u32| image::imageops::crop_imm(&img, x0, 0, W as u32, H as u32).to_image();
+            read.push((
+                share(&half(0), [255, 0, 255]),
+                share(&half(W as u32), [255, 0, 0]),
+            ));
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        (read, cost)
+    });
+    while !reader.is_finished() {
+        pump(20);
+    }
+    let (read, cost) = reader.join().expect("reader");
+    stop.store(true, Ordering::Relaxed);
+    let frames = recorder.join().expect("recorder");
+    unsafe {
+        DestroyWindow(lens);
+        DestroyWindow(other);
+    }
+    let worst_lens = read.iter().map(|r| r.0).fold(0.0, f64::max);
+    let worst_other = read.iter().map(|r| r.1).fold(1.0, f64::min);
+    let worst_frame = frames.iter().cloned().fold(1.0, f64::min);
+    println!(
+        "grab: {:.1} ms each; translation window in MoonLens' picture at most {:.1}%, \
+         other window at least {:.1}% red; recorder: {} frames, translation window at least {:.1}%",
+        cost.as_secs_f64() * 1000.0 / ROUNDS as f64,
+        worst_lens * 100.0,
+        worst_other * 100.0,
+        frames.len(),
+        worst_frame * 100.0
+    );
+    assert!(
+        worst_lens < 0.01,
+        "translation window read back ({:.1}%)",
+        worst_lens * 100.0
+    );
+    assert!(
+        worst_other > 0.9,
+        "the window under the reading lost its colours ({:.1}% red)",
+        worst_other * 100.0
+    );
+    assert!(
+        worst_frame > 0.9,
+        "a recording lost the translation window ({:.1}%)",
+        worst_frame * 100.0
     );
 }
