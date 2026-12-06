@@ -1,0 +1,63 @@
+name: 'bench: mac capture'
+
+# Temporary (removed before the PR): macOS check of the capture that
+# leaves the translation windows out (src/macos_capture.rs): clippy on
+# macOS, the module's unit tests and tests/lens_capture_macos.rs on the
+# hosted runner, plus a screencapture of the desktop.
+
+on:
+  push:
+    branches: ['claude/flicker-macos-*']
+    paths: ['src-tauri/src/macos_capture.rs', 'src-tauri/src/lens_shield.rs', 'src-tauri/src/lens.rs', 'src-tauri/tests/lens_capture_macos.rs', '.github/workflows/bench-mac-capture.yml']
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  mac:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Python with Tk
+        run: |
+          python -c "import tkinter; print('Tk', tkinter.TkVersion)"
+          echo "MOONLENS_E2E_PYTHON=$(command -v python)" >> "$GITHUB_ENV"
+          sw_vers
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          key: bench-mac-capture
+      - name: Stub frontend dist
+        run: mkdir -p build
+      - name: clippy
+        working-directory: src-tauri
+        run: cargo clippy --all-targets --no-deps --locked -- -D warnings
+      - name: unit tests
+        working-directory: src-tauri
+        run: cargo test --locked --lib -- macos_capture lens_shield
+      - name: capture test
+        working-directory: src-tauri
+        run: cargo test --locked --test lens_capture_macos -- --ignored --nocapture
+      - name: desktop picture
+        if: always()
+        run: |
+          mkdir -p out
+          sleep 20 | python scripts/e2e/show-colour.py '#ff00ff' 160 180 320 200 > /dev/null &
+          sleep 2
+          screencapture -x out/desktop-with-window.png || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mac-capture
+          path: out/

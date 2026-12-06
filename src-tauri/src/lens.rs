@@ -1458,19 +1458,18 @@ pub fn inner_rect(win: &WebviewWindow) -> Result<geometry::LensOuterRect> {
     })
 }
 
-/// Platforms where content protection removes the window from screen
-/// captures (Windows 10 2004+: `WDA_EXCLUDEFROMCAPTURE`; macOS:
-/// `NSWindowSharingNone`). Elsewhere the window is hidden for the grab.
+/// Platforms where MoonLens' capture can leave the translation windows
+/// out while they stay on screen (see [`lens_shield::grab`]). Elsewhere
+/// the window is hidden for the grab.
 pub const EXCLUDED_FROM_CAPTURE: bool = cfg!(any(target_os = "windows", target_os = "macos"));
 
 /// Whether the translation windows stay out of *every* screen capture,
-/// the user's screenshots and recordings included. macOS: always (no
-/// per-grab switch there). Windows: only with
-/// `overlay.show_in_screenshots` off; otherwise [`grab`] excludes them
-/// just for its own capture.
+/// the user's screenshots and recordings included: with
+/// `overlay.show_in_screenshots` off (Windows, macOS). Otherwise [`grab`]
+/// leaves them out of its own capture alone.
 pub fn hidden_from_captures(app: &AppHandle) -> bool {
-    if !cfg!(windows) {
-        return cfg!(target_os = "macos");
+    if !EXCLUDED_FROM_CAPTURE {
+        return false;
     }
     app.try_state::<crate::app::AppState>()
         .is_some_and(|s| !s.settings.snapshot().overlay.show_in_screenshots)
@@ -1481,9 +1480,34 @@ fn handle(win: &WebviewWindow) -> Option<lens_shield::Handle> {
     win.hwnd().ok().map(|h| h.0 as lens_shield::Handle)
 }
 
-#[cfg(not(windows))]
+/// The window number (the window server's id of the window).
+#[cfg(target_os = "macos")]
+fn handle(win: &WebviewWindow) -> Option<lens_shield::Handle> {
+    use objc2::{msg_send, runtime::AnyObject};
+    let ns_window = win.ns_window().ok()? as *const AnyObject;
+    // SAFETY: Tauri hands out the window's live `NSWindow`; the number
+    // is a plain getter, fixed for the window's lifetime.
+    let number: isize = unsafe { msg_send![&*ns_window, windowNumber] };
+    (number > 0).then_some(number)
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 fn handle(_win: &WebviewWindow) -> Option<lens_shield::Handle> {
     None
+}
+
+/// The open translation windows, text windows included.
+fn translation_windows<'a>(
+    app: &'a AppHandle,
+    registry: &LensRegistryHandle,
+) -> impl Iterator<Item = WebviewWindow> + 'a {
+    registry
+        .list()
+        .iter()
+        .flat_map(|l| [l.id.clone(), lens_text::label(&l.id)])
+        .collect::<Vec<_>>()
+        .into_iter()
+        .filter_map(|label| app.get_webview_window(&label))
 }
 
 /// Handles of the translation windows (text windows included) that a
@@ -1507,11 +1531,7 @@ fn shield(
             && (p.y as i64) < r.y as i64 + r.h as i64
             && (r.y as i64) < p.y as i64 + s.height as i64
     };
-    registry
-        .list()
-        .iter()
-        .flat_map(|l| [l.id.clone(), lens_text::label(&l.id)])
-        .filter_map(|label| app.get_webview_window(&label))
+    translation_windows(app, registry)
         .filter(over)
         .filter_map(|win| handle(&win))
         .collect()
@@ -1520,7 +1540,14 @@ fn shield(
 /// Apply `overlay.show_in_screenshots` to the open translation windows
 /// (after a settings change).
 pub fn apply_capture_visibility(app: &AppHandle, registry: &LensRegistryHandle) {
-    lens_shield::persist(&shield(app, registry, None), hidden_from_captures(app));
+    let hidden = hidden_from_captures(app);
+    lens_shield::persist(&shield(app, registry, None), hidden);
+    // macOS: content protection (`NSWindowSharingNone`) is the switch.
+    if cfg!(target_os = "macos") {
+        for win in translation_windows(app, registry) {
+            let _ = win.set_content_protected(hidden);
+        }
+    }
 }
 
 /// Convert the renderer's CSS-pixel insets to physical pixels. The outer

@@ -3673,6 +3673,7 @@ dependencies = [
  "minijinja-contrib",
  "moonlens-stream",
  "notify",
+ "objc2",
  "ocrs",
  "ort",
  "parking_lot",

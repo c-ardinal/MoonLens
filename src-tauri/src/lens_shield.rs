@@ -8,12 +8,13 @@
 //! screenshot.
 //!
 //! [`grab`] leaves the windows out of MoonLens' capture alone where the
-//! platform allows it (Windows magnifier, [`crate::magnifier`]). Failing
-//! that, [`excluded`] switches the exclusion on only around one capture
-//! and off again right after it; recordings then miss the windows for
-//! that moment. The windows stay excluded for
-//! good only where the user asked for that ([`persist`]) or where the
-//! platform gives no cheap switch (macOS, set at window creation).
+//! platform allows it (Windows magnifier, [`crate::magnifier`]; macOS
+//! window list, [`crate::macos_capture`]). Failing that on Windows,
+//! [`excluded`] switches the exclusion on only around one capture and off
+//! again right after it; recordings then miss the windows for that
+//! moment. The windows stay excluded for good only where the user asked
+//! for that ([`persist`]; macOS: content protection, set on the windows
+//! themselves).
 //!
 //! [`capture_tool_active`] tells when a screenshot tool shows its
 //! still of the screen: reading that still would take the frozen
@@ -21,7 +22,7 @@
 
 use parking_lot::Mutex;
 
-/// Native window handle (`HWND` on Windows).
+/// Native window handle (`HWND` on Windows, window number on macOS).
 pub type Handle = isize;
 
 /// One capture at a time: a second window finishing its capture must
@@ -45,10 +46,12 @@ pub fn excluded<T>(windows: &[Handle], keep: bool, capture: impl FnOnce() -> T) 
 /// missing from the frame. Returns the picture and the rect it shows.
 ///
 /// Where the platform can leave windows out of one capture of its own
-/// ([`crate::magnifier`]), the windows stay in every other capture
-/// throughout: a screen recording shows them without a gap. Otherwise
-/// the exclusion is switched around the capture ([`excluded`]). With
-/// `keep` (the windows stay out of every capture) the switch is used.
+/// ([`crate::magnifier`], [`crate::macos_capture`]), the windows stay
+/// in every other capture throughout: a screen recording shows them
+/// without a gap. Otherwise the exclusion is switched around the capture
+/// ([`excluded`]); macOS has no such switch, and the capture fails
+/// rather than read the translations back. With `keep` (the windows
+/// stay out of every capture) the plain capture is used.
 pub fn grab(
     windows: &[Handle],
     keep: bool,
@@ -57,9 +60,12 @@ pub fn grab(
     if !keep && !windows.is_empty() {
         let own = crate::capture::clip_global_rect(wanted)
             .ok()
-            .and_then(|at| Some((crate::magnifier::capture(at, windows)?, at)));
+            .and_then(|at| Some((sys::own_capture(at, windows)?, at)));
         if let Some((picture, at)) = own {
             return Ok((image::DynamicImage::ImageRgba8(picture), at));
+        }
+        if !sys::SWITCHABLE {
+            anyhow::bail!("capture without the translation windows failed");
         }
     }
     excluded(windows, keep, || {
@@ -148,6 +154,15 @@ mod sys {
         fn GetCurrentProcessId() -> u32;
     }
 
+    pub const SWITCHABLE: bool = true;
+
+    pub fn own_capture(
+        rect: crate::capture::rect::GlobalRect,
+        leave_out: &[Handle],
+    ) -> Option<image::RgbaImage> {
+        crate::magnifier::capture(rect, leave_out)
+    }
+
     const WDA_NONE: u32 = 0;
     const WDA_EXCLUDEFROMCAPTURE: u32 = 0x11;
 
@@ -232,6 +247,17 @@ mod sys {
 #[cfg(not(windows))]
 mod sys {
     use super::Handle;
+
+    /// macOS: content protection is set on the windows (Tauri), not
+    /// switched per capture. Elsewhere there is nothing to switch.
+    pub const SWITCHABLE: bool = false;
+
+    pub fn own_capture(
+        rect: crate::capture::rect::GlobalRect,
+        leave_out: &[Handle],
+    ) -> Option<image::RgbaImage> {
+        crate::macos_capture::capture(rect, leave_out)
+    }
 
     pub fn set(_windows: &[Handle], _excluded: bool) {}
 

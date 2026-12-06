@@ -119,6 +119,10 @@ sys-locale = "0.3.2"
 symphonia = { version = "0.6.1", default-features = false, features = ["aac", "isomp4", "mkv", "mp3", "flac", "wav", "ogg", "vorbis", "pcm", "adpcm", "alac", "aiff", "caf"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
+# Window number of a translation window (`NSWindow.windowNumber`), to
+# leave it out of MoonLens' own capture (src/macos_capture.rs). Already
+# in the tree through Tauri.
+objc2 = "0.6"
 llama-cpp-2 = { version = "0.1.161", default-features = false, optional = true, features = ["metal"] }
 
 # Vulkan on Windows and Linux: runs on NVIDIA, AMD and Intel GPUs through
