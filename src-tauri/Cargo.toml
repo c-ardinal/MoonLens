@@ -198,6 +198,8 @@ windows = { version = "0.62", features = [
     "Win32_Graphics_Dwm",
     # Time since the last user input (src/screen_text/uia.rs).
     "Win32_System_SystemInformation",
+    # Captures without the translation windows, for MoonLens alone (src/magnifier.rs).
+    "Win32_UI_Magnification",
     # GPU load and memory of this process for the performance overlay (src/perf.rs).
     "Win32_System_Performance",
 ] }

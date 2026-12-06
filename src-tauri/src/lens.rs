@@ -1632,9 +1632,7 @@ pub fn grab(
             h: wanted.h,
         };
         let windows = shield(app, registry, Some((id, covered)));
-        let result = lens_shield::excluded(&windows, hidden_from_captures(app), || {
-            capture::capture_global_rect_clipped(wanted)
-        });
+        let result = lens_shield::grab(&windows, hidden_from_captures(app), wanted);
         (result, windows)
     } else {
         // No content protection: hide the window for the moment of the
@@ -1665,10 +1663,7 @@ pub fn grab(
             // are left to OCR.
             let again = match (reported.is_empty(), EXCLUDED_FROM_CAPTURE) {
                 (false, true) => {
-                    lens_shield::excluded(&left_out, hidden_from_captures(app), || {
-                        capture::capture_global_rect_clipped(covered)
-                    })
-                    .ok()
+                    lens_shield::grab(&left_out, hidden_from_captures(app), covered).ok()
                 }
                 _ => None,
             };

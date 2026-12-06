@@ -457,6 +457,21 @@ pub fn capture_global_rect(x: i32, y: i32, w: u32, h: u32) -> Result<DynamicImag
 pub fn capture_global_rect_clipped(
     wanted: rect::GlobalRect,
 ) -> Result<(DynamicImage, rect::GlobalRect)> {
+    let (monitor, local, covered) = clip(wanted)?;
+    Ok((
+        capture_on(&monitor, local.x, local.y, local.w, local.h)?,
+        covered,
+    ))
+}
+
+/// The part of `wanted` that a clipped capture
+/// ([`capture_global_rect_clipped`]) takes: on the monitor showing most
+/// of it.
+pub fn clip_global_rect(wanted: rect::GlobalRect) -> Result<rect::GlobalRect> {
+    Ok(clip(wanted)?.2)
+}
+
+fn clip(wanted: rect::GlobalRect) -> Result<(Monitor, rect::LocalRect, rect::GlobalRect)> {
     let monitors = Monitor::all().context("list monitors")?;
     let bounds: Vec<rect::MonitorBounds> = monitors
         .iter()
@@ -471,7 +486,8 @@ pub fn capture_global_rect_clipped(
         .collect::<Result<_>>()?;
     let local = rect::to_local(&bounds, wanted).context("rect does not intersect any monitor")?;
     let monitor = monitors
-        .get(local.monitor_index)
+        .into_iter()
+        .nth(local.monitor_index)
         .context("monitor index out of range")?;
     let origin = bounds[local.monitor_index];
     let covered = rect::GlobalRect {
@@ -480,10 +496,7 @@ pub fn capture_global_rect_clipped(
         w: local.w,
         h: local.h,
     };
-    Ok((
-        capture_on(monitor, local.x, local.y, local.w, local.h)?,
-        covered,
-    ))
+    Ok((monitor, local, covered))
 }
 
 pub fn capture_primary_full() -> Result<DynamicImage> {

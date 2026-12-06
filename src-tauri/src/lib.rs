@@ -40,6 +40,7 @@ pub mod lens_drag;
 pub mod lens_fit;
 pub mod lens_shield;
 pub mod lens_text;
+pub mod magnifier;
 pub mod loaded_models;
 pub mod macos_permissions;
 pub mod media_audio;
