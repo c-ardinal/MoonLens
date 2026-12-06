@@ -152,3 +152,31 @@ fn translation_windows_stay_in_recordings_while_read() {
     let (kept, _) = lens_shield::grab(&[id], true, region).expect("plain capture");
     assert!(share(&kept.to_rgba8(), magenta) > 0.9);
 }
+
+#[test]
+#[ignore = "needs a desktop session, screen recording permission and Tk"]
+fn a_translation_window_over_the_bare_desktop_is_left_out() {
+    // Nothing of another program under the window: only the desktop.
+    let (x, y) = (X + W as i32 + 200, Y);
+    let magenta_window = show("#ff00ff", x, y, W, H);
+    let id = window_of(&magenta_window) as lens_shield::Handle;
+    std::thread::sleep(Duration::from_millis(500));
+    let region = GlobalRect { x, y, w: W, h: H };
+    let plain = capture_global_rect(x, y, W, H).unwrap().to_rgba8();
+    assert!(share(&plain, magenta) > 0.9, "the window must be on screen");
+    for round in 0..5 {
+        let (own, _) = lens_shield::grab(&[id], false, region).expect("own capture");
+        let own = own.to_rgba8();
+        if round == 0 {
+            eprintln!(
+                "desktop under the window: {:?}",
+                own.get_pixel(W / 2, H / 2).0
+            );
+        }
+        let m = share(&own, magenta);
+        assert!(
+            m < 0.01,
+            "round {round}: window in MoonLens' capture ({m:.3})"
+        );
+    }
+}

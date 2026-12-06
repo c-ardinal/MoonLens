@@ -9,6 +9,10 @@
 //! together from those pictures, bottom to top, with the translation
 //! windows left out, for MoonLens alone.
 //!
+//! The desktop under the windows comes from the wallpaper pixmap the
+//! desktop publishes (black without one): the root window's own pixels
+//! are the composed screen, translation windows included.
+//!
 //! The redirection lasts as long as MoonLens' connection (the process).
 //! Effects a compositor draws itself (shadows) are not in the picture.
 //! Wayland sessions have no such way: [`available`] is `false` there and
@@ -91,7 +95,7 @@ mod sys {
     use x11rb::connection::Connection;
     use x11rb::protocol::composite::{ConnectionExt as _, Redirect};
     use x11rb::protocol::render::{
-        ConnectionExt as _, CreatePictureAux, PictOp, Pictformat, Picture,
+        self, ConnectionExt as _, CreatePictureAux, PictOp, Pictformat, Picture,
     };
     use x11rb::protocol::xproto::*;
     use x11rb::rust_connection::RustConnection;
@@ -246,34 +250,79 @@ mod sys {
         result
     }
 
+    /// The wallpaper pixmap a desktop or wallpaper setter published on the
+    /// root (`_XROOTPMAP_ID`, `ESETROOT_PMAP_ID`), at the root's depth.
+    fn wallpaper(s: &State) -> anyhow::Result<Option<Pixmap>> {
+        let c = &s.conn;
+        for name in [&b"_XROOTPMAP_ID"[..], b"ESETROOT_PMAP_ID"] {
+            let atom = c.intern_atom(true, name)?.reply()?.atom;
+            if atom == x11rb::NONE {
+                continue;
+            }
+            let prop = c
+                .get_property(false, s.root, atom, AtomEnum::PIXMAP, 0, 1)?
+                .reply()?;
+            let Some(pixmap) = prop.value32().and_then(|mut v| v.next()) else {
+                continue;
+            };
+            let fits = c
+                .get_geometry(pixmap)?
+                .reply()
+                .is_ok_and(|g| g.depth == s.depth);
+            if pixmap != x11rb::NONE && fits {
+                return Ok(Some(pixmap));
+            }
+        }
+        Ok(None)
+    }
+
     /// Paint the desktop and every top-level window but `skip` into
     /// `target` (the size of `rect`).
     fn paint(s: &State, rect: GlobalRect, skip: &[Window], target: Picture) -> anyhow::Result<()> {
         let c = &s.conn;
         let (w, h) = (rect.w as u16, rect.h as u16);
-        // The desktop: the root's own content, its children left out.
-        let root_pic: Picture = c.generate_id()?;
-        c.render_create_picture(
-            root_pic,
-            s.root,
-            s.root_format,
-            &CreatePictureAux::new().subwindowmode(SubwindowMode::CLIP_BY_CHILDREN),
-        )?;
-        c.render_composite(
+        // The desktop: the wallpaper pixmap desktops publish on the root,
+        // black without one. Not the root window itself: under the
+        // redirection its pixels are the screen, every window included.
+        c.render_fill_rectangles(
             PictOp::SRC,
-            root_pic,
-            x11rb::NONE,
             target,
-            rect.x as i16,
-            rect.y as i16,
-            0,
-            0,
-            0,
-            0,
-            w,
-            h,
+            render::Color {
+                red: 0,
+                green: 0,
+                blue: 0,
+                alpha: 0xffff,
+            },
+            &[Rectangle {
+                x: 0,
+                y: 0,
+                width: w,
+                height: h,
+            }],
         )?;
-        c.render_free_picture(root_pic)?;
+        if let Some(wallpaper) = wallpaper(s)? {
+            let pic: Picture = c.generate_id()?;
+            if c.render_create_picture(pic, wallpaper, s.root_format, &CreatePictureAux::new())?
+                .check()
+                .is_ok()
+            {
+                c.render_composite(
+                    PictOp::SRC,
+                    pic,
+                    x11rb::NONE,
+                    target,
+                    rect.x as i16,
+                    rect.y as i16,
+                    0,
+                    0,
+                    0,
+                    0,
+                    w,
+                    h,
+                )?;
+                c.render_free_picture(pic)?;
+            }
+        }
         // Bottom to top, as the server stacks them.
         let children = c.query_tree(s.root)?.reply()?.children;
         let mut asked = Vec::new();
