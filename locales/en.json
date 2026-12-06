@@ -835,7 +835,7 @@
   "settings:short_lower_delay_long_more_context_and": "Short: lower delay. Long: more context and steadier translations.",
   "settings:shortcuts": "Shortcuts",
   "settings:show_in_captures": "Show in captures",
-  "settings:show_translation_windows_in_screenshots_and": "Show translation windows in screenshots and recordings. Off: always excluded. Windows only.",
+  "settings:show_translation_windows_in_screenshots_and": "Show translation windows in screenshots and recordings. Off: always excluded. Not available on Linux.",
   "settings:shows_the_saved_translation_at_once_when": "Shows the saved translation at once when the same source text reappears (kept across restarts, stored on this device only). Text affected by a change of translation model, style or glossary is translated again automatically. When off: discarded on exit.",
   "settings:shows_the_source_above_the_translation": "Shows the source above the translation.",
   "settings:small_20px": "Small (20px)",

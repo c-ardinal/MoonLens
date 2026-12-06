@@ -119,6 +119,10 @@ sys-locale = "0.3.2"
 symphonia = { version = "0.6.1", default-features = false, features = ["aac", "isomp4", "mkv", "mp3", "flac", "wav", "ogg", "vorbis", "pcm", "adpcm", "alac", "aiff", "caf"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
+# Window number of a translation window (`NSWindow.windowNumber`), to
+# leave it out of MoonLens' own capture (src/macos_capture.rs). Already
+# in the tree through Tauri.
+objc2 = "0.6"
 llama-cpp-2 = { version = "0.1.161", default-features = false, optional = true, features = ["metal"] }
 
 # Vulkan on Windows and Linux: runs on NVIDIA, AMD and Intel GPUs through
@@ -132,9 +136,13 @@ llama-cpp-2 = { version = "0.1.161", default-features = false, optional = true, 
 
 # Pointer position for click-through lens windows: tao's cursor position
 # on Linux is the last one its own windows saw, stale once the window lets
-# the mouse through, so the X server is asked directly.
+# the mouse through, so the X server is asked directly. Composite and
+# Render: captures without the translation windows (src/x11_capture.rs),
+# which need their X window ids (raw-window-handle, already in the tree
+# through Tauri).
 [target.'cfg(target_os = "linux")'.dependencies]
-x11rb = "0.13"
+x11rb = { version = "0.13", features = ["composite", "render"] }
+raw-window-handle = "0.6"
 
 [features]
 default = ["audio", "ocrs-engine", "ocr-onnx", "local-llm", "local-asr"]
