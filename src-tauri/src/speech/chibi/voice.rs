@@ -12,6 +12,12 @@ use super::text::{self, Symbols, Utterance};
 /// `Speaker.utterances` leaves it.
 const TOKEN_MARGIN: usize = 12;
 
+/// A piece of a sentence and how it is pronounced.
+pub struct Piece {
+    pub text: String,
+    pub utterance: Utterance,
+}
+
 /// The models' files.
 pub struct Files<'a> {
     /// chibi-tts GGUF.
@@ -66,15 +72,15 @@ impl Synth {
         text::sentences(&text::finished(text))
     }
 
-    /// A sentence's utterances: one, or more where it has more phonemes
+    /// A sentence's pieces: one, or more where it has more phonemes
     /// than the model takes. Empty when it holds nothing to pronounce.
-    pub fn utterances(&self, sentence: &str) -> Vec<Utterance> {
+    pub fn pieces(&self, sentence: &str) -> Vec<Piece> {
         let normal: String = sentence.nfkc().collect();
         let normal = self.words.substitute(normal.trim());
         let split = || {
             text::shorter(sentence)
                 .iter()
-                .flat_map(|part| self.utterances(part))
+                .flat_map(|part| self.pieces(part))
                 .collect()
         };
         // chibi-yomi refuses a sentence longer than its positions.
@@ -89,8 +95,37 @@ impl Synth {
             });
         match utterance {
             None => Vec::new(),
-            Some(u) if u.ids.len() + TOKEN_MARGIN <= self.tts.config.max_tokens => vec![u],
+            Some(u) if u.ids.len() + TOKEN_MARGIN <= self.tts.config.max_tokens => vec![Piece {
+                text: sentence.to_string(),
+                utterance: u,
+            }],
             Some(_) => split(),
+        }
+    }
+
+    /// Speaks `piece`, handing its samples to `out`. A piece the model
+    /// refuses in one go (more frames than it makes, at a slow speed) is
+    /// split and spoken in parts. Returns false once `out` does.
+    pub fn speak(
+        &self,
+        piece: &Piece,
+        voice: usize,
+        speed: f32,
+        out: &mut dyn FnMut(Vec<f32>) -> bool,
+    ) -> bool {
+        match self.synthesize(&piece.utterance, voice, speed) {
+            Ok(audio) => out(audio),
+            Err(e) => {
+                let parts: Vec<Piece> = text::shorter(&piece.text)
+                    .iter()
+                    .flat_map(|part| self.pieces(part))
+                    .collect();
+                if parts.is_empty() {
+                    tracing::warn!("speech: {e:#}");
+                    return true;
+                }
+                parts.iter().all(|part| self.speak(part, voice, speed, out))
+            }
         }
     }
 

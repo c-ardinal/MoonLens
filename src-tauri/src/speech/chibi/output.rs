@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use anyhow::{anyhow, Context, Result};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-use cpal::{FromSample, SampleFormat, SizedSample, StreamConfig};
+use cpal::{FromSample, SampleFormat, SizedSample, StreamConfig, StreamError};
 use parking_lot::Mutex;
 
 #[derive(Default)]
@@ -20,6 +20,23 @@ struct Queue {
     closed: AtomicBool,
     /// Closed and played to the end.
     done: AtomicBool,
+    /// The device went away: nothing more will be played.
+    lost: AtomicBool,
+}
+
+impl Queue {
+    fn ended(&self) -> bool {
+        self.done.load(Ordering::SeqCst) || self.lost.load(Ordering::SeqCst)
+    }
+
+    /// A stream error. Only a device that is gone ends the playback; the
+    /// stream goes on after the others (an underrun and the like).
+    fn failed(&self, e: &StreamError) {
+        tracing::warn!("speech: output stream error: {e}");
+        if matches!(e, StreamError::DeviceNotAvailable) {
+            self.lost.store(true, Ordering::SeqCst);
+        }
+    }
 }
 
 /// Writes mono samples, at [`Feed::rate`], into a playback.
@@ -99,9 +116,10 @@ impl Playback {
         }
     }
 
-    /// Everything written was played and the feed is closed.
+    /// Everything written was played and the feed is closed, or the
+    /// device is gone.
     pub fn finished(&self) -> bool {
-        self.queue.done.load(Ordering::SeqCst)
+        self.queue.ended()
     }
 }
 
@@ -111,7 +129,7 @@ fn build<T: SizedSample + FromSample<f32>>(
     channels: usize,
     queue: &Arc<Queue>,
 ) -> Result<cpal::Stream> {
-    let queue = queue.clone();
+    let (queue, errors) = (queue.clone(), queue.clone());
     let stream = device.build_output_stream(
         config,
         move |data: &mut [T], _| {
@@ -123,7 +141,7 @@ fn build<T: SizedSample + FromSample<f32>>(
                 queue.done.store(true, Ordering::SeqCst);
             }
         },
-        |e| tracing::warn!("speech: output stream error: {e}"),
+        move |e| errors.failed(&e),
         None,
     )?;
     Ok(stream)
@@ -157,6 +175,19 @@ mod tests {
         assert_eq!(resample(&input, 24_000, 48_000).len(), 48_000);
         assert_eq!(resample(&input, 24_000, 44_100).len(), 44_100);
         assert_eq!(resample(&input, 24_000, 24_000).len(), 24_000);
+    }
+
+    #[test]
+    fn a_lost_device_ends_the_playback() {
+        let queue = Queue::default();
+        queue.failed(&StreamError::BackendSpecific {
+            err: cpal::BackendSpecificError {
+                description: "underrun".into(),
+            },
+        });
+        assert!(!queue.ended());
+        queue.failed(&StreamError::DeviceNotAvailable);
+        assert!(queue.ended());
     }
 
     #[test]

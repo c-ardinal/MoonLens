@@ -101,18 +101,19 @@ fn produce(
     feed: &Feed,
     stop: &AtomicBool,
 ) {
+    let mut out = |audio: Vec<f32>| {
+        if stop.load(Ordering::SeqCst) {
+            return false;
+        }
+        let mut audio = resample(&audio, synth.sample_rate(), feed.rate());
+        audio.iter_mut().for_each(|v| *v *= tuning.volume);
+        feed.push(&audio);
+        true
+    };
     for sentence in Synth::sentences(text) {
-        for utterance in synth.utterances(&sentence) {
-            if stop.load(Ordering::SeqCst) {
+        for piece in synth.pieces(&sentence) {
+            if stop.load(Ordering::SeqCst) || !synth.speak(&piece, voice, tuning.rate, &mut out) {
                 return;
-            }
-            match synth.synthesize(&utterance, voice, tuning.rate) {
-                Ok(audio) => {
-                    let mut audio = resample(&audio, synth.sample_rate(), feed.rate());
-                    audio.iter_mut().for_each(|v| *v *= tuning.volume);
-                    feed.push(&audio);
-                }
-                Err(e) => tracing::warn!("speech: {e:#}"),
             }
         }
     }
@@ -177,8 +178,8 @@ mod tests {
         for voice in 0..synth.voices().len() {
             let audio: Vec<f32> = sentences
                 .iter()
-                .flat_map(|s| synth.utterances(s))
-                .flat_map(|u| synth.synthesize(&u, voice, 1.0).unwrap())
+                .flat_map(|s| synth.pieces(s))
+                .flat_map(|p| synth.synthesize(&p.utterance, voice, 1.0).unwrap())
                 .collect();
             let seconds = audio.len() as f32 / synth.sample_rate() as f32;
             assert!((1.5..10.0).contains(&seconds), "{seconds} s");
@@ -190,7 +191,7 @@ mod tests {
     #[test]
     fn faster_speech_is_shorter() {
         let synth = shared().expect("models load");
-        let u = &synth.utterances("ありがとうございます。")[0];
+        let u = &synth.pieces("ありがとうございます。")[0].utterance;
         let normal = synth.synthesize(u, 0, 1.0).unwrap().len();
         let fast = synth.synthesize(u, 0, 1.5).unwrap().len();
         assert!(fast < normal * 4 / 5, "{fast} against {normal}");
@@ -225,6 +226,32 @@ mod tests {
     }
 
     #[test]
+    fn a_sentence_too_long_to_speak_slowly_is_spoken_in_parts() {
+        // Fits the model's tokens, but not its frames at half speed.
+        let synth = shared().expect("models load");
+        let text = format!("{}。", "今日はいい天気ですね".repeat(15));
+        let feed = Feed::detached(24_000);
+        produce(
+            synth,
+            &text,
+            0,
+            &tuning(1.0),
+            &feed,
+            &AtomicBool::new(false),
+        );
+        let normal = feed.written().0.len();
+        let feed = Feed::detached(24_000);
+        let half = Tuning {
+            rate: 0.5,
+            ..tuning(1.0)
+        };
+        produce(synth, &text, 0, &half, &feed, &AtomicBool::new(false));
+        let slow = feed.written().0.len();
+        assert!(normal > 0);
+        assert!(slow > normal * 3 / 2, "{slow} vs {normal}");
+    }
+
+    #[test]
     fn a_stop_ends_the_synthesis() {
         let synth = shared().expect("models load");
         let feed = Feed::detached(24_000);
@@ -242,7 +269,7 @@ mod tests {
     #[test]
     fn english_words_and_numbers_are_read() {
         let synth = shared().expect("models load");
-        assert!(!synth.utterances("GitHubで2026年に公開。").is_empty());
-        assert!(synth.utterances("。").is_empty());
+        assert!(!synth.pieces("GitHubで2026年に公開。").is_empty());
+        assert!(synth.pieces("。").is_empty());
     }
 }
