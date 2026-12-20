@@ -81,7 +81,7 @@
             <option value={e.lang}>{e.lang}</option>
           {/if}
           {#each SOURCE_LANGUAGES as l (l.code)}
-            <option value={l.code}>{t(l.label)}</option>
+            <option value={l.code}>{l.name}</option>
           {/each}
         </select>
         <button

@@ -484,7 +484,7 @@
           aria-label={t('common:to')}
         >
           {#each LANGUAGES as l (l.code)}
-            <option value={l.code}>{t(l.label)}</option>
+            <option value={l.code}>{l.name}</option>
           {/each}
         </select>
       </label>

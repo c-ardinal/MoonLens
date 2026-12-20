@@ -28,7 +28,7 @@
   import { Speaker } from '$lib/speech.svelte';
 
   /** label は文言のキー ID（表示時に `t()` で取得）。 */
-  const SOURCE_LANGS = [{ code: 'auto', label: 'common:detect' }, ...SOURCE_LANGUAGES];
+  const SOURCE_LANGS = $derived([{ code: 'auto', name: t('common:detect') }, ...SOURCE_LANGUAGES]);
   const TARGET_LANGS = LANGUAGES;
 
   const PAIR_KEY = 'moonlens.translate.pair';
@@ -352,7 +352,7 @@
         onchange={onLangChange}
       >
         {#each SOURCE_LANGS as l (l.code)}
-          <option value={l.code}>{t(l.label)}</option>
+          <option value={l.code}>{l.name}</option>
         {/each}
       </select>
     </label>
@@ -373,7 +373,7 @@
         onchange={onLangChange}
       >
         {#each TARGET_LANGS as l (l.code)}
-          <option value={l.code}>{t(l.label)}</option>
+          <option value={l.code}>{l.name}</option>
         {/each}
       </select>
     </label>

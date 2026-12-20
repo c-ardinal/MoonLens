@@ -24,7 +24,7 @@ import {
   X
 } from 'lucide-svelte';
 import { t, textEm } from '$lib/i18n';
-import { LANGUAGES, languageLabel } from '$lib/lens-overlay';
+import { LANGUAGES, languageAutonym } from '$lib/lens-overlay';
 
 /** 常時表示（縦メニューへ収納しない）の保持順位。 */
 export const ALWAYS = Number.POSITIVE_INFINITY;
@@ -260,9 +260,9 @@ export function languageItem(
   const list =
     options ??
     [
-      ...(LANGUAGES.some((l) => l.code === value) ? [] : [{ value, label: languageLabel(value) }]),
-      ...LANGUAGES.map((l) => ({ value: l.code, label: t(l.label) }))
+      ...(LANGUAGES.some((l) => l.code === value) ? [] : [{ value, label: languageAutonym(value) }]),
+      ...LANGUAGES.map((l) => ({ value: l.code, label: l.name }))
     ];
-  const shown = list.find((o) => o.value === value)?.label ?? languageLabel(value);
+  const shown = list.find((o) => o.value === value)?.label ?? languageAutonym(value);
   return { kind: 'select', key, ...place, icon: Languages, label, value, options: list, widthEm: textEm(shown), onchange, prefix };
 }
