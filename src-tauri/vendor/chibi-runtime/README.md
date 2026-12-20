@@ -24,6 +24,10 @@ one thread.
 
 Lines changed for MoonLens are marked `MoonLens:` in the source.
 
+`rustfmt.toml` turns rustfmt off for this directory: the source is not
+rustfmt-formatted upstream, and keeping its layout keeps diffs against
+upstream small.
+
 ## Models (`models/`)
 
 Compiled into the app (`include_bytes!` in `src/speech/chibi/model.rs`).
