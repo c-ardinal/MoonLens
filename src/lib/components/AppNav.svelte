@@ -81,49 +81,22 @@
   const current = $derived(items.findIndex((item) => active(item.href)));
   /** 初期設定の完了まで画面遷移の要素を非表示。 */
   const shown = $derived(setupGate.locked ? [] : items);
-
-  /**
-   * アイコン表示：文言のタブの全幅が欄の幅を超過（見切れ）する場合。
-   * 判定は文言表示時の幅（`--text-tab-w`）基準のため、アイコン表示への切替後も判定結果は不変。
-   */
-  let tabsEl: HTMLUListElement | undefined = $state();
-  let tabsWidth = $state(0);
-  let compact = $state(false);
-  $effect(() => {
-    if (!tabsEl) return;
-    const ro = new ResizeObserver(() => (tabsWidth = tabsEl?.clientWidth ?? 0));
-    ro.observe(tabsEl);
-    return () => ro.disconnect();
-  });
-  $effect(() => {
-    void t('common:home'); // 表示言語の切替（タブ幅の変化）へ追従
-    void shown.length;
-    if (!tabsEl || !tabsWidth) return;
-    const css = getComputedStyle(tabsEl);
-    const n = shown.length;
-    const need = n * parseFloat(css.getPropertyValue('--text-tab-w')) + (n - 1) * parseFloat(css.columnGap) + parseFloat(css.paddingLeft);
-    compact = tabsWidth < need;
-  });
 </script>
 
 <nav class="sticky top-0 z-30" aria-label={t('app-nav:main_menu')} data-tauri-drag-region>
   <div class="bar" data-tauri-drag-region>
     <a href={setupGate.locked ? undefined : '/'} class="logo" aria-label={t('app-nav:moonlens_home')}><PixelLogo /></a>
-    <ul class="tabs" class:compact bind:this={tabsEl} data-tauri-drag-region>
+    <ul class="tabs" data-tauri-drag-region>
       {#each shown as item (item.href)}
         <li>
           <a
             href={item.href}
             aria-current={active(item.href) ? 'page' : undefined}
             class="px-chip"
-            title={compact ? t(item.label) : undefined}
-            aria-label={compact ? t(item.label) : undefined}
+            title={t(item.label)}
+            aria-label={t(item.label)}
           >
-            {#if compact}
-              <item.icon class="h-6 w-6" aria-hidden="true" />
-            {:else}
-              {t(item.label)}
-            {/if}
+            <item.icon class="h-6 w-6" aria-hidden="true" />
           </a>
         </li>
       {/each}
@@ -191,17 +164,9 @@
     padding: 0 var(--ml-sp-3);
     background: none;
   }
-  /* 画面切替タブ：等幅で整列（括弧カーソルの移動量は幅＋間隔の整数倍） */
+  /* 画面切替タブ：アイコンのみ（項目名はホバー時に表示）。表示言語に依存しない等幅で整列
+     （括弧カーソルの移動量は幅＋間隔の整数倍） */
   .tabs {
-    --text-tab-w: 124px;
-    --tab-w: var(--text-tab-w);
-  }
-  /* 英語表示：文字数の多い文言（Settings 等）用にタブ幅を拡大 */
-  :global(html[lang='en']) .tabs {
-    --text-tab-w: 156px;
-  }
-  /* アイコン表示（文言の見切れ時）：アイコン＋左右の余白の幅 */
-  .tabs.compact {
     --tab-w: 56px;
   }
   .tabs .px-chip {
