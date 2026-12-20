@@ -7,7 +7,7 @@
   import { getCurrentWindow } from '@tauri-apps/api/window';
   import { onDestroy, onMount } from 'svelte';
   import { getSettings, hideMain, onSettingsChanged } from '$lib/ipc';
-  import { languageLabel } from '$lib/lens-overlay';
+  import { languageAutonym } from '$lib/lens-overlay';
   import { setupGate } from '$lib/setup-gate.svelte';
 
   // The main window is frameless: this bar is its title bar (drag to
@@ -40,9 +40,9 @@
     { href: '/settings/', label: 'common:settings' }
   ];
 
-  /** 翻訳先言語（ライブ字幕・画面翻訳の共通設定）。 */
+  /** 翻訳先言語（ライブ字幕・画面翻訳の共通設定）。言語名は自称（表示言語に非依存）。 */
   let targetCode = $state('');
-  const target = $derived(targetCode ? languageLabel(targetCode) || targetCode : '');
+  const target = $derived(targetCode ? languageAutonym(targetCode) : '');
   const apply = (s: Settings) => {
     targetCode = s?.subtitle?.target_language ?? '';
   };
