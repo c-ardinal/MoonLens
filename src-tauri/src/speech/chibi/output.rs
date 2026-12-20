@@ -1,0 +1,166 @@
+//! Playback of synthesized speech through the default output device.
+//!
+//! The samples are written into a queue from any thread ([`Feed`]);
+//! the device's callback plays them, and silence while the queue is
+//! empty, until the feed is closed and the queue has run dry.
+
+use std::collections::VecDeque;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+
+use anyhow::{anyhow, Context, Result};
+use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+use cpal::{FromSample, SampleFormat, SizedSample, StreamConfig};
+use parking_lot::Mutex;
+
+#[derive(Default)]
+struct Queue {
+    samples: Mutex<VecDeque<f32>>,
+    /// Nothing more will be written.
+    closed: AtomicBool,
+    /// Closed and played to the end.
+    done: AtomicBool,
+}
+
+/// Writes mono samples, at [`Feed::rate`], into a playback.
+#[derive(Clone)]
+pub struct Feed {
+    queue: Arc<Queue>,
+    rate: u32,
+}
+
+impl Feed {
+    pub fn rate(&self) -> u32 {
+        self.rate
+    }
+
+    pub fn push(&self, mono: &[f32]) {
+        self.queue.samples.lock().extend(mono);
+    }
+
+    /// Nothing more follows: the playback ends once what was written is
+    /// played.
+    pub fn close(&self) {
+        self.queue.closed.store(true, Ordering::SeqCst);
+    }
+
+    /// A feed that no device plays, and what was written into it.
+    #[cfg(test)]
+    pub fn detached(rate: u32) -> Self {
+        Self {
+            queue: Arc::default(),
+            rate,
+        }
+    }
+
+    #[cfg(test)]
+    pub fn written(&self) -> (Vec<f32>, bool) {
+        let samples = self.queue.samples.lock().iter().copied().collect();
+        (samples, self.queue.closed.load(Ordering::SeqCst))
+    }
+}
+
+/// An open output stream. Dropping it stops the sound at once.
+pub struct Playback {
+    queue: Arc<Queue>,
+    rate: u32,
+    _stream: cpal::Stream,
+}
+
+impl Playback {
+    pub fn open() -> Result<Self> {
+        let device = cpal::default_host()
+            .default_output_device()
+            .context("no output device")?;
+        let config = device.default_output_config().context("no output format")?;
+        let rate = config.sample_rate().0;
+        let channels = usize::from(config.channels()).max(1);
+        let format = config.sample_format();
+        let config: StreamConfig = config.into();
+        let queue = Arc::new(Queue::default());
+        let stream = match format {
+            SampleFormat::F32 => build::<f32>(&device, &config, channels, &queue)?,
+            SampleFormat::I16 => build::<i16>(&device, &config, channels, &queue)?,
+            SampleFormat::U16 => build::<u16>(&device, &config, channels, &queue)?,
+            other => return Err(anyhow!("unsupported sample format {other:?}")),
+        };
+        stream.play()?;
+        Ok(Self {
+            queue,
+            rate,
+            _stream: stream,
+        })
+    }
+
+    pub fn feed(&self) -> Feed {
+        Feed {
+            queue: self.queue.clone(),
+            rate: self.rate,
+        }
+    }
+
+    /// Everything written was played and the feed is closed.
+    pub fn finished(&self) -> bool {
+        self.queue.done.load(Ordering::SeqCst)
+    }
+}
+
+fn build<T: SizedSample + FromSample<f32>>(
+    device: &cpal::Device,
+    config: &StreamConfig,
+    channels: usize,
+    queue: &Arc<Queue>,
+) -> Result<cpal::Stream> {
+    let queue = queue.clone();
+    let stream = device.build_output_stream(
+        config,
+        move |data: &mut [T], _| {
+            let mut samples = queue.samples.lock();
+            for frame in data.chunks_mut(channels) {
+                frame.fill(T::from_sample(samples.pop_front().unwrap_or(0.0)));
+            }
+            if samples.is_empty() && queue.closed.load(Ordering::SeqCst) {
+                queue.done.store(true, Ordering::SeqCst);
+            }
+        },
+        |e| tracing::warn!("speech: output stream error: {e}"),
+        None,
+    )?;
+    Ok(stream)
+}
+
+/// `input` at `from` Hz -> at `to` Hz, by linear interpolation.
+pub fn resample(input: &[f32], from: u32, to: u32) -> Vec<f32> {
+    if from == to || input.is_empty() || from == 0 || to == 0 {
+        return input.to_vec();
+    }
+    let count = (input.len() as u64 * u64::from(to) / u64::from(from)) as usize;
+    (0..count)
+        .map(|i| {
+            let at = i as f64 * f64::from(from) / f64::from(to);
+            let k = at as usize;
+            let frac = (at - k as f64) as f32;
+            let a = input[k];
+            let b = input.get(k + 1).copied().unwrap_or(a);
+            a + (b - a) * frac
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resample_keeps_the_length_in_time() {
+        let input = vec![0.0; 24_000];
+        assert_eq!(resample(&input, 24_000, 48_000).len(), 48_000);
+        assert_eq!(resample(&input, 24_000, 44_100).len(), 44_100);
+        assert_eq!(resample(&input, 24_000, 24_000).len(), 24_000);
+    }
+
+    #[test]
+    fn resample_interpolates_between_samples() {
+        assert_eq!(resample(&[0.0, 1.0], 1, 2), [0.0, 0.5, 1.0, 1.0]);
+    }
+}

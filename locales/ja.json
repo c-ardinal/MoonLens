@@ -943,7 +943,7 @@
   "speech:read_translation_aloud": "訳文を読上",
   "speech:sample": "MoonLens の読上音声の試聴。",
   "speech:sample_language": "ja",
-  "speech:section_description": "訳文を OS の音声合成で読上。読上の ON／OFF はウィンドウ単位（各ウィンドウのタイトルバー）。",
+  "speech:section_description": "訳文を音声合成で読上（日本語は内蔵音声、他言語は OS の音声）。読上の ON／OFF はウィンドウ単位（各ウィンドウのタイトルバー）。",
   "speech:stop_reading": "読上停止",
   "speech:times": "倍",
   "speech:unavailable_for_whole_pc": "読上不可：音源が PC 全体・マイクの場合、読上音声を再認識。音源をアプリ単位へ変更",

@@ -1,9 +1,11 @@
-//! Read-aloud of translations with the speech synthesis of the OS.
+//! Read-aloud of translations.
 //!
-//! Fully local: Windows speaks through its installed voices
+//! Fully local: Japanese is spoken by MoonLens' own voices
+//! ([`chibi`]: small models on the CPU, so nothing competes with
+//! translation for the GPU or its memory); other languages by the
+//! speech synthesis of the OS: Windows through its installed voices
 //! (`Windows.Media.SpeechSynthesis`), macOS through `say`, Linux
-//! through Speech Dispatcher. No model of MoonLens' own is loaded, so
-//! nothing competes with translation for the GPU or its memory.
+//! through Speech Dispatcher ([`routed`]).
 //!
 //! A window asks for its text to be spoken ([`speak`]); one worker
 //! thread, started on first use, speaks the requests in turn
@@ -17,8 +19,12 @@
 //! ([`Host::blocked`]), or its recognition would transcribe and
 //! translate what MoonLens says, and read that aloud in turn.
 
+#[cfg(feature = "audio")]
+pub mod chibi;
 mod command;
 pub mod pace;
+#[cfg_attr(not(feature = "audio"), allow(dead_code))]
+mod routed;
 #[cfg(windows)]
 mod winrt;
 
@@ -419,13 +425,24 @@ impl Host for AppHost {
 }
 
 #[cfg(windows)]
-fn engine() -> impl Engine {
+fn os_engine() -> impl Engine {
     winrt::WindowsEngine::default()
 }
 
 #[cfg(not(windows))]
-fn engine() -> impl Engine {
+fn os_engine() -> impl Engine {
     command::CommandEngine::default()
+}
+
+#[cfg(feature = "audio")]
+fn engine() -> impl Engine {
+    routed::Routed::new(chibi::ChibiEngine::default(), os_engine())
+}
+
+/// Without an audio output of MoonLens' own, only the OS speaks.
+#[cfg(not(feature = "audio"))]
+fn engine() -> impl Engine {
+    os_engine()
 }
 
 impl SpeechService {

@@ -943,7 +943,7 @@
   "speech:read_translation_aloud": "Read translation aloud",
   "speech:sample": "This is the MoonLens read-aloud voice.",
   "speech:sample_language": "en",
-  "speech:section_description": "Speaks translations with the speech synthesis of the OS. Turned on per window, from each window's title bar.",
+  "speech:section_description": "Speaks translations: Japanese with MoonLens' built-in voices, other languages with the speech synthesis of the OS. Turned on per window, from each window's title bar.",
   "speech:stop_reading": "Stop reading",
   "speech:times": "×",
   "speech:unavailable_for_whole_pc": "Read aloud unavailable: with the whole PC or the microphone as the source, the speech would be recognized again. Choose an app as the source",

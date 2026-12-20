@@ -1,2 +1,5 @@
 # 認識辞書：1 行 1 文字（空白文字のみの行を含む）。改行・空白の変換は不可。
 src-tauri/src/providers/ocr_dicts/*.txt -text
+
+# chibi-tts / chibi-yomi の同梱モデル：バイト列のまま保持（SHA-256 固定）。
+src-tauri/vendor/chibi-runtime/models/* -text

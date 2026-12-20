@@ -88,6 +88,12 @@ rqrr = "0.7"
 
 # audio
 cpal = { version = "0.15", optional = true }
+# Japanese read-aloud of MoonLens' own (chibi-yomi + chibi-tts, vendored;
+# see vendor/chibi-runtime/README.md).
+chibi-core = { path = "vendor/chibi-runtime/core", optional = true }
+chibi-tts = { path = "vendor/chibi-runtime/tts", optional = true }
+chibi-yomi = { path = "vendor/chibi-runtime/yomi", optional = true }
+unicode-normalization = { version = "0.1", optional = true }
 
 # Composite window for stream capture (Windows; a stub elsewhere).
 moonlens-stream = { path = "crates/stream" }
@@ -152,7 +158,7 @@ local-llm = ["dep:llama-cpp-2", "dep:minijinja", "dep:minijinja-contrib"]
 local-asr = ["local-llm", "dep:llama-cpp-sys-2"]
 llm-vulkan = ["local-llm", "llama-cpp-2/vulkan"]
 llm-cuda = ["local-llm", "llama-cpp-2/cuda"]
-audio = ["dep:cpal"]
+audio = ["dep:cpal", "dep:chibi-core", "dep:chibi-tts", "dep:chibi-yomi", "dep:unicode-normalization"]
 ocrs-engine = ["dep:ocrs", "dep:rten", "dep:rten-tensor"]
 # PP-OCR on ONNX Runtime (CPU, and DirectML on Windows) beside rten.
 ocr-onnx = ["ocrs-engine", "dep:ort"]
