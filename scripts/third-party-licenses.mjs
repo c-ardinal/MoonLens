@@ -7,7 +7,8 @@
 //     (config: src-tauri/about.toml; install with `cargo install cargo-about`)
 //   * llama.cpp / ggml          — vendored by llama-cpp-sys-2, its own
 //                                 LICENSE file is not a crate licence
-//   * whisper.cpp, Silero VAD   — vendored in src-tauri/vendor
+//   * whisper.cpp, Silero VAD,  — vendored in src-tauri/vendor
+//     chibi-runtime + chibi-tts / chibi-yomi models
 //   * DotGothic16 font          — static/fonts
 //   * npm runtime dependencies  — the non-dev packages in package-lock.json
 //                                 (bundled into the webview JS)
@@ -74,6 +75,7 @@ if (sys) {
 for (const [name, file, id] of [
   ['whisper.cpp (MIT)', 'whisper.cpp/LICENSE', 'whisper.cpp'],
   ['Silero VAD (MIT)', 'silero-vad/LICENSE', 'Silero VAD v6.2.0 (ggml)'],
+  ['chibi-runtime, chibi-tts, chibi-yomi (Apache-2.0)', 'chibi-runtime/LICENSE', 'chibi-runtime, chibi-tts / chibi-yomi models'],
 ]) {
   const lic = join(tauriDir, 'vendor', file);
   if (existsSync(lic)) extra.push({ name, text: readFileSync(lic, 'utf8'), crates: [id] });
