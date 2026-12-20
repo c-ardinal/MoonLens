@@ -18,8 +18,9 @@ const { url, close } = await serve(rest[0] ?? 'build');
 
 /** 日本語の文言（ja.json）：`{name}` は任意の文字列と一致。指定言語の文言と同一の項目は対象外。 */
 const SOURCE = dict('ja');
-// 言語名の自称（表示言語の選択肢「日本語」）は全言語で同一表示のため対象外
-const KEYS = [...new Set(Object.keys(SOURCE).filter((k) => DICT[k] !== SOURCE[k] && /[ぁ-ゖァ-ヺ一-鿿]/.test(SOURCE[k])).map((k) => SOURCE[k]))].filter((v) => v !== SOURCE['@language']);
+// 言語名の自称（表示言語・翻訳言語の選択肢「日本語」「やさしい日本語」）は全言語で同一表示のため対象外
+const AUTONYMS = [SOURCE['@language'], SOURCE['language:japanese'], SOURCE['language:easy_japanese']];
+const KEYS = [...new Set(Object.keys(SOURCE).filter((k) => DICT[k] !== SOURCE[k] && /[ぁ-ゖァ-ヺ一-鿿]/.test(SOURCE[k])).map((k) => SOURCE[k]))].filter((v) => !AUTONYMS.includes(v));
 
 /** ページ内の計測：表示中の文言から、辞書の原文と一致するものを列挙。 */
 const MEASURE = ([keys, lang]) => {
