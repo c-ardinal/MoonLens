@@ -759,6 +759,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "chibi-core"
+version = "0.1.0"
+
+[[package]]
+name = "chibi-tts"
+version = "0.1.0"
+dependencies = [
+ "chibi-core",
+]
+
+[[package]]
+name = "chibi-yomi"
+version = "0.1.0"
+dependencies = [
+ "chibi-core",
+]
+
+[[package]]
 name = "chrono"
 version = "0.4.45"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3659,6 +3677,9 @@ dependencies = [
  "auto-launch",
  "base64 0.22.1",
  "cc",
+ "chibi-core",
+ "chibi-tts",
+ "chibi-yomi",
  "chrono",
  "cpal",
  "ed25519-dalek",
@@ -3708,6 +3729,7 @@ dependencies = [
  "toml 0.8.23",
  "tracing",
  "tracing-subscriber",
+ "unicode-normalization",
  "unicode-segmentation",
  "wasapi",
  "wasmtime",
@@ -7339,6 +7361,15 @@ name = "unicode-ident"
 version = "1.0.27"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
+
+[[package]]
+name = "unicode-normalization"
+version = "0.1.26"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "75cd3fb03d5288b3ba9a1ee103ac7e9cbb59f0b03d64f8ddfcc04dd42758a85d"
+dependencies = [
+ "tinyvec",
+]
 
 [[package]]
 name = "unicode-segmentation"

@@ -92,6 +92,7 @@ fn say(owner: &str, text: &str) -> Utterance {
         text: text.into(),
         lang: "ja".into(),
         source_ms: None,
+        voice: None,
     }
 }
 
@@ -458,4 +459,18 @@ fn a_measurement_that_makes_no_sense_is_ignored() {
     speeds.learn("haruka", "ja", 15, 1.0, Duration::from_millis(100));
     speeds.learn("haruka", "ja", 15, 1.0, Duration::from_secs(60));
     assert_eq!(speeds.speed("haruka", "ja"), pace::default_speed("ja"));
+}
+
+#[test]
+fn a_request_may_name_its_voice() {
+    let (mut p, fake) = player();
+    fake.0.borrow_mut().voices.push(voice("nanami", "ja-JP"));
+    p.say(Utterance {
+        voice: Some("nanami".into()),
+        ..say("main", "試聴")
+    });
+    assert_eq!(
+        fake.0.borrow().spoken,
+        [("試聴".to_string(), "nanami".to_string())]
+    );
 }

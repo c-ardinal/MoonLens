@@ -1177,8 +1177,8 @@ export const setStreamPaint = (label: string, items: StreamItem[]) =>
 // ---- 訳文の読上（speech/mod.rs、型は `$lib/speech`） ----
 /** 呼出元ウィンドウの依頼として読上。経過は {@link onSpeech} で受信。 */
 /** `sourceMs`：訳文の元の発話の長さ（音声翻訳）。指定時は話速へ追随（`speech/pace.rs`）。 */
-export const speak = (text: string, lang: string, sourceMs?: number) =>
-  safeInvoke<void>('speak', { text, lang, sourceMs: sourceMs ?? null });
+export const speak = (text: string, lang: string, sourceMs?: number, voice?: string) =>
+  safeInvoke<void>('speak', { text, lang, sourceMs: sourceMs ?? null, voice: voice ?? null });
 /** 呼出元ウィンドウの依頼分（読上中・待機中）を停止。 */
 export const stopSpeaking = () => safeInvoke<void>('stop_speaking');
 // ---- 録音デバイス（audio.rs） ----

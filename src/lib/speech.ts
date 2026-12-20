@@ -1,5 +1,5 @@
 /**
- * 訳文の読上（OS の音声合成、バックエンド：`speech/mod.rs`）。読上の有無はウィンドウ単位。
+ * 訳文の読上（日本語は内蔵音声、他言語は OS の音声合成。バックエンド：`speech/mod.rs`）。読上の有無はウィンドウ単位。
  * 依頼は呼出元ウィンドウの所有となり、経過は同ウィンドウ宛のイベントで受信。
  */
 
@@ -36,19 +36,14 @@ export function skipNote(ev: { reason: SpeechSkip; lang: string }): string {
   return t('speech:failed');
 }
 
-/** 音声の選択肢の表記。 */
-export const voiceLabel = (v: Voice): string => t('speech:voice_with_language', { name: v.name, lang: v.lang });
+/** 言語タグの主言語（"ja-JP" → "ja"）。 */
+export const primaryLanguage = (tag: string): string => tag.split(/[-_]/)[0].toLowerCase();
 
 /**
- * 試聴の文面と言語。表示言語と音声の言語が一致する場合は案内文、不一致の場合は音声名
- * （当該言語の文面を保持しないため）。音声未選択（自動）は訳文の言語で試聴。
+ * 設定画面で選択可能な音声：日本語の音声（内蔵音声）のみ。他言語は OS の音声を自動選択。
+ * 未保存の値は先頭の音声（バックエンドの自動選択と同一）。
  */
-export function sampleFor(voice: Voice | undefined, language: string): { text: string; lang: string } {
-  const lang = voice?.lang ?? language;
-  const primary = (tag: string) => tag.split(/[-_]/)[0].toLowerCase();
-  const text = primary(lang) === primary(t('speech:sample_language')) ? t('speech:sample') : (voice?.name ?? 'MoonLens');
-  return { text, lang };
-}
+export const selectableVoices = (voices: Voice[]): Voice[] => voices.filter((v) => primaryLanguage(v.lang) === 'ja');
 
 /** 読上済みの訳文（照合用の文字列 → 画面からの消失時刻。表示中は null）。 */
 export type Spoken = Map<string, number | null>;
