@@ -377,27 +377,50 @@ export function applyStreaming(
 export const EASY_JAPANESE = 'ja-easy';
 
 /**
+ * 言語名の自称（選択肢の表記、表示言語に非依存）。言語コード → 言語名。
+ * `zh`：簡体・繁体の指定無しの中国語（地域付き指定の解決用）。
+ */
+const AUTONYMS: Record<string, string> = {
+  ja: '日本語', // i18n-ignore 言語名の自称
+  'ja-easy': 'やさしい日本語', // i18n-ignore 言語名の自称
+  en: 'English',
+  'zh-Hans': '简体中文', // i18n-ignore 言語名の自称
+  'zh-Hant': '繁體中文', // i18n-ignore 言語名の自称
+  zh: '中文', // i18n-ignore 言語名の自称
+  ko: '한국어',
+  fr: 'Français',
+  de: 'Deutsch',
+  es: 'Español',
+  pt: 'Português',
+  it: 'Italiano',
+  ru: 'Русский',
+  vi: 'Tiếng Việt',
+  th: 'ไทย',
+  id: 'Bahasa Indonesia'
+};
+
+/**
  * Target languages offered in the selector's toolbar. label は文言のキー ID
- * （表示時は `t()`／`languageLabel`）。 `targetOnly`
+ * （表示時は `t()`／`languageLabel`）、name は言語名の自称（{@link languageAutonym}）。 `targetOnly`
  * entries are ways of writing a language, not languages a source text
  * or a glossary entry can be in: see {@link SOURCE_LANGUAGES}.
  */
-export const LANGUAGES: { code: string; label: string; targetOnly?: boolean }[] = [
-  { code: 'ja', label: 'language:japanese' },
-  { code: EASY_JAPANESE, label: 'language:easy_japanese', targetOnly: true },
-  { code: 'en', label: 'language:english' },
-  { code: 'zh-Hans', label: 'language:chinese_simplified' },
-  { code: 'zh-Hant', label: 'language:chinese_traditional' },
-  { code: 'ko', label: 'language:korean' },
-  { code: 'fr', label: 'language:french' },
-  { code: 'de', label: 'language:german' },
-  { code: 'es', label: 'language:spanish' },
-  { code: 'pt', label: 'language:portuguese' },
-  { code: 'it', label: 'language:italian' },
-  { code: 'ru', label: 'language:russian' },
-  { code: 'vi', label: 'language:vietnamese' },
-  { code: 'th', label: 'language:thai' },
-  { code: 'id', label: 'language:indonesian' }
+export const LANGUAGES: { code: string; label: string; name: string; targetOnly?: boolean }[] = [
+  { code: 'ja', label: 'language:japanese', name: AUTONYMS.ja },
+  { code: EASY_JAPANESE, label: 'language:easy_japanese', name: AUTONYMS['ja-easy'], targetOnly: true },
+  { code: 'en', label: 'language:english', name: AUTONYMS.en },
+  { code: 'zh-Hans', label: 'language:chinese_simplified', name: AUTONYMS['zh-Hans'] },
+  { code: 'zh-Hant', label: 'language:chinese_traditional', name: AUTONYMS['zh-Hant'] },
+  { code: 'ko', label: 'language:korean', name: AUTONYMS.ko },
+  { code: 'fr', label: 'language:french', name: AUTONYMS.fr },
+  { code: 'de', label: 'language:german', name: AUTONYMS.de },
+  { code: 'es', label: 'language:spanish', name: AUTONYMS.es },
+  { code: 'pt', label: 'language:portuguese', name: AUTONYMS.pt },
+  { code: 'it', label: 'language:italian', name: AUTONYMS.it },
+  { code: 'ru', label: 'language:russian', name: AUTONYMS.ru },
+  { code: 'vi', label: 'language:vietnamese', name: AUTONYMS.vi },
+  { code: 'th', label: 'language:thai', name: AUTONYMS.th },
+  { code: 'id', label: 'language:indonesian', name: AUTONYMS.id }
 ];
 
 /** Languages a text can be written in (source pickers, glossary rows). */
@@ -420,6 +443,14 @@ function languageKey(code: string | null | undefined): string {
   const primary = code.split(/[-_]/)[0].toLowerCase();
   if (primary === 'zh') return 'language:chinese';
   return LANGUAGES.find((l) => l.code === primary)?.label ?? '';
+}
+
+/** 言語名の自称（表示言語に非依存、例：English・日本語）。地域付きの指定は主言語で解決、未知の言語は指定値のまま。 */
+export function languageAutonym(code: string | null | undefined): string {
+  if (!code) return '';
+  const exact = LANGUAGES.find((l) => l.code.toLowerCase() === code.toLowerCase());
+  if (exact) return exact.name;
+  return AUTONYMS[code.split(/[-_]/)[0].toLowerCase()] ?? code;
 }
 
 /** 言語名（表示言語）。未知の言語は指定値のまま。 */

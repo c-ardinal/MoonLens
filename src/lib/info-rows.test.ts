@@ -16,7 +16,7 @@ describe('info rows', () => {
   });
 
   it('names both languages', () => {
-    expect(languagePair('en', 'ja')).toBe('英語 → 日本語');
+    expect(languagePair('en', 'ja')).toBe('English → 日本語');
   });
 
   it('adds the elapsed time to a result', () => {

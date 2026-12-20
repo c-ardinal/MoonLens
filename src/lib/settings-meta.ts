@@ -78,11 +78,9 @@ export type SectionComponent =
 /** secret：通常は非表示（検索語 {@link DEVELOPER_WORD} の完全一致時のみ表示）。 */
 export type Group = { id: string; title: string; sections: string[]; secret?: boolean };
 
-const LANGUAGE_OPTIONS: Option[] = LANGUAGES.map((l) => ({ value: l.code, label: l.label }));
-const SOURCE_LANGUAGE_OPTIONS: Option[] = SOURCE_LANGUAGES.map((l) => ({
-  value: l.code,
-  label: l.label
-}));
+/** 翻訳言語の選択肢：言語名の自称（表示言語の選択肢と同様、`t()` を素通り）。 */
+const LANGUAGE_OPTIONS: Option[] = LANGUAGES.map((l) => ({ value: l.code, label: l.name }));
+const SOURCE_LANGUAGE_OPTIONS: Option[] = SOURCE_LANGUAGES.map((l) => ({ value: l.code, label: l.name }));
 
 /** ショートカットの各操作。追加操作（`triggers.*`）も同一の操作を対象とする。 */
 const HOTKEY_FIELDS: Extract<Field, { kind: 'hotkey' }>[] = [

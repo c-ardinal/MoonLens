@@ -2,7 +2,7 @@
  * 情報ボタン（`InfoButton`）の表示項目。常時表示の対象外の補足情報：使用モデル・言語・所要時間等。
  */
 import { t } from './i18n';
-import { languageLabel } from './lens-overlay';
+import { languageAutonym } from './lens-overlay';
 import type { HistoryEntry, SubtitleRecord } from './ipc';
 
 export interface InfoRow {
@@ -13,10 +13,10 @@ export interface InfoRow {
 const modelRow = (model: string | null | undefined): InfoRow[] =>
   model ? [{ label: t('common:translation_model'), value: model }] : [];
 
-/** 言語の組（自動判定の原文は「自動判定」）。 */
+/** 言語の組（言語名は自称、自動判定の原文は「自動判定」）。 */
 export function languagePair(source: string, target: string): string {
-  const from = !source || source === 'auto' ? t('common:detect') : languageLabel(source);
-  return t('common:language_pair', { source: from, target: languageLabel(target) });
+  const from = !source || source === 'auto' ? t('common:detect') : languageAutonym(source);
+  return t('common:language_pair', { source: from, target: languageAutonym(target) });
 }
 
 /** 履歴詳細：翻訳モデル・言語（記録のみ）・対面会話。 */

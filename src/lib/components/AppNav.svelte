@@ -2,12 +2,12 @@
   import type { Settings } from '$lib/ipc';
   import { t } from '$lib/i18n';
   import { page } from '$app/state';
-  import { Maximize2, Minimize2, Minus, X } from 'lucide-svelte';
+  import { History, Home, Maximize2, Minimize2, Minus, Settings as SettingsIcon, X } from 'lucide-svelte';
   import PixelLogo from './PixelLogo.svelte';
   import { getCurrentWindow } from '@tauri-apps/api/window';
   import { onDestroy, onMount } from 'svelte';
   import { getSettings, hideMain, onSettingsChanged } from '$lib/ipc';
-  import { languageLabel } from '$lib/lens-overlay';
+  import { languageAutonym } from '$lib/lens-overlay';
   import { setupGate } from '$lib/setup-gate.svelte';
 
   // The main window is frameless: this bar is its title bar (drag to
@@ -33,16 +33,16 @@
   }
 
   // 機能（翻訳・画像翻訳など）の入口はホームの魔法陣へ一本化。上部は画面単位の経路のみ
-  /** label は文言のキー ID（表示時に `t()` で取得）。 */
+  /** label は文言のキー ID（表示時に `t()` で取得）。icon はコマンドパレットの同一項目と共通。 */
   const items = [
-    { href: '/', label: 'common:home' },
-    { href: '/history/', label: 'common:history' },
-    { href: '/settings/', label: 'common:settings' }
+    { href: '/', label: 'common:home', icon: Home },
+    { href: '/history/', label: 'common:history', icon: History },
+    { href: '/settings/', label: 'common:settings', icon: SettingsIcon }
   ];
 
-  /** 翻訳先言語（ライブ字幕・画面翻訳の共通設定）。 */
+  /** 翻訳先言語（ライブ字幕・画面翻訳の共通設定）。言語名は自称（表示言語に非依存）。 */
   let targetCode = $state('');
-  const target = $derived(targetCode ? languageLabel(targetCode) || targetCode : '');
+  const target = $derived(targetCode ? languageAutonym(targetCode) : '');
   const apply = (s: Settings) => {
     targetCode = s?.subtitle?.target_language ?? '';
   };
@@ -93,8 +93,10 @@
             href={item.href}
             aria-current={active(item.href) ? 'page' : undefined}
             class="px-chip"
+            title={t(item.label)}
+            aria-label={t(item.label)}
           >
-            {t(item.label)}
+            <item.icon class="h-6 w-6" aria-hidden="true" />
           </a>
         </li>
       {/each}
@@ -162,13 +164,10 @@
     padding: 0 var(--ml-sp-3);
     background: none;
   }
-  /* 画面切替タブ：等幅で整列（括弧カーソルの移動量は幅＋間隔の整数倍） */
+  /* 画面切替タブ：アイコンのみ（項目名はホバー時に表示）。表示言語に依存しない等幅で整列
+     （括弧カーソルの移動量は幅＋間隔の整数倍） */
   .tabs {
-    --tab-w: 124px;
-  }
-  /* 英語表示：文字数の多い文言（Settings 等）用にタブ幅を拡大 */
-  :global(html[lang='en']) .tabs {
-    --tab-w: 156px;
+    --tab-w: 56px;
   }
   .tabs .px-chip {
     justify-content: center;

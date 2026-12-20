@@ -10,6 +10,7 @@ import {
   joinedText,
   LANGUAGES,
   SOURCE_LANGUAGES,
+  languageAutonym,
   languageLabel,
   languageName,
   blockPaint,
@@ -169,6 +170,18 @@ describe('target language', () => {
     expect(languageLabel('zh')).toBe('中国語');
     expect(languageLabel('xx')).toBe('xx');
     expect(languageLabel(null)).toBe('');
+  });
+
+  it('names languages in their own language whatever the UI language', () => {
+    expect(languageAutonym('en')).toBe('English');
+    expect(languageAutonym('ja')).toBe('日本語');
+    expect(languageAutonym('KO')).toBe('한국어');
+    expect(languageAutonym('fr-CA')).toBe('Français');
+    expect(languageAutonym('zh-Hant')).toBe('繁體中文');
+    expect(languageAutonym('zh')).toBe('中文');
+    expect(languageAutonym('xx')).toBe('xx');
+    expect(languageAutonym(undefined)).toBe('');
+    expect(LANGUAGES.every((l) => l.name.length > 0)).toBe(true);
   });
 
   it('resolves regional tags to the Japanese name used in prompts', () => {

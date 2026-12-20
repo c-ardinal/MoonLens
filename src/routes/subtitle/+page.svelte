@@ -399,7 +399,7 @@
             pair.partner,
             choosePartner,
             { side: 1, group: 2, keep: 7, help: t('subtitle:partner_language_help') },
-            partnerOptions.map((o) => ({ value: o.code, label: t(o.label) })),
+            partnerOptions.map((o) => ({ value: o.code, label: o.name })),
             ArrowLeftRight
           )
         ]
