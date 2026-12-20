@@ -2,7 +2,7 @@
   import type { Settings } from '$lib/ipc';
   import { t } from '$lib/i18n';
   import { page } from '$app/state';
-  import { Maximize2, Minimize2, Minus, X } from 'lucide-svelte';
+  import { History, Home, Maximize2, Minimize2, Minus, Settings as SettingsIcon, X } from 'lucide-svelte';
   import PixelLogo from './PixelLogo.svelte';
   import { getCurrentWindow } from '@tauri-apps/api/window';
   import { onDestroy, onMount } from 'svelte';
@@ -33,11 +33,11 @@
   }
 
   // 機能（翻訳・画像翻訳など）の入口はホームの魔法陣へ一本化。上部は画面単位の経路のみ
-  /** label は文言のキー ID（表示時に `t()` で取得）。 */
+  /** label は文言のキー ID（表示時に `t()` で取得）。icon はコマンドパレットの同一項目と共通。 */
   const items = [
-    { href: '/', label: 'common:home' },
-    { href: '/history/', label: 'common:history' },
-    { href: '/settings/', label: 'common:settings' }
+    { href: '/', label: 'common:home', icon: Home },
+    { href: '/history/', label: 'common:history', icon: History },
+    { href: '/settings/', label: 'common:settings', icon: SettingsIcon }
   ];
 
   /** 翻訳先言語（ライブ字幕・画面翻訳の共通設定）。言語名は自称（表示言語に非依存）。 */
@@ -81,20 +81,49 @@
   const current = $derived(items.findIndex((item) => active(item.href)));
   /** 初期設定の完了まで画面遷移の要素を非表示。 */
   const shown = $derived(setupGate.locked ? [] : items);
+
+  /**
+   * アイコン表示：文言のタブの全幅が欄の幅を超過（見切れ）する場合。
+   * 判定は文言表示時の幅（`--text-tab-w`）基準のため、アイコン表示への切替後も判定結果は不変。
+   */
+  let tabsEl: HTMLUListElement | undefined = $state();
+  let tabsWidth = $state(0);
+  let compact = $state(false);
+  $effect(() => {
+    if (!tabsEl) return;
+    const ro = new ResizeObserver(() => (tabsWidth = tabsEl?.clientWidth ?? 0));
+    ro.observe(tabsEl);
+    return () => ro.disconnect();
+  });
+  $effect(() => {
+    void t('common:home'); // 表示言語の切替（タブ幅の変化）へ追従
+    void shown.length;
+    if (!tabsEl || !tabsWidth) return;
+    const css = getComputedStyle(tabsEl);
+    const n = shown.length;
+    const need = n * parseFloat(css.getPropertyValue('--text-tab-w')) + (n - 1) * parseFloat(css.columnGap) + parseFloat(css.paddingLeft);
+    compact = tabsWidth < need;
+  });
 </script>
 
 <nav class="sticky top-0 z-30" aria-label={t('app-nav:main_menu')} data-tauri-drag-region>
   <div class="bar" data-tauri-drag-region>
     <a href={setupGate.locked ? undefined : '/'} class="logo" aria-label={t('app-nav:moonlens_home')}><PixelLogo /></a>
-    <ul class="tabs" data-tauri-drag-region>
+    <ul class="tabs" class:compact bind:this={tabsEl} data-tauri-drag-region>
       {#each shown as item (item.href)}
         <li>
           <a
             href={item.href}
             aria-current={active(item.href) ? 'page' : undefined}
             class="px-chip"
+            title={compact ? t(item.label) : undefined}
+            aria-label={compact ? t(item.label) : undefined}
           >
-            {t(item.label)}
+            {#if compact}
+              <item.icon class="h-6 w-6" aria-hidden="true" />
+            {:else}
+              {t(item.label)}
+            {/if}
           </a>
         </li>
       {/each}
@@ -164,11 +193,16 @@
   }
   /* 画面切替タブ：等幅で整列（括弧カーソルの移動量は幅＋間隔の整数倍） */
   .tabs {
-    --tab-w: 124px;
+    --text-tab-w: 124px;
+    --tab-w: var(--text-tab-w);
   }
   /* 英語表示：文字数の多い文言（Settings 等）用にタブ幅を拡大 */
   :global(html[lang='en']) .tabs {
-    --tab-w: 156px;
+    --text-tab-w: 156px;
+  }
+  /* アイコン表示（文言の見切れ時）：アイコン＋左右の余白の幅 */
+  .tabs.compact {
+    --tab-w: 56px;
   }
   .tabs .px-chip {
     justify-content: center;
