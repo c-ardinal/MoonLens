@@ -86,6 +86,9 @@ pub struct Utterance {
     /// windows): the speed follows it ([`pace`]). `None`: the speed of
     /// the settings.
     pub source_ms: Option<u64>,
+    /// Voice id to use instead of the settings' one (the preview of a
+    /// voice chosen on the settings screen, before it is saved).
+    pub voice: Option<String>,
 }
 
 /// Why a request was not spoken.
@@ -361,7 +364,8 @@ impl<E: Engine, H: Host> Player<E, H> {
                 self.voices = Some(self.engine.voices());
             }
             let voices = self.voices.as_deref().unwrap_or_default();
-            let Some(voice) = pick_voice(voices, &u.lang, &tuning.voice).cloned() else {
+            let preferred = u.voice.as_deref().unwrap_or(&tuning.voice);
+            let Some(voice) = pick_voice(voices, &u.lang, preferred).cloned() else {
                 // Installed since the list was read?
                 self.voices = None;
                 self.skip(&u, Skip::NoVoice);
@@ -523,11 +527,13 @@ fn run<E: Engine, H: Host>(mut player: Player<E, H>, rx: mpsc::Receiver<Command>
 /// Speak `text` (in the language `lang`) for the calling window. What
 /// becomes of it arrives as [`EVENT`]. `source_ms`: length of the
 /// original speech `text` translates (see [`Utterance::source_ms`]).
+/// `voice`: see [`Utterance::voice`].
 #[tauri::command]
 pub async fn speak(
     text: String,
     lang: String,
     source_ms: Option<u64>,
+    voice: Option<String>,
     window: WebviewWindow,
     state: State<'_, AppState>,
 ) -> Result<(), String> {
@@ -536,6 +542,7 @@ pub async fn speak(
         text,
         lang,
         source_ms,
+        voice,
     });
     Ok(())
 }

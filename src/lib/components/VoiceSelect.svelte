@@ -1,59 +1,55 @@
 <script lang="ts">
-  import { t } from '$lib/i18n';
+  import { sourceText, t } from '$lib/i18n';
   import { onMount } from 'svelte';
   import { Volume2 } from 'lucide-svelte';
   import { listVoices, speak } from '$lib/ipc';
-  import { sampleFor, voiceLabel, type Voice } from '$lib/speech';
+  import { primaryLanguage, selectableVoices, type Voice } from '$lib/speech';
 
   /**
-   * 読上音声の選択（導入済みの音声一覧）と試聴。空文字：自動（対象言語の先頭の音声）。
+   * 日本語の訳文の読上音声（内蔵音声）の選択と試聴。翻訳先言語が日本語以外の場合は
+   * 選択不可（他言語は OS の音声を自動選択）。空文字・一覧に無い値：先頭の音声。
    */
   interface Props {
     id: string;
     value: string;
-    /** 自動選択時の試聴言語（訳文の言語）。 */
+    /** 翻訳先言語。 */
     language: string;
     onChange: (v: string) => void;
   }
   let { id, value, language, onChange }: Props = $props();
 
   let voices = $state<Voice[]>([]);
-  let loaded = $state(false);
-  const chosen = $derived(voices.find((v) => v.id === value));
+  const chosen = $derived(voices.find((v) => v.id === value) ?? voices[0]);
+  const disabled = $derived(primaryLanguage(language) !== 'ja' || voices.length === 0);
 
   onMount(() => {
     listVoices()
-      .then((v) => (voices = v))
-      .catch(() => {})
-      .finally(() => (loaded = true));
+      .then((v) => (voices = selectableVoices(v)))
+      .catch(() => {});
   });
 
   function preview() {
-    const sample = sampleFor(chosen, language);
-    speak(sample.text, sample.lang).catch(() => {});
+    if (chosen) speak(sourceText('speech:sample'), 'ja', undefined, chosen.id).catch(() => {});
   }
 </script>
 
 <select
   {id}
-  class="max-w-full rounded-ml-sm border border-border bg-surface px-2 py-1.5 text-sm"
-  value={value ?? ''}
+  class="max-w-full rounded-ml-sm border border-border bg-surface px-2 py-1.5 text-sm disabled:opacity-50"
+  value={chosen?.id ?? ''}
+  {disabled}
   onchange={(e) => onChange((e.currentTarget as HTMLSelectElement).value)}
 >
-  <option value="">{t('speech:voice_auto')}</option>
-  {#if value && !chosen}
-    <option {value}>{loaded ? t('speech:voice_missing') : value}</option>
-  {/if}
   {#each voices as v (v.id)}
-    <option value={v.id}>{voiceLabel(v)}</option>
+    <option value={v.id}>{v.name}</option>
   {/each}
 </select>
 <button
   type="button"
-  class="preview rounded-ml-sm p-1 text-ink-muted transition hover:bg-surface-muted hover:text-ink"
+  class="preview rounded-ml-sm p-1 text-ink-muted transition enabled:hover:bg-surface-muted enabled:hover:text-ink disabled:opacity-50"
   title={t('speech:preview')}
   aria-label={t('speech:preview')}
-  disabled={loaded && voices.length === 0}
+  {disabled}
   onclick={preview}
 >
   <Volume2 class="h-4 w-4" />
