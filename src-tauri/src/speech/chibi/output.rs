@@ -2,11 +2,13 @@
 //!
 //! The samples are written into a queue from any thread ([`Feed`]);
 //! the device's callback plays them, and silence while the queue is
-//! empty, until the feed is closed and the queue has run dry.
+//! empty, until the feed is closed and the device has played the last of
+//! the queue.
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::time::Duration;
 
 use anyhow::{anyhow, Context, Result};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
@@ -130,14 +132,24 @@ fn build<T: SizedSample + FromSample<f32>>(
     queue: &Arc<Queue>,
 ) -> Result<cpal::Stream> {
     let (queue, errors) = (queue.clone(), queue.clone());
+    let rate = f64::from(config.sample_rate.0);
+    let mut end = None;
     let stream = device.build_output_stream(
         config,
-        move |data: &mut [T], _| {
+        move |data: &mut [T], info: &cpal::OutputCallbackInfo| {
             let mut samples = queue.samples.lock();
+            let sound = samples.len().min(data.len() / channels);
             for frame in data.chunks_mut(channels) {
                 frame.fill(T::from_sample(samples.pop_front().unwrap_or(0.0)));
             }
-            if samples.is_empty() && queue.closed.load(Ordering::SeqCst) {
+            let drained = samples.is_empty() && queue.closed.load(Ordering::SeqCst);
+            drop(samples);
+            let at = info.timestamp();
+            let heard = played(&mut end, drained, at.callback, || {
+                let length = Duration::from_secs_f64(sound as f64 / rate);
+                at.playback.add(length).unwrap_or(at.playback)
+            });
+            if heard {
                 queue.done.store(true, Ordering::SeqCst);
             }
         },
@@ -145,6 +157,30 @@ fn build<T: SizedSample + FromSample<f32>>(
         None,
     )?;
     Ok(stream)
+}
+
+/// The device has played the last of the sound: the queue ran dry
+/// (`drained`) in an earlier callback, and the device's clock (`now`) has
+/// passed the end of what that callback wrote (`ends`, kept in `end`).
+/// An empty queue alone is not enough: its last samples may still wait in
+/// the device's buffer.
+fn played<I: Ord + Copy>(
+    end: &mut Option<I>,
+    drained: bool,
+    now: I,
+    ends: impl FnOnce() -> I,
+) -> bool {
+    if !drained {
+        *end = None;
+        return false;
+    }
+    match *end {
+        Some(end) => now >= end,
+        None => {
+            *end = Some(ends());
+            false
+        }
+    }
 }
 
 /// `input` at `from` Hz -> at `to` Hz, by linear interpolation.
@@ -175,6 +211,17 @@ mod tests {
         assert_eq!(resample(&input, 24_000, 48_000).len(), 48_000);
         assert_eq!(resample(&input, 24_000, 44_100).len(), 44_100);
         assert_eq!(resample(&input, 24_000, 24_000).len(), 24_000);
+    }
+
+    #[test]
+    fn the_playback_ends_once_the_device_has_played_the_last_buffer() {
+        let mut end = None;
+        // Sound still queued.
+        assert!(!played(&mut end, false, 0, || unreachable!()));
+        // The last samples go to the device; they end at 30.
+        assert!(!played(&mut end, true, 10, || 30));
+        assert!(!played(&mut end, true, 20, || unreachable!()));
+        assert!(played(&mut end, true, 30, || unreachable!()));
     }
 
     #[test]
