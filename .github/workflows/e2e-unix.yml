@@ -83,7 +83,7 @@ jobs:
           echo "run=$run" >> "$GITHUB_OUTPUT"
           echo "run on ${{ matrix.name }}: $run"
 
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         if: steps.on.outputs.run == 'true'
 
       - name: Free disk space (linux)
@@ -120,7 +120,7 @@ jobs:
 
       # Python with Tk for the image window (the system Python on the
       # macOS runner has no usable Tk).
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         if: steps.on.outputs.run == 'true' && matrix.name == 'macos'
         with:
           python-version: '3.12'
@@ -165,7 +165,7 @@ jobs:
 
       # The real frontend, so the release app started below is the app
       # users get (minus the package).
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@v7
         if: steps.on.outputs.run == 'true'
         with:
           node-version: 22
@@ -178,7 +178,7 @@ jobs:
 
       - name: Cache models
         if: steps.on.outputs.run == 'true'
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ${{ matrix.models }}
           key: moonlens-models-${{ matrix.name }}-v1
@@ -246,7 +246,7 @@ jobs:
 
       - name: Upload results
         if: always() && steps.on.outputs.run == 'true'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: lens-e2e-${{ matrix.name }}
           path: e2e-out
